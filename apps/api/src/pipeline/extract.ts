@@ -307,14 +307,26 @@ function normalise(text: string): { text: string; map: number[] } {
  */
 export function locate(text: string, quote: string, offset = 0): { start: number; end: number } | null {
   const haystack = normalise(text);
-  const attempts = [quote, quote.replace(/^["'“”‘’…. ]+|["'“”‘’… ]+$/g, "")];
+  const attempts = [quote, quote.replace(/^["'“”‘’…. ]+|(["'“”‘’… ]|\.{3})+$/g, "")];
   for (const attempt of attempts) {
     const needle = normalise(attempt).text;
     if (!needle) continue;
-    let at = haystack.text.indexOf(needle);
-    if (at < 0) at = haystack.text.toLowerCase().indexOf(needle.toLowerCase());
-    if (at < 0) continue;
+    const at = wholeWords(haystack.text, needle) ?? wholeWords(haystack.text.toLowerCase(), needle.toLowerCase());
+    if (at === null) continue;
     return { start: offset + haystack.map[at]!, end: offset + haystack.map[at + needle.length - 1]! + 1 };
+  }
+  return null;
+}
+
+/** The first place the needle appears as whole words: "Tom" is not found in "tomorrow". */
+function wholeWords(haystack: string, needle: string): number | null {
+  const wordChar = /[\p{L}\p{N}]/u;
+  for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
+    const before = at > 0 ? haystack[at - 1]! : " ";
+    const after = at + needle.length < haystack.length ? haystack[at + needle.length]! : " ";
+    const startsClean = !wordChar.test(needle[0]!) || !wordChar.test(before);
+    const endsClean = !wordChar.test(needle[needle.length - 1]!) || !wordChar.test(after);
+    if (startsClean && endsClean) return at;
   }
   return null;
 }
