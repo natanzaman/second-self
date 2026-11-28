@@ -1,14 +1,28 @@
 import { usePathname, useRouter } from "expo-router";
-import type { ComponentRef, ReactNode, Ref } from "react";
+import { useCallback, useEffect, type ComponentRef, type ReactNode, type Ref } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, useWindowDimensions, View, type ScrollViewProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { refreshInboxCount, useInboxCount } from "../lib/inbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { fonts, size, space, useTheme } from "../theme";
 import { T } from "./Text";
 
-const PLACES = [
+// A phone has room for five tabs. Inbox is reached from Today, and Settings from
+// a link at the top of Capture and Today. A wide screen lists everything.
+const TABS = [
   { href: "/", name: "Capture" },
+  { href: "/today", name: "Today" },
   { href: "/timeline", name: "Timeline" },
+  { href: "/people", name: "People" },
+  { href: "/search", name: "Search" },
+] as const;
+
+const RAIL = [
+  { href: "/", name: "Capture" },
+  { href: "/today", name: "Today" },
+  { href: "/inbox", name: "Inbox" },
+  { href: "/timeline", name: "Timeline" },
+  { href: "/people", name: "People" },
   { href: "/search", name: "Search" },
   { href: "/settings", name: "Settings" },
 ] as const;
@@ -17,25 +31,62 @@ export function useWide(): boolean {
   return useWindowDimensions().width >= space.wide;
 }
 
+/** The places that live in the navigation, as opposed to an entry or a sheet opened on top of them. */
+export type Place = "/" | "/today" | "/inbox" | "/timeline" | "/people" | "/search" | "/settings";
+
+/**
+ * Goes to one of the places. An entry or a sheet opens on top of the places;
+ * going to a place from there closes what is on top first, so the app is never
+ * holding a pile of screens you can no longer see.
+ */
+export function useGo(): (place: Place) => void {
+  const router = useRouter();
+  return useCallback(
+    (place: Place) => {
+      if (!router.canDismiss()) return router.navigate(place);
+      // Close what is on top, then go: the second step waits for the first to
+      // land, or the router works it out from where you no longer are.
+      router.dismissAll();
+      setTimeout(() => router.navigate(place), 0);
+    },
+    [router],
+  );
+}
+
 /** The frame around every signed-in screen: tabs along the bottom on a phone, a rail on a wide screen. */
 export function Shell({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
   const wide = useWide();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
-  const router = useRouter();
+  const go = useGo();
   const waiting = useOutbox().filter((item) => item.state !== "recording").length;
+  const inbox = useInboxCount();
 
-  const links = PLACES.map((place) => {
-    const current = place.href === "/" ? pathname === "/" : pathname.startsWith(place.href);
-    const count = place.href === "/" && waiting > 0 ? waiting : 0;
+  // Keep the inbox count current: on arriving anywhere, and now and then while the app is open.
+  useEffect(() => {
+    void refreshInboxCount();
+  }, [pathname]);
+  useEffect(() => {
+    const timer = setInterval(() => void refreshInboxCount(), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const links = (wide ? RAIL : TABS).map((place) => {
+    // On a phone the inbox lives under Today, so Today is where you are when it is open.
+    const current = place.href === "/" ? pathname === "/" : pathname.startsWith(place.href) || (!wide && place.href === "/today" && pathname.startsWith("/inbox"));
+    const sending = place.href === "/" ? waiting : 0;
+    const suggested = place.href === (wide ? "/inbox" : "/today") ? inbox : 0;
+    const count = sending || suggested;
     return (
       <Pressable
         key={place.href}
         accessibilityRole="link"
         accessibilityState={{ selected: current }}
-        accessibilityLabel={count ? `${place.name}, ${count} waiting to be sent` : place.name}
-        onPress={() => router.navigate(place.href)}
+        accessibilityLabel={sending ? `${place.name}, ${sending} waiting to be sent` : suggested ? `${place.name}, ${suggested} waiting in the inbox` : place.name}
+        // On the web this is how a link says it is the page you are on.
+        {...(Platform.OS === "web" && current ? { "aria-current": "page" } : null)}
+        onPress={() => go(place.href)}
         style={
           wide
             ? { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 8, backgroundColor: current ? colors.paperRaised : "transparent", flexDirection: "row", alignItems: "center" }

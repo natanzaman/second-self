@@ -5,16 +5,21 @@ import * as Notifications from "expo-notifications";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import { absoluteUrl, api, authHeaders } from "./api";
-import { getItem, setItem } from "./storage";
+import { getItem, removeItem, setItem } from "./storage";
 
-// What only the phone can do: registering for native push, and handing the
-// export to the share sheet.
+// What only the phone can do: receiving reminders as notifications, and
+// handing the export to the share sheet.
+
+export type PushResult = "enabled" | "denied" | "unavailable" | "no_key";
 
 const REGISTERED = "push-registered";
 
 export const pushAvailable = true;
 
-/** True once this phone has been registered with the journal. */
+/** What the notifications switch is called on this kind of device. */
+export const pushLabel = "Send reminders to this phone";
+
+/** True once you have switched reminders on for this phone and notifications are still allowed. */
 export async function pushEnabled(): Promise<boolean> {
   if ((await getItem(REGISTERED)) !== "1") return false;
   return (await Notifications.getPermissionsAsync()).granted;
@@ -22,25 +27,37 @@ export async function pushEnabled(): Promise<boolean> {
 
 /**
  * Asks for permission (only when you turn the switch on, never at launch) and
- * registers this phone's push token with the journal. Phase 1 sends nothing;
- * this is the plumbing later phases use for reminders.
+ * registers this phone's push token with the journal, so reminders can be
+ * pushed to it once the server has an Apple key. Until then the app schedules
+ * each reminder on the phone itself (lib/localReminders), which needs only the
+ * permission. A simulator has no push token, so there it is permission alone.
  */
-export async function enablePush(): Promise<"enabled" | "denied" | "unavailable"> {
-  if (!Device.isDevice) return "unavailable"; // a simulator has no push token
-
+export async function enablePush(): Promise<PushResult> {
   const current = await Notifications.getPermissionsAsync();
   const permission = current.granted ? current : await Notifications.requestPermissionsAsync();
   if (!permission.granted) return "denied";
 
-  const token = await Notifications.getDevicePushTokenAsync();
-  const body: RegisterDeviceRequest = {
-    platform: Platform.OS === "ios" ? "ios" : "android",
-    push_token: String(token.data),
-    name: Device.deviceName ?? undefined,
-  };
-  await api("/api/devices", { method: "POST", body });
+  if (Device.isDevice) {
+    const token = await Notifications.getDevicePushTokenAsync();
+    const body: RegisterDeviceRequest = {
+      platform: Platform.OS === "ios" ? "ios" : "android",
+      push_token: String(token.data),
+      name: Device.deviceName ?? undefined,
+    };
+    await api("/api/devices", { method: "POST", body });
+  }
   await setItem(REGISTERED, "1");
   return "enabled";
+}
+
+/**
+ * Stops the app scheduling reminders on this phone. An app cannot withdraw its
+ * own notification permission, so anything pushed by the server is stopped in
+ * the Settings app: hence "system".
+ */
+export async function disablePush(): Promise<"off" | "system"> {
+  await removeItem(REGISTERED);
+  return "system";
 }
 
 /** Downloads the zip with this phone's session, then opens the share sheet so you choose where it goes. */

@@ -1,4 +1,20 @@
-import type { Entry, EntryInput, EntryResponse, InputKind, Moment, PipelineRun, RunList, Transcript, TranscriptList, Uncertain } from "@second-self/shared";
+import type {
+  Entry,
+  EntryInput,
+  EntryResponse,
+  InputKind,
+  ItemKind,
+  Mention,
+  Moment,
+  PipelineRun,
+  ReprocessRequest,
+  RunList,
+  Suggestion,
+  SuggestionList,
+  Transcript,
+  TranscriptList,
+  Uncertain,
+} from "@second-self/shared";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { Image, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
@@ -9,12 +25,13 @@ import { enqueue, newId, onEntrySaved } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { kindOf, pickAddition } from "../lib/pick";
 import { canRecord, startRecording, type Recording } from "../lib/recorder";
+import { SUGGESTION_NAMES } from "../lib/when";
 import { fonts, size, useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
 import { Button, Disclosure, LinkText, Notice, Row } from "../ui/controls";
 import { DateField } from "../ui/DateField";
 import { AudioPlayer, VideoPlayer, type PlayerHandle } from "../ui/players";
-import { Screen, Section, type ScrollHandle } from "../ui/Shell";
+import { Screen, Section, useGo, type ScrollHandle } from "../ui/Shell";
 import { Mark, T } from "../ui/Text";
 import { entryStatus } from "./Timeline";
 import { Working } from "./Working";
@@ -23,7 +40,7 @@ const INPUT_NAMES: Record<InputKind, string> = { text: "Written", audio: "Record
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 export function EntryScreen() {
-  const router = useRouter();
+  const go = useGo();
   const { colors } = useTheme();
   const params = useLocalSearchParams<{ id: string; moment?: string }>();
   const id = Number(params.id);
@@ -86,7 +103,7 @@ export function EntryScreen() {
 
   return (
     <Screen scrollRef={scroll}>
-      <LinkText variant="small" soft label="Back to the timeline" onPress={() => router.navigate("/timeline")} style={{ alignSelf: "flex-start", marginBottom: 24 }} />
+      <LinkText variant="small" soft label="Back to the timeline" onPress={() => go("/timeline")} style={{ alignSelf: "flex-start", marginBottom: 24 }} />
 
       <T variant="lead" soft>
         {weekday(entry.occurred_on)}
@@ -152,6 +169,8 @@ export function EntryScreen() {
         ))}
       </View>
 
+      <EntrySuggestions entry={entry} />
+
       <AddToSession entry={entry} active={focused} />
 
       <Runs entryId={entry.id} refreshKey={entry.status} />
@@ -165,11 +184,16 @@ export function EntryScreen() {
               onPress={async () => {
                 if (!(await confirm("Archive this entry? It is kept and can be brought back, but leaves the timeline and search.", "Archive"))) return;
                 await act(`/api/entries/${entry.id}/archive`);
-                router.navigate("/timeline");
+                go("/timeline");
               }}
             />
           )}
-          <Button quiet label="Split into moments again" onPress={() => void act(`/api/entries/${entry.id}/reprocess`, { method: "POST", body: { passes: ["segment", "connect"] } })} />
+          {/* Everything read out of the moments is read again from the new ones. */}
+          <Button
+            quiet
+            label="Split into moments again"
+            onPress={() => void act(`/api/entries/${entry.id}/reprocess`, { method: "POST", body: { passes: ["segment", "extract", "resolve", "connect", "propose"] } satisfies ReprocessRequest })}
+          />
         </Row>
       </Section>
     </Screen>
@@ -380,8 +404,79 @@ function MomentBlock({ moment, flagged, isTarget, scroll, onSeek }: MomentProps)
         <T variant="reading" selectable testID="moment-text">
           {markUncertain(moment.text, moment.start_char, flagged)}
         </T>
+        <Found moment={moment} />
       </View>
     </View>
+  );
+}
+
+const ITEM_WORDS: Record<ItemKind, string> = { intention: "Plan", accomplishment: "Done", event: "Happened", self_description: "About yourself" };
+
+/**
+ * What was found in a moment: who and what it mentions, as links to their
+ * sheets, and the plans, things done and self-descriptions in it. Shown
+ * lightly, under the words themselves.
+ */
+function Found({ moment }: { moment: Moment }) {
+  const router = useRouter();
+  const mentioned = new Map<number, Mention["entity"]>();
+  for (const mention of moment.mentions ?? []) mentioned.set(mention.entity.id, mention.entity);
+  const items = moment.items ?? [];
+  if (mentioned.size === 0 && items.length === 0) return null;
+
+  return (
+    <View testID="found" style={{ marginTop: 8, gap: 3 }}>
+      {mentioned.size > 0 && (
+        <Row style={{ columnGap: 12, rowGap: 2 }}>
+          {[...mentioned.values()].map((entity) => (
+            <LinkText key={entity.id} variant="small" soft label={entity.name} accessibilityLabel={`Open the sheet for ${entity.name}`} onPress={() => router.navigate(`/people/${entity.id}`)} />
+          ))}
+        </Row>
+      )}
+      {items.map((item) => (
+        <T key={item.id} variant="small" soft testID="found-item">
+          {ITEM_WORDS[item.kind]}: {item.text}
+        </T>
+      ))}
+    </View>
+  );
+}
+
+/** The suggestions from this entry that are still waiting for you, with the way to the inbox. */
+function EntrySuggestions({ entry }: { entry: Entry }) {
+  const go = useGo();
+  const [waiting, setWaiting] = useState<Suggestion[]>([]);
+  const expected = entry.pending_suggestions ?? 0;
+
+  useEffect(() => {
+    if (expected === 0) return setWaiting([]);
+    let alive = true;
+    void api<SuggestionList>("/api/suggestions?status=pending&limit=100")
+      .then((list) => alive && setWaiting(list.suggestions.filter((suggestion) => suggestion.entry_id === entry.id)))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [entry.id, expected, entry.status]);
+
+  if (expected === 0) return null;
+  return (
+    <Section title={expected === 1 ? "One suggestion from this entry" : `${expected} suggestions from this entry`}>
+      <View style={{ gap: 6 }}>
+        {waiting.map((suggestion) => (
+          <T key={suggestion.id} testID="entry-suggestion">
+            <T variant="small" weight="bold">
+              {SUGGESTION_NAMES[suggestion.kind]}
+            </T>
+            {"  "}
+            {suggestion.title}
+          </T>
+        ))}
+      </View>
+      <T variant="small" soft style={{ marginTop: 10 }}>
+        Waiting for you to accept, edit or dismiss. <LinkText variant="small" label="Open the inbox" onPress={() => go("/inbox")} />
+      </T>
+    </Section>
   );
 }
 
@@ -541,7 +636,14 @@ function Runs({ entryId, refreshKey }: { entryId: number; refreshKey: string }) 
       .catch(() => undefined);
   }, [open, entryId, refreshKey]);
 
-  const names: Record<string, string> = { normalize: "Turn into text", segment: "Split into moments", connect: "Prepare for search" };
+  const names: Record<string, string> = {
+    normalize: "Turn into text",
+    segment: "Split into moments",
+    extract: "Find people, plans and things done",
+    resolve: "Match names to who you already know",
+    connect: "Link what comes up together, and prepare for search",
+    propose: "Suggest tasks, reminders and plans",
+  };
   const outcomes: Record<PipelineRun["status"], string> = { succeeded: "Done", skipped: "Skipped", failed: "Failed", running: "Running" };
 
   return (

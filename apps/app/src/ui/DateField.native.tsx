@@ -12,10 +12,12 @@ interface Props {
   label: string;
   children: ReactNode;
   inline?: boolean;
+  /** Days after today can be chosen (a plan or a due date). Entries are never dated in the future. */
+  allowFuture?: boolean;
 }
 
 /** Whatever is inside becomes a control that opens the system calendar. */
-export function DateField({ value, onChange, disabled, label, children }: Props) {
+export function DateField({ value, onChange, disabled, label, children, allowFuture }: Props) {
   const { colors, dark } = useTheme();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(value);
@@ -39,7 +41,7 @@ export function DateField({ value, onChange, disabled, label, children }: Props)
         <DateTimePicker
           mode="date"
           value={fromISODate(value)}
-          maximumDate={new Date()}
+          maximumDate={allowFuture ? undefined : new Date()}
           onChange={(event, date) => {
             setOpen(false);
             if (event.type === "set" && date) onChange(toISODate(date));
@@ -57,7 +59,7 @@ export function DateField({ value, onChange, disabled, label, children }: Props)
                 themeVariant={dark ? "dark" : "light"}
                 accentColor={colors.ink}
                 value={fromISODate(draft)}
-                maximumDate={new Date()}
+                maximumDate={allowFuture ? undefined : new Date()}
                 onChange={(_event, date) => date && setDraft(toISODate(date))}
               />
               <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 12, paddingTop: 4 }}>

@@ -10,9 +10,10 @@ import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { View } from "react-native";
+import { AppState, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { apiConfigured } from "../lib/api";
+import { prepareNotifications, syncLocalReminders, useNotificationTaps } from "../lib/localReminders";
 import { registerServiceWorker } from "../lib/serviceWorker";
 import { NotConfigured, SetUp, SignIn } from "../screens/Auth";
 import { SessionProvider, useSession } from "../session";
@@ -21,6 +22,7 @@ import { Shell } from "../ui/Shell";
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 registerServiceWorker();
+prepareNotifications();
 
 export default function RootLayout() {
   // The fonts ship inside the app, so the journal reads the same with no connection.
@@ -74,10 +76,29 @@ function Gate({ fontsReady }: { fontsReady: boolean }) {
 
   return (
     <Shell>
+      <Reminders />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="entries/[id]" />
+        <Stack.Screen name="people/[id]" />
       </Stack>
     </Shell>
   );
+}
+
+/**
+ * Keeps the phone's own reminder notifications in step with the journal (on
+ * opening the app and each time it comes back to the front), and opens Today
+ * when one is tapped. In the browser both are the service worker's job.
+ */
+function Reminders() {
+  useNotificationTaps();
+  useEffect(() => {
+    void syncLocalReminders();
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void syncLocalReminders();
+    });
+    return () => subscription.remove();
+  }, []);
+  return null;
 }

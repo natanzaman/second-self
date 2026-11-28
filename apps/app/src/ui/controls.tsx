@@ -118,6 +118,42 @@ export function Field({ label, hint, inputStyle, ...rest }: FieldProps) {
   );
 }
 
+interface ChoicesProps<V extends string> {
+  label: string;
+  options: { value: V; label: string }[];
+  value: V;
+  /** The options decide what V is; a state setter passed here must not widen it. */
+  onChange: (value: NoInfer<V>) => void;
+  /** Smaller text, for a filter above a list. */
+  small?: boolean;
+}
+
+/** Pick one of a few: words in a row, the chosen one underlined, like the ways to capture. */
+export function Choices<V extends string>({ label, options, value, onChange, small }: ChoicesProps<V>) {
+  const { colors } = useTheme();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 4 }}>
+      {options.map((option) => {
+        const selected = option.value === value;
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityRole="radio"
+            accessibilityLabel={option.label}
+            accessibilityState={{ checked: selected }}
+            onPress={() => onChange(option.value)}
+            style={{ paddingTop: 7, paddingBottom: 6, paddingHorizontal: small ? 10 : 12, borderBottomWidth: 3, borderColor: selected ? colors.ink : "transparent" }}
+          >
+            <T variant={small ? "body" : "lead"} weight="medium" color={selected ? colors.ink : colors.inkSoft}>
+              {option.label}
+            </T>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export function Notice({ children, problem, style }: { children: ReactNode; problem?: boolean; style?: StyleProp<ViewStyle> }) {
   const { colors } = useTheme();
   return (

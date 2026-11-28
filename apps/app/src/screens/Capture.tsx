@@ -11,7 +11,7 @@ import { fonts, size, useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
 import { LinkText, Notice } from "../ui/controls";
 import { DateField } from "../ui/DateField";
-import { Screen } from "../ui/Shell";
+import { Screen, useWide } from "../ui/Shell";
 import { T } from "../ui/Text";
 import { FilmPanel } from "./capture/FilmPanel";
 import { PagePanel } from "./capture/PagePanel";
@@ -33,6 +33,7 @@ export function Capture() {
   const session = useSession();
   const router = useRouter();
   const { colors } = useTheme();
+  const wide = useWide();
   const focused = useIsFocused();
   const params = useLocalSearchParams<{ way?: string }>();
 
@@ -99,6 +100,12 @@ export function Capture() {
 
   return (
     <Screen>
+      {/* A wide screen has Settings in its rail; a phone reaches it from here. The line keeps its place while recording, so nothing jumps. */}
+      {!wide && (
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", marginBottom: 6, opacity: busy ? 0 : 1, pointerEvents: busy ? "none" : "auto" }}>
+          <LinkText variant="small" label="Settings" onPress={() => router.navigate("/settings")} />
+        </View>
+      )}
       <DateField value={date} onChange={setDate} disabled={busy} label="Change the date this entry is about">
         <T variant="lead" weight="medium" soft>
           {relativeDay(date) ? `${relativeDay(date)}, ${weekday(date)}` : weekday(date)}
