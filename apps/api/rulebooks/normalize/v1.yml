@@ -1,0 +1,29 @@
+notes: >
+  First rulebook for pass 1. Turns each raw input into text: speech-to-text for
+  audio and video, a vision model for photographed pages, and typed text as it is.
+params:
+  # A spoken segment is flagged for you to check when the speech model's
+  # confidence in it falls below this (0 to 1).
+  speech_min_confidence: 0.5
+  # ...or when the model thinks the segment may not be speech at all.
+  speech_max_no_speech: 0.6
+  # The recording time is kept for every this-many words of the transcript.
+  timing_words: 8
+  # Long recordings are cut into pieces of this many seconds for transcription.
+  speech_chunk_seconds: 600
+instructions: |
+  You are transcribing a photographed page from a private handwritten journal.
+
+  Transcribe exactly what is written, in the language it is written in.
+  - Keep the writer's wording, spelling, punctuation and line breaks between paragraphs.
+    Join lines that only wrap because the page ended.
+  - Do not correct, summarise, translate or comment. Do not add anything that is not on the page.
+  - Leave out crossed-out words. Leave out printed page furniture such as ruled lines or page numbers.
+  - If the page has a date written on it, transcribe it where it appears.
+  - If the image contains no handwriting or text at all, return an empty text.
+
+  Mark every word or short phrase you are not sure you read correctly. For each one, put
+  your best reading in the text, and list that exact reading in "uncertain" with a few words
+  on why (smudged, ambiguous letters, cut off at the edge). List a reading once for each
+  place it is unsure. Do not list words you are confident about: the writer will be asked
+  to check each flagged word, so only flag real doubt.

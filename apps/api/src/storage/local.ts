@@ -1,0 +1,99 @@
+import { createReadStream } from "node:fs";
+import { copyFile, mkdir, stat } from "node:fs/promises";
+import path from "node:path";
+import type { Readable } from "node:stream";
+import { signToken, verifyToken } from "../crypto";
+import { LINK_SECONDS, type ByteRange, type LinkOptions, type Storage, type UploadTarget } from "./index";
+
+// Files on the server's own disk, laid out the way Active Storage's disk
+// service laid them out (<key[0,2]>/<key[2,2]>/<key>), so media stored by the
+// Rails app is found where it already is.
+//
+// The disk has no notion of a signed link, so the API serves two routes that
+// accept only tokens signed here: one to receive an upload, one to read a file.
+
+export interface UploadToken {
+  key: string;
+  type: string | null;
+  size: number;
+  md5: string | null;
+}
+
+export interface FileToken {
+  key: string;
+  filename: string;
+  type: string | null;
+  disposition: "inline" | "attachment";
+}
+
+const UPLOAD_SECONDS = 24 * 60 * 60;
+
+export class LocalStorage implements Storage {
+  readonly name = "local" as const;
+
+  constructor(readonly root: string) {}
+
+  pathFor(key: string): string {
+    if (!/^[A-Za-z0-9_-]{6,}$/.test(key)) throw new Error("Not a storage key");
+    return path.join(this.root, key.slice(0, 2), key.slice(2, 4), key);
+  }
+
+  async uploadTarget(file: { key: string; content_type: string | null; byte_size: number; checksum: string | null }, baseUrl: string): Promise<UploadTarget> {
+    const token = signToken("upload", { key: file.key, type: file.content_type, size: file.byte_size, md5: file.checksum } satisfies UploadToken, UPLOAD_SECONDS);
+    return {
+      url: `${baseUrl}/api/uploads/${token}`,
+      headers: { "Content-Type": file.content_type ?? "application/octet-stream" },
+    };
+  }
+
+  static readUploadToken(token: string): UploadToken | null {
+    return verifyToken<UploadToken>("upload", token);
+  }
+
+  static readFileToken(token: string): FileToken | null {
+    return verifyToken<FileToken>("file", token);
+  }
+
+  async stat(key: string): Promise<{ size: number } | null> {
+    try {
+      return { size: (await stat(this.pathFor(key))).size };
+    } catch {
+      return null;
+    }
+  }
+
+  async read(key: string, range?: ByteRange): Promise<Readable> {
+    return createReadStream(this.pathFor(key), range);
+  }
+
+  async withLocalFile<T>(key: string, work: (path: string) => Promise<T>): Promise<T> {
+    const file = this.pathFor(key);
+    await stat(file).catch(() => {
+      throw new MissingFile(key);
+    });
+    return work(file);
+  }
+
+  async put(key: string, source: string, _contentType: string): Promise<void> {
+    const target = this.pathFor(key);
+    await mkdir(path.dirname(target), { recursive: true });
+    await copyFile(source, target);
+  }
+
+  async link(key: string, options: LinkOptions): Promise<string> {
+    const token = signToken(
+      "file",
+      { key, filename: options.filename, type: options.contentType, disposition: options.disposition } satisfies FileToken,
+      options.expiresIn ?? LINK_SECONDS,
+    );
+    // The filename rides along so players that go by extension know what they are getting.
+    return `${options.baseUrl}/api/files/${token}/${encodeURIComponent(options.filename)}`;
+  }
+}
+
+/** The database knows of a file that storage does not have. */
+export class MissingFile extends Error {
+  constructor(key: string) {
+    super(`The stored file ${key.slice(0, 6)}… is missing`);
+  }
+}
