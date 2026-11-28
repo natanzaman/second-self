@@ -1,4 +1,4 @@
-import type { PushSettings, RegisterDeviceRequest } from "@second-self/shared";
+import type { PushSettings, RegisterDeviceRequest, UnregisterDeviceRequest } from "@second-self/shared";
 import { api } from "./api";
 
 // What only a particular device can do. In the browser: receiving reminders as
@@ -46,9 +46,15 @@ export async function enablePush(): Promise<PushResult> {
   return "enabled";
 }
 
-/** Stops reminders reaching this browser. The push service then refuses the journal's sends, which tells it to forget this browser. */
+/** Stops reminders reaching this browser: the journal forgets the subscription, then the browser drops it. */
 export async function disablePush(): Promise<"off" | "system"> {
-  await (await subscription())?.unsubscribe();
+  const current = await subscription();
+  if (current) {
+    const body: UnregisterDeviceRequest = { push_token: JSON.stringify(current) };
+    // If the journal cannot be reached, unsubscribing still stops delivery: the push service refuses its sends.
+    await api("/api/devices", { method: "DELETE", body }).catch(() => undefined);
+    await current.unsubscribe();
+  }
   return "off";
 }
 

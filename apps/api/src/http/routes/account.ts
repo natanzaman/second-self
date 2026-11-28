@@ -1,4 +1,4 @@
-import { registerDeviceRequest, setupConfirmRequest, setupRequest, signInRequest, type SetupConfirmResponse, type SetupResponse } from "@second-self/shared";
+import { registerDeviceRequest, unregisterDeviceRequest, setupConfirmRequest, setupRequest, signInRequest, type SetupConfirmResponse, type SetupResponse } from "@second-self/shared";
 import type { FastifyInstance } from "fastify";
 import QRCode from "qrcode";
 import { setupThrottle, signInThrottle } from "../../auth/throttle";
@@ -131,6 +131,19 @@ export function accountRoutes(app: FastifyInstance): void {
       .returning("id")
       .executeTakeFirstOrThrow();
     return reply.code(201).send({ device: { id: device.id } });
+  });
+
+  // Turning notifications off on a device forgets it, so nothing more is sent there.
+  app.delete("/api/devices", async (request) => {
+    const parsed = unregisterDeviceRequest.safeParse(request.body ?? {});
+    if (!parsed.success) throw missing("push_token");
+
+    const removed = await db()
+      .deleteFrom("devices")
+      .where("user_id", "=", request.auth.user!.id)
+      .where("push_token", "=", parsed.data.push_token)
+      .executeTakeFirst();
+    return { removed: Number(removed.numDeletedRows) };
   });
 }
 
