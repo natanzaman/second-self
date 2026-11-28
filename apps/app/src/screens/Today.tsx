@@ -310,9 +310,12 @@ function Line({ testID, lead, title, settled, source, children }: LineProps) {
 /** Says plainly that the journal, not you, marked this done, and shows the words it went by. */
 function FromJournal({ source }: { source: { moment_id: number; entry_id: number; quote: string } }) {
   const router = useRouter();
+  // The quote is the whole passage; a line of it is enough here, and the link opens the rest.
+  const words = source.quote.replace(/\s+/g, " ").trim();
+  const quote = words.length > 110 ? `${words.slice(0, words.lastIndexOf(" ", 110))}…` : words;
   return (
     <T variant="small" soft testID="from-journal">
-      From what you wrote: "{source.quote}" <LinkText variant="small" label="Open the passage" onPress={() => router.navigate(`/entries/${source.entry_id}?moment=${source.moment_id}`)} />
+      From what you wrote: "{quote}" <LinkText variant="small" label="Open the passage" onPress={() => router.navigate(`/entries/${source.entry_id}?moment=${source.moment_id}`)} />
     </T>
   );
 }

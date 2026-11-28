@@ -78,13 +78,18 @@ export const SUGGESTION_NAMES: Record<SuggestionKind, string> = {
 /** What accepting a suggestion would set, as a short line. Empty when the title says it all. */
 export function proposalText(kind: SuggestionKind, proposal: SuggestionProposal): string {
   if (kind === "task") return proposal.due_on ? `Due ${lowerFirst(dayText(proposal.due_on))}` : "No due date";
-  if (kind === "reminder") return proposal.remind_at ? `Reminds you ${lowerFirst(momentText(proposal.remind_at))}` : "No time set yet";
+  if (kind === "reminder") {
+    if (!proposal.remind_at) return "No time set yet";
+    const when = lowerFirst(momentText(proposal.remind_at));
+    return Date.parse(proposal.remind_at) <= Date.now() ? `Was for ${when}, which has passed` : `Reminds you ${when}`;
+  }
   if (kind === "schedule_block") {
     const slot = slotText({ start_time: proposal.start_time ?? null, end_time: proposal.end_time ?? null, part_of_day: proposal.part_of_day ?? null });
     const day = proposal.date ? dayText(proposal.date) : "";
     return [day, day ? lowerFirst(slot) : slot].filter(Boolean).join(", ");
   }
   if (kind === "goal") return proposal.first_step ? `First step: ${proposal.first_step}` : "";
+  if (kind === "check_in") return "You were reminded of this a few times and didn't answer. What happened?";
   return "";
 }
 

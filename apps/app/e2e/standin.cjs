@@ -46,7 +46,7 @@ const ref = (id) => {
 };
 
 const PLAN_TEXT = "Today I want to finish the budget draft in the morning, then lunch with Aviv at one.";
-const EVENING_TEXT = "I should email the landlord about the heating tomorrow. I'll call my sister at seven tonight. Sent the invoice to the client at last.";
+const EVENING_TEXT = "I should email the landlord about the heating tomorrow. I'll call my sister at seven tonight. Sent the invoice to the client at last. I really want to learn to sail properly.";
 const moments = [
   { id: 11, entry_id: 1, input_id: 101, position: 0, start_char: 0, end_char: PLAN_TEXT.length, start_ms: null, end_ms: null, text: PLAN_TEXT, label: "plan for the day" },
   { id: 21, entry_id: 2, input_id: 201, position: 0, start_char: 0, end_char: EVENING_TEXT.length, start_ms: null, end_ms: null, text: EVENING_TEXT, label: "landlord, sister and the invoice" },
@@ -71,8 +71,8 @@ const suggestions = [
   suggestion({ id: 3, kind: "task", title: "Email the landlord about the heating", quote: "I should email the landlord about the heating tomorrow.", proposal: { title: "Email the landlord about the heating", due_on: day(1) }, moment_id: 21, entry_id: 2, entry_kind: "text", occurred_on: YESTERDAY }),
   suggestion({ id: 4, kind: "reminder", title: "Call your sister", quote: "I'll call my sister at seven tonight.", proposal: { title: "Call your sister", remind_at: at(0, 19) }, moment_id: 21, entry_id: 2, entry_kind: "text", occurred_on: YESTERDAY }),
   suggestion({ id: 5, kind: "question", title: "Is Dana Levi the same person as Dana?", quote: "Met Dana Levi from the housing office.", proposal: { options: [{ value: "merge:1", label: "Yes, the same person" }, { value: "separate", label: "No, someone else" }] }, entity: ref(3), entry_id: 2, moment_id: 21, entry_kind: "text", occurred_on: day(-3) }),
-  suggestion({ id: 6, kind: "goal", title: "Learn to sail properly", quote: "I really want to learn to sail properly.", proposal: { title: "Learn to sail properly", first_step: "Book a trial lesson at the harbour" }, entry_id: 2, moment_id: 21, entry_kind: "voice", occurred_on: day(-2) }),
-  suggestion({ id: 7, kind: "check_in", title: "Still planning to book the dentist?", proposal: { options: [{ value: "done", label: "It's done" }, { value: "keep", label: "Still planning to" }, { value: "drop", label: "Let it go" }] } }),
+  suggestion({ id: 6, kind: "goal", title: "Learn to sail properly", quote: "I really want to learn to sail properly.", proposal: { title: "Learn to sail properly", first_step: "Book a trial lesson at the harbour" }, entry_id: 2, moment_id: 21, entry_kind: "text", occurred_on: YESTERDAY }),
+  suggestion({ id: 7, kind: "check_in", title: "Book the dentist", proposal: { options: [{ value: "done", label: "Done" }, { value: "keep", label: "Still on, remind me tomorrow" }, { value: "drop", label: "Let it go" }] } }),
 ];
 
 const tasks = [

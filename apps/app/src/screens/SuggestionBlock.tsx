@@ -55,7 +55,8 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
   const pending = suggestion.status === "pending";
   const asksSomething = suggestion.kind === "question" || suggestion.kind === "check_in";
   // A reminder needs a time and a schedule item needs a day before it can be accepted as it stands.
-  const incomplete = (suggestion.kind === "reminder" && !suggestion.proposal.remind_at) || (suggestion.kind === "schedule_block" && !suggestion.proposal.date);
+  const passed = suggestion.kind === "reminder" && !!suggestion.proposal.remind_at && Date.parse(suggestion.proposal.remind_at) <= Date.now();
+  const incomplete = (suggestion.kind === "reminder" && (!suggestion.proposal.remind_at || passed)) || (suggestion.kind === "schedule_block" && !suggestion.proposal.date);
 
   async function decide(path: string, body?: unknown) {
     setBusy(true);
@@ -72,7 +73,10 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
     }
   }
 
-  const detail = proposalText(suggestion.kind, suggestion.proposal);
+  // Once accepted with changes, what stands is your version: the proposal with your changes over it.
+  const stands: SuggestionProposal = suggestion.status === "accepted" && suggestion.edited && suggestion.decision ? { ...suggestion.proposal, ...(suggestion.decision as SuggestionProposal) } : suggestion.proposal;
+  const title = (suggestion.status === "accepted" && stands.title) || suggestion.title;
+  const detail = proposalText(suggestion.kind, stands);
 
   return (
     <View testID="suggestion" accessibilityLabel={`${SUGGESTION_NAMES[suggestion.kind]}: ${suggestion.title}`} style={{ gap: 10 }}>
@@ -98,7 +102,7 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
       {!editing && (
         <View>
           <T variant="lead" weight="medium" testID="suggestion-title">
-            {suggestion.title}
+            {title}
           </T>
           {detail !== "" && (
             <T variant="small" soft testID="suggestion-detail" style={{ marginTop: 2 }}>
@@ -129,7 +133,7 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
       {pending && !editing && !asksSomething && !inPlan && (
         <Row>
           {incomplete ? (
-            <Button label={suggestion.kind === "reminder" ? "Pick a time" : "Pick a day"} disabled={busy} onPress={() => setEditing(true)} />
+            <Button label={suggestion.kind === "reminder" ? (passed ? "Pick a new time" : "Pick a time") : "Pick a day"} disabled={busy} onPress={() => setEditing(true)} />
           ) : (
             <Button label="Accept" accessibilityLabel={`Accept: ${suggestion.title}`} disabled={busy} onPress={() => void decide("accept", {})} />
           )}
@@ -143,7 +147,10 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
           <T variant="small" weight="semibold" color={suggestion.status === "accepted" ? colors.ok : colors.inkSoft} testID="suggestion-outcome">
             {outcomeText(suggestion)}
           </T>
-          {suggestion.status !== "withdrawn" && <LinkText variant="small" label="Undo" accessibilityLabel={`Undo the decision on: ${suggestion.title}`} onPress={() => void decide("reopen")} />}
+          {/* An answer has already been acted on (names merged, a reminder set again), so it cannot be taken back here. */}
+          {suggestion.status !== "withdrawn" && !(asksSomething && suggestion.status === "accepted") && (
+            <LinkText variant="small" label="Undo" accessibilityLabel={`Undo the decision on: ${suggestion.title}`} onPress={() => void decide("reopen")} />
+          )}
         </Row>
       )}
 

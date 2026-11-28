@@ -1,16 +1,42 @@
 // Walks the phase 2 screens (Today, Inbox, People, the entry additions and the
-// navigation) in Chromium against the stand-in API in standin.cjs. It checks
-// the screens and their wording, not the backend: no models run and nothing is
-// stored. The journey against the real API is phase2-journey.cjs.
+// navigation) in Chromium, over a small journal that is the same either way:
 //
-//   node apps/app/e2e/standin.cjs &
-//   SHOTS=<dir> BASE=http://localhost:8400 node apps/app/e2e/phase2-screens.cjs
+//   against the stand-in (no backend, nothing stored):
+//     node apps/app/e2e/standin.cjs &
+//     SHOTS=<dir> BASE=http://localhost:8400 node apps/app/e2e/phase2-screens.cjs
+//
+//   against the real API with an empty journal, seeded from phase2-seed.sql
+//   once the account exists (no model runs; the rows stand in for extraction):
+//     SEED_DB=<database> [SETUP_TOKEN=...] SHOTS=<dir> BASE=http://localhost:3300 node apps/app/e2e/phase2-screens.cjs
+//
+// The journey that runs the real models is phase2-journey.cjs.
 const { chromium } = require("playwright");
+const { execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
 const path = require("node:path");
 
 const BASE = process.env.BASE || "http://localhost:8400";
 const SHOTS = process.env.SHOTS;
 const SCALE = Number(process.env.SCALE || 1);
+
+const pad = (number) => String(number).padStart(2, "0");
+/** "HH:MM" this many minutes from now, on the browser's clock (the script and the browser share one). */
+function clockIn(minutes) {
+  const date = new Date(Date.now() + minutes * 60_000);
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function totp(secret, at = Date.now()) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const c of secret.replace(/\s/g, "").toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, "0");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30000)));
+  const hmac = crypto.createHmac("sha1", key).update(counter).digest();
+  const offset = hmac[hmac.length - 1] & 0xf;
+  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1e6).padStart(6, "0");
+}
 
 const log = (...args) => console.log("•", ...args);
 let failures = 0;
@@ -22,7 +48,8 @@ function check(what, ok, detail = "") {
 
 (async () => {
   const browser = await chromium.launch();
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: SCALE, colorScheme: process.env.SCHEME || "light" });
+  // Lisbon keeps the same clock as this script in winter, and is not the server's default zone, so reporting it is visible.
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: SCALE, colorScheme: process.env.SCHEME || "light", timezoneId: "Europe/Lisbon" });
   const page = await context.newPage();
   current = page;
   const errors = [];
@@ -34,9 +61,31 @@ function check(what, ok, detail = "") {
   const tid = (id) => page.locator(`[data-testid="${id}"]:not([inert] *)`);
   const liveLink = (name) => page.locator('[role="link"]:not([inert] *)').filter({ hasText: new RegExp(`^${name}$`) });
 
-  // --- navigation on a phone ---
   await page.goto(BASE);
+  if (process.env.SEED_DB) {
+    // The real API: create the owner, then write the journal's rows.
+    await page.getByLabel("Email").fill("owner@example.com");
+    await page.getByLabel("Password").fill("a long passphrase for testing");
+    if (process.env.SETUP_TOKEN) await page.getByLabel("Setup token").fill(process.env.SETUP_TOKEN);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByRole("heading", { name: "Add the second factor" }).waitFor();
+    await page.getByLabel("Code from the app").fill(totp((await page.locator('[data-testid="otp-secret"]').textContent()).trim()));
+    await page.getByRole("button", { name: "Confirm the code" }).click();
+    await page.getByRole("button", { name: "I've saved them" }).click();
+    await page.getByRole("button", { name: "Start recording" }).waitFor();
+    const today = await page.evaluate(() => new Date().toLocaleDateString("en-CA"));
+    execFileSync("psql", ["-q", "-d", process.env.SEED_DB, "-v", `today=${today}`, "-f", path.join(__dirname, "phase2-seed.sql")], { stdio: ["ignore", "ignore", "inherit"] });
+    log("seeded the journal for", today);
+    await page.reload();
+  }
+
+  const zone = async () => (await page.evaluate(() => fetch("/api/session").then((response) => response.json()))).user?.time_zone;
+  await page.waitForFunction(() => fetch("/api/session").then((response) => response.json()).then((session) => session.user?.time_zone === "Europe/Lisbon"), null, { timeout: 10000 }).catch(() => undefined);
+  check("the journal knows this device's time zone", (await zone()) === "Europe/Lisbon", await zone());
+
+  // --- navigation on a phone ---
   await page.getByRole("button", { name: "Start recording" }).waitFor();
+  await page.waitForFunction(() => /7/.test(document.querySelector('[role="navigation"]')?.innerText ?? ""), null, { timeout: 15000 }).catch(() => undefined);
   const tabs = await page.getByRole("navigation").getByRole("link").allInnerTexts();
   check("phone tabs are Capture, Today, Timeline, People, Search", tabs.map((t) => t.replace(/\s*\d+$/, "").trim()).join(", ") === "Capture, Today, Timeline, People, Search", JSON.stringify(tabs));
   check("the Today tab carries the inbox count", /7/.test(tabs[1]), tabs[1]);
@@ -84,7 +133,7 @@ function check(what, ok, detail = "") {
   await page.getByRole("checkbox", { name: "Mark as done: Renew the passport" }).waitFor();
   await page.getByRole("button", { name: "Add a reminder" }).click();
   await page.getByLabel("Remind me to").fill("Take the bread out");
-  await page.getByLabel("Time", { exact: true }).fill("16:15");
+  await page.getByLabel("Time", { exact: true }).fill(clockIn(90));
   await page.getByRole("button", { name: "Add reminder" }).click();
   await tid("reminder").filter({ hasText: "Take the bread out" }).waitFor();
   await page.getByRole("button", { name: "Add to the schedule" }).click();
@@ -110,7 +159,7 @@ function check(what, ok, detail = "") {
 
   await page.getByRole("button", { name: "Edit: Call your sister" }).click();
   await page.getByLabel("What").fill("Call Dana");
-  await page.getByLabel("Time", { exact: true }).fill("19:30");
+  await page.getByLabel("Time", { exact: true }).fill(clockIn(150));
   await shot("p2-05-inbox-edit");
   await page.getByRole("button", { name: "Accept with these changes" }).click();
   await page.getByText("Reminder set, with your changes").waitFor();
@@ -120,11 +169,11 @@ function check(what, ok, detail = "") {
   await page.getByText("Dismissed").waitFor();
   check("dismiss: says so, with an undo", true);
 
-  await page.getByRole("button", { name: "Yes, the same person" }).click();
-  await page.getByText("You answered: Yes, the same person").waitFor();
-  await page.getByRole("button", { name: "Still planning to" }).click();
-  await page.getByText("You answered: Still planning to").waitFor();
-  check("questions and check-ins are answered with their own buttons", true);
+  await page.getByRole("button", { name: "No, someone else" }).click();
+  await page.getByText("You answered: No, someone else").waitFor();
+  await page.getByRole("button", { name: "Still on, remind me tomorrow" }).click();
+  await page.getByText("You answered: Still on, remind me tomorrow").waitFor();
+  check("questions and check-ins are answered with their own buttons, and an answer is final", (await page.getByRole("link", { name: /^Undo the decision on: (Is Dana Levi|Book the dentist)/ }).count()) === 0);
   check("the count on the Today tab is gone once nothing is pending", !/\d/.test(await nav("Today").innerText()), await nav("Today").innerText());
   await page.getByText("That's everything.").waitFor();
 
@@ -163,11 +212,12 @@ function check(what, ok, detail = "") {
   await tid("sheet-name").waitFor();
   await tid("mention").first().waitFor();
   check("the sheet has the summary, the months strip and who they come up with", (await tid("sheet-summary").isVisible()) && (await tid("months").isVisible()) && (await tid("related").count()) === 2);
-  check("what you have said is shown as quotes, paged", (await tid("mention").count()) === 5);
+  check("what you have said is shown as quotes", (await tid("mention").count()) >= 5);
   await shot("p2-08-sheet");
-  await page.getByRole("button", { name: "Show earlier passages" }).click();
+  // The stand-in pages by five; the real API by thirty, which this journal does not reach.
+  if ((await page.getByRole("button", { name: "Show earlier passages" }).count()) > 0) await page.getByRole("button", { name: "Show earlier passages" }).click();
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="mention"]:not([inert] *)').length === 9);
-  check("earlier passages load", true);
+  check("every passage can be reached", true);
 
   await page.getByRole("link", { name: "Edit", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("Dana R.");
@@ -178,7 +228,7 @@ function check(what, ok, detail = "") {
 
   await tid("mention").first().click();
   await tid("moment-target").waitFor();
-  check("a quote opens the entry at that moment", /\/entries\/2\?moment=21/.test(page.url()), page.url());
+  check("a quote opens the entry at that moment", /\/entries\/2\?moment=\d+/.test(page.url()), page.url());
 
   // --- the entry ---
   check("the moment lists who it mentions and what was found in it", (await page.getByRole("link", { name: "Open the sheet for Dana R." }).count()) === 1 && (await tid("found-item").count()) === 2, JSON.stringify(await tid("found-item").allInnerTexts()));
@@ -201,7 +251,7 @@ function check(what, ok, detail = "") {
   await shot("p2-10-merge");
   await page.getByRole("button", { name: "Merge into Dana R." }).click();
   await tid("sheet-name").filter({ hasText: "Dana R." }).waitFor();
-  check("after merging you are on the surviving sheet, which gained the other name", await page.getByText(/^Came up 10 times.*Also called .*Dana Levi/).isVisible());
+  check("after merging you are on the surviving sheet, which gained the other name and its passage", await page.getByText(/^Came up 10 times.*Also called .*Dana Levi/).isVisible());
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("link", { name: "Archive" }).click();
   await page.getByText("This sheet is archived.").waitFor();
@@ -214,6 +264,10 @@ function check(what, ok, detail = "") {
   await liveLink("Settings").click();
   await page.getByRole("heading", { name: "Settings" }).waitFor();
   check("Settings is reached from the link on Capture and leads back", (await page.getByRole("link", { name: "Back to capture" }).count()) === 1);
+  // Neither the stand-in nor a server without push keys can send to a browser, and the switch says so.
+  await page.getByRole("switch", { name: "Send reminders to this browser" }).click();
+  await tid("push-note").waitFor();
+  check("with no push key on the server, the notifications switch explains that in one line and stays off", /isn't set up to send notifications to browsers yet/.test(await tid("push-note").innerText()) && !(await page.getByRole("switch", { name: "Send reminders to this browser" }).isChecked()), await tid("push-note").innerText());
 
   // --- wide ---
   await page.setViewportSize({ width: 1280, height: 860 });
@@ -221,7 +275,7 @@ function check(what, ok, detail = "") {
   await tid("today-date").waitFor();
   const rail = await page.getByRole("navigation").getByRole("link").allInnerTexts();
   check("the wide rail lists Capture, Today, Inbox, Timeline, People, Search, Settings", rail.map((t) => t.replace(/\s*\d+$/, "").trim()).join(", ") === "Capture, Today, Inbox, Timeline, People, Search, Settings", JSON.stringify(rail));
-  check("on a wide screen the count sits on Inbox, and the top links are not repeated", /1/.test(rail[2]) && (await liveLink("Settings").count()) === 1, rail[2]);
+  check("on a wide screen the count sits on Inbox, and the top links are not repeated", /\d/.test(rail[2]) && (await liveLink("Settings").count()) === 1, rail[2]);
   await shot("p2-11-wide-today");
   await page.goto(`${BASE}/inbox`);
   await page.getByRole("heading", { name: "Inbox" }).waitFor();
