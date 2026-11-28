@@ -1,0 +1,190 @@
+import type { Entry } from "@second-self/shared";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
+import { Pressable, View } from "react-native";
+import { clockTime, dayAndMonth, duration, relativeDay, today, toISODate, weekday } from "../lib/dates";
+import { enqueue, flush, newId, onEntrySaved, remove, type OutboxItem } from "../lib/outbox";
+import { useOutbox } from "../lib/outbox/useOutbox";
+import { importSources, kindOf, pickImport, type PickedFile } from "../lib/pick";
+import { useSession } from "../session";
+import { fonts, size, useTheme } from "../theme";
+import { confirm } from "../ui/confirm";
+import { LinkText, Notice } from "../ui/controls";
+import { DateField } from "../ui/DateField";
+import { Screen } from "../ui/Shell";
+import { T } from "../ui/Text";
+import { FilmPanel } from "./capture/FilmPanel";
+import { PagePanel } from "./capture/PagePanel";
+import { TalkPanel } from "./capture/TalkPanel";
+import { WritePanel } from "./capture/WritePanel";
+
+type Way = "talk" | "write" | "page" | "film";
+
+const WAYS: { id: Way; name: string }[] = [
+  { id: "talk", name: "Talk" },
+  { id: "write", name: "Write" },
+  { id: "page", name: "Page" },
+  { id: "film", name: "Film" },
+];
+
+export const KIND_NAMES: Record<string, string> = { text: "Written", voice: "Voice", photo: "Page", video: "Film" };
+
+export function Capture() {
+  const session = useSession();
+  const router = useRouter();
+  const { colors } = useTheme();
+  const focused = useIsFocused();
+  const params = useLocalSearchParams<{ way?: string }>();
+
+  const [way, setWay] = useState<Way>(() => WAYS.find((option) => option.id === params.way)?.id ?? "talk");
+  const [date, setDate] = useState(today());
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Entry[]>([]);
+  const outbox = useOutbox().filter((item) => item.state !== "recording" && !item.entryId);
+
+  useEffect(() => onEntrySaved((entry, item) => void (!item.entryId && setSaved((list) => [entry, ...list].slice(0, 5)))), []);
+
+  const onBusy = useCallback((next: boolean) => setBusy(next), []);
+  const onProblem = useCallback((text: string | null) => setProblem(text), []);
+
+  // Imported files are dated by the file itself unless you have picked a date.
+  async function importFiles(files: PickedFile[]) {
+    setProblem(null);
+    for (const file of files) {
+      const modified = new Date(file.lastModified ?? Date.now());
+      const base = { id: newId(), origin: "imported" as const, occurredOn: date === today() ? toISODate(modified) : date, occurredAt: modified.toISOString() };
+      const kind = kindOf(file);
+
+      if (kind === "text") {
+        const body = (await file.text()).trim();
+        if (body) await enqueue({ ...base, kind: "text" }, [{ kind: "text", text: body }]);
+      } else if (kind) {
+        const entryKind = kind === "audio" ? "voice" : kind === "image" ? "photo" : "video";
+        await enqueue({ ...base, kind: entryKind }, [{ kind, mime: file.mime, name: file.name, blob: file.blob, uri: file.uri, durationMs: file.durationMs }]);
+      } else {
+        setProblem(`"${file.name}" isn't a recording, video, photo or text file, so it wasn't imported.`);
+      }
+    }
+  }
+
+  const ways = (
+    <View accessibilityRole="tablist" accessibilityLabel="Ways to add an entry" style={{ flexDirection: "row", justifyContent: "center", gap: 4 }}>
+      {WAYS.map((option) => {
+        const selected = way === option.id;
+        const disabled = busy && !selected;
+        return (
+          <Pressable
+            key={option.id}
+            accessibilityRole="tab"
+            accessibilityLabel={option.name}
+            accessibilityState={{ selected, disabled }}
+            disabled={disabled}
+            onPress={() => {
+              setWay(option.id);
+              setProblem(null);
+            }}
+            style={{ paddingTop: 9, paddingBottom: 8, paddingHorizontal: 15, borderBottomWidth: 3, borderColor: selected ? colors.ink : "transparent", opacity: disabled ? 0.4 : 1 }}
+          >
+            <T variant="lead" weight="medium" color={selected ? colors.ink : colors.inkSoft}>
+              {option.name}
+            </T>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const panel = { date, ways, onBusy, onProblem, active: focused };
+
+  return (
+    <Screen>
+      <DateField value={date} onChange={setDate} disabled={busy} label="Change the date this entry is about">
+        <T variant="lead" weight="medium" soft>
+          {relativeDay(date) ? `${relativeDay(date)}, ${weekday(date)}` : weekday(date)}
+        </T>
+        <T style={{ fontFamily: fonts.bold, fontSize: size.display, lineHeight: size.display + 2, letterSpacing: -1.3, marginTop: 2 }}>{dayAndMonth(date)}</T>
+      </DateField>
+      {date !== today() && (
+        <T variant="small" soft style={{ marginTop: 8 }}>
+          This entry will be filed under this date. <LinkText variant="small" label="Back to today" onPress={() => setDate(today())} />
+        </T>
+      )}
+
+      {session.offline && (
+        <Notice style={{ marginTop: 16 }}>
+          <T variant="small">No connection. What you capture stays on this device and is sent when you're back.</T>
+        </Notice>
+      )}
+
+      {way === "talk" && <TalkPanel {...panel} />}
+      {way === "write" && <WritePanel {...panel} />}
+      {way === "page" && <PagePanel {...panel} />}
+      {way === "film" && <FilmPanel {...panel} />}
+
+      <View style={{ alignItems: "center", gap: 12 }}>
+        {problem && (
+          <Notice problem>
+            <T variant="small">{problem}</T>
+          </Notice>
+        )}
+        {!busy && importSources.map((source) => <LinkText key={source.id} variant="small" label={source.label} onPress={() => void pickImport(source.id).then(importFiles)} />)}
+      </View>
+
+      {(outbox.length > 0 || saved.length > 0) && (
+        <View accessibilityLabel="Just captured" style={{ marginTop: 16 }}>
+          {outbox.map((item, index) => (
+            <Waiting key={item.id} item={item} first={index === 0} />
+          ))}
+          {saved.map((entry, index) => (
+            <View key={entry.id} testID="receipt" style={[receipt, { borderColor: colors.line, borderStyle: index === 0 && outbox.length === 0 ? "solid" : "dashed" }]}>
+              <T weight="semibold" color={colors.ok}>
+                Saved
+              </T>
+              <T soft style={{ flex: 1 }}>
+                {KIND_NAMES[entry.kind]}
+                {entry.occurred_on !== today() ? `, filed under ${dayAndMonth(entry.occurred_on)}` : ` at ${clockTime(entry.uploaded_at)}`}
+              </T>
+              <LinkText label="Open" accessibilityLabel={`Open the ${KIND_NAMES[entry.kind].toLowerCase()} entry`} onPress={() => router.navigate(`/entries/${entry.id}`)} />
+            </View>
+          ))}
+        </View>
+      )}
+    </Screen>
+  );
+}
+
+async function discard(id: string) {
+  if (await confirm("Discard this capture? It has not been saved anywhere else.", "Discard")) await remove(id);
+}
+
+const receipt = { flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", gap: 10, paddingVertical: 11, borderTopWidth: 1 } as const;
+
+function Waiting({ item, first }: { item: OutboxItem; first: boolean }) {
+  const { colors } = useTheme();
+  const length = item.inputs[0]?.durationMs;
+  return (
+    <View testID="receipt" style={[receipt, { borderColor: colors.line, borderStyle: first ? "solid" : "dashed" }]}>
+      <T weight="bold">{item.state === "sending" ? "Sending" : item.state === "failed" ? "Not saved" : "On this device"}</T>
+      <T soft style={{ flex: 1, minWidth: 160 }}>
+        {KIND_NAMES[item.kind]}
+        {length ? `, ${duration(length)}` : ""}
+        {item.state === "waiting" && ". It will be sent when the journal can be reached."}
+        {item.state === "failed" && `. ${item.error ?? ""}`}
+      </T>
+      {item.state !== "sending" && (
+        <View style={{ flexDirection: "row", gap: 12 }}>
+          <LinkText label="Send now" onPress={() => void flush({ includeFailed: true })} />
+          {item.state === "failed" && (
+            <LinkText label="Discard" onPress={() => void discard(item.id)} />
+          )}
+        </View>
+      )}
+      {item.state === "sending" && item.progress != null && (
+        <View style={{ width: "100%", height: 3, backgroundColor: colors.line, borderRadius: 3, overflow: "hidden" }}>
+          <View style={{ width: `${Math.round(item.progress * 100)}%`, height: "100%", backgroundColor: colors.ink }} />
+        </View>
+      )}
+    </View>
+  );
+}

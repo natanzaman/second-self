@@ -1,0 +1,177 @@
+import { useState, type ReactNode } from "react";
+import {
+  Pressable,
+  TextInput,
+  View,
+  type PressableProps,
+  type StyleProp,
+  type TextInputProps,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
+import { fonts, size, useTheme } from "../theme";
+import { T, type TProps } from "./Text";
+
+interface ButtonProps extends Omit<PressableProps, "children" | "style"> {
+  label: string;
+  /** Outlined rather than filled. */
+  quiet?: boolean;
+  style?: StyleProp<ViewStyle>;
+}
+
+export function Button({ label, quiet, disabled, style, ...rest }: ButtonProps) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      {...rest}
+      style={({ pressed }) => [
+        {
+          minHeight: 44,
+          paddingHorizontal: 18,
+          borderRadius: 32,
+          alignItems: "center",
+          justifyContent: "center",
+          alignSelf: "flex-start",
+          backgroundColor: quiet ? "transparent" : colors.ink,
+          borderWidth: quiet ? 1.5 : 0,
+          borderColor: colors.line,
+          opacity: disabled ? 0.45 : pressed ? 0.8 : 1,
+        },
+        style,
+      ]}
+    >
+      <T weight="semibold" color={quiet ? colors.ink : colors.paper}>
+        {label}
+      </T>
+    </Pressable>
+  );
+}
+
+interface LinkProps extends Omit<TProps, "children"> {
+  label: string;
+  onPress(): void;
+}
+
+/** An underlined text action. Sits inline inside a sentence or on its own. */
+export function LinkText({ label, onPress, variant, style, ...rest }: LinkProps) {
+  const { colors } = useTheme();
+  return (
+    <T
+      accessibilityRole="link"
+      variant={variant}
+      weight="medium"
+      onPress={onPress}
+      suppressHighlighting
+      {...rest}
+      style={[{ textDecorationLine: "underline", textDecorationColor: colors.line }, style]}
+    >
+      {label}
+    </T>
+  );
+}
+
+interface FieldProps extends TextInputProps {
+  label: string;
+  hint?: string;
+  inputStyle?: StyleProp<TextStyle>;
+}
+
+export function Field({ label, hint, inputStyle, ...rest }: FieldProps) {
+  const { colors } = useTheme();
+  const [focused, setFocused] = useState(false);
+  return (
+    <View style={{ gap: 6 }}>
+      <T variant="small" weight="semibold" nativeID={`${label}-label`}>
+        {label}
+      </T>
+      <TextInput
+        accessibilityLabel={label}
+        placeholderTextColor={colors.inkSoft}
+        {...rest}
+        onFocus={(event) => (setFocused(true), rest.onFocus?.(event))}
+        onBlur={(event) => (setFocused(false), rest.onBlur?.(event))}
+        style={[
+          {
+            minHeight: 46,
+            paddingVertical: 10,
+            paddingHorizontal: 14,
+            borderWidth: 1.5,
+            borderColor: focused ? colors.ink : colors.line,
+            borderRadius: 10,
+            backgroundColor: colors.paperRaised,
+            color: colors.ink,
+            fontFamily: fonts.regular,
+            fontSize: size.body,
+          },
+          inputStyle,
+        ]}
+      />
+      {hint && (
+        <T variant="small" soft>
+          {hint}
+        </T>
+      )}
+    </View>
+  );
+}
+
+export function Notice({ children, problem, style }: { children: ReactNode; problem?: boolean; style?: StyleProp<ViewStyle> }) {
+  const { colors } = useTheme();
+  return (
+    <View
+      accessibilityRole={problem ? "alert" : undefined}
+      style={[
+        {
+          paddingVertical: 12,
+          paddingHorizontal: 14,
+          borderRadius: 10,
+          backgroundColor: colors.paperRaised,
+          borderWidth: 1.5,
+          borderColor: problem ? colors.record : colors.line,
+        },
+        style,
+      ]}
+    >
+      {children}
+    </View>
+  );
+}
+
+export function Row({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 12 }, style]}>{children}</View>;
+}
+
+export function Rule({ dashed }: { dashed?: boolean }) {
+  const { colors } = useTheme();
+  return <View style={{ borderTopWidth: 1, borderColor: colors.line, borderStyle: dashed ? "dashed" : "solid" }} />;
+}
+
+/** A collapsible section, like the web app's <details>. */
+export function Disclosure({ title, children, onOpen, small }: { title: string; children: ReactNode; onOpen?: () => void; small?: boolean }) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={small ? { paddingTop: 6 } : { borderTopWidth: 1, borderColor: colors.line, paddingVertical: 14 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => {
+          if (!open) onOpen?.();
+          setOpen(!open);
+        }}
+        style={{ flexDirection: "row", justifyContent: "space-between", gap: 16 }}
+      >
+        <T variant={small ? "small" : "body"} weight={small ? "medium" : "semibold"} style={{ flex: 1 }}>
+          {title}
+        </T>
+        <T soft variant={small ? "small" : "body"}>
+          {open ? "−" : "+"}
+        </T>
+      </Pressable>
+      {open && children}
+    </View>
+  );
+}

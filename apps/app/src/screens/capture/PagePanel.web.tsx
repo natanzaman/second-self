@@ -1,0 +1,50 @@
+import { useState } from "react";
+import { enqueue, newId } from "../../lib/outbox";
+import { photographPages, type PickedFile } from "../../lib/pick";
+import { useTheme } from "../../theme";
+import { LinkText } from "../../ui/controls";
+import { InkTrace } from "../../ui/InkTrace";
+import { CameraGlyph, CheckGlyph, Key } from "../../ui/Key";
+import { PageThumbs } from "./PageThumbs";
+import { Hint, KeyArea, Stage, type PanelProps } from "./parts";
+
+/** Pages in the browser: the phone's camera through a file input, or any image file. */
+export function PagePanel({ date, ways }: PanelProps) {
+  const { colors } = useTheme();
+  const [pages, setPages] = useState<PickedFile[]>([]);
+
+  async function add() {
+    const added = await photographPages();
+    setPages((list) => [...list, ...added]);
+  }
+
+  async function save() {
+    if (pages.length === 0) return;
+    await enqueue(
+      { id: newId(), kind: "photo", origin: "live", occurredOn: date, occurredAt: new Date().toISOString() },
+      pages.map((page) => ({ kind: "image" as const, mime: page.mime || "image/jpeg", name: page.name, blob: page.blob })),
+    );
+    setPages([]);
+  }
+
+  const label = pages.length === 0 ? "Photograph a page" : `Save ${pages.length === 1 ? "page" : `${pages.length} pages`}`;
+
+  return (
+    <>
+      <Stage>{pages.length > 0 ? <PageThumbs pages={pages} onRemove={(index) => setPages((list) => list.filter((_, i) => i !== index))} /> : <InkTrace />}</Stage>
+      {ways}
+      <KeyArea>
+        <Key label={label} glyph={pages.length > 0 ? <CheckGlyph color={colors.paper} /> : <CameraGlyph color={colors.paper} />} onPress={() => void (pages.length > 0 ? save() : add())} />
+        <Hint>
+          {pages.length === 0 ? (
+            "Photograph a page from your paper journal."
+          ) : (
+            <>
+              {label} <LinkText label="Add another page" onPress={() => void add()} />
+            </>
+          )}
+        </Hint>
+      </KeyArea>
+    </>
+  );
+}
