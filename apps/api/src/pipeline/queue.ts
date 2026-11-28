@@ -1,0 +1,150 @@
+import { PgBoss } from "pg-boss";
+
+// The job queue. Jobs live in Postgres (pg-boss, in its own schema), so a job
+// survives a restart and a failed one is retried with a growing delay.
+//
+// The pipeline only needs the small interface below. pg-boss answers it in the
+// running app; tests use the in-memory queue, which runs jobs on demand so a
+// test decides exactly when work happens.
+
+/** How many times a job is retried after its first attempt. */
+export const RETRY_LIMIT = 5;
+
+export interface JobMeta {
+  /** 0 for the first attempt. */
+  attempt: number;
+  /** True when a failure now will not be retried. */
+  lastAttempt: boolean;
+}
+
+export type JobHandler = (payload: any, meta: JobMeta) => Promise<void>;
+
+export interface JobQueue {
+  send(name: string, payload: object): Promise<void>;
+  /** Start running jobs for these queues in this process. */
+  work(handlers: Record<string, JobHandler>): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export class PgBossQueue implements JobQueue {
+  private boss: PgBoss;
+  private started: Promise<unknown> | null = null;
+  private queues = new Set<string>();
+
+  constructor(
+    connectionString: string,
+    private options: { concurrency: number; pollingIntervalSeconds?: number } = { concurrency: 2 },
+  ) {
+    this.boss = new PgBoss({ connectionString, max: 4 });
+    // Journal content can sit in job payloads; never print the error objects whole.
+    this.boss.on("error", (error) => console.error(`job queue error: ${(error as Error).name}`));
+  }
+
+  private async ready(name: string): Promise<void> {
+    this.started ??= this.boss.start();
+    await this.started;
+    if (this.queues.has(name)) return;
+    await this.boss.createQueue(name, {
+      retryLimit: RETRY_LIMIT,
+      retryDelay: 15,
+      retryBackoff: true,
+      retryDelayMax: 600,
+      // Transcribing a long recording takes a while; do not hand the job to someone else mid-way.
+      expireInSeconds: 3600,
+    });
+    this.queues.add(name);
+  }
+
+  async send(name: string, payload: object): Promise<void> {
+    await this.ready(name);
+    await this.boss.send(name, payload);
+  }
+
+  async work(handlers: Record<string, JobHandler>): Promise<void> {
+    for (const [name, handler] of Object.entries(handlers)) {
+      await this.ready(name);
+      await this.boss.work(
+        name,
+        { localConcurrency: this.options.concurrency, pollingIntervalSeconds: this.options.pollingIntervalSeconds ?? 1 },
+        async (jobs) => {
+          for (const job of jobs) await handler(job.data, { attempt: job.retryCount, lastAttempt: job.retryCount >= RETRY_LIMIT });
+        },
+      );
+    }
+  }
+
+  async stop(): Promise<void> {
+    if (!this.started) return;
+    await this.started;
+    await this.boss.stop({ graceful: true, timeout: 10_000 });
+  }
+}
+
+interface MemoryJob {
+  name: string;
+  payload: object;
+  attempt: number;
+}
+
+/**
+ * A queue held in memory. Nothing runs until `drain` is called; a job that
+ * throws is set aside to retry, the way pg-boss would schedule it for later.
+ */
+export class MemoryQueue implements JobQueue {
+  private handlers: Record<string, JobHandler> = {};
+  /** Jobs ready to run. */
+  ready: MemoryJob[] = [];
+  /** Jobs that failed and are waiting for their retry. */
+  retrying: MemoryJob[] = [];
+  /** Every job run so far, in order, by queue name. */
+  ran: string[] = [];
+  /** The errors thrown by jobs during the last drain. */
+  errors: Error[] = [];
+
+  async send(name: string, payload: object): Promise<void> {
+    // Through JSON, as a real queue would carry it.
+    this.ready.push({ name, payload: JSON.parse(JSON.stringify(payload)), attempt: 0 });
+  }
+
+  async work(handlers: Record<string, JobHandler>): Promise<void> {
+    this.handlers = { ...this.handlers, ...handlers };
+  }
+
+  async stop(): Promise<void> {}
+
+  /** Runs every ready job, and every job those enqueue, to completion. */
+  async drain(options: { retry?: boolean } = {}): Promise<void> {
+    this.errors = [];
+    for (;;) {
+      const job = this.ready.shift();
+      if (!job) {
+        if (!options.retry || this.retrying.length === 0) return;
+        this.retryNow();
+        continue;
+      }
+      const handler = this.handlers[job.name];
+      if (!handler) throw new Error(`No handler for ${job.name}`);
+
+      this.ran.push(job.name);
+      try {
+        await handler(job.payload, { attempt: job.attempt, lastAttempt: job.attempt >= RETRY_LIMIT });
+      } catch (error) {
+        this.errors.push(error as Error);
+        if (job.attempt < RETRY_LIMIT) this.retrying.push({ ...job, attempt: job.attempt + 1 });
+      }
+    }
+  }
+
+  /** Time passes: the jobs waiting on a retry become ready. */
+  retryNow(): void {
+    this.ready.push(...this.retrying);
+    this.retrying = [];
+  }
+
+  clear(): void {
+    this.ready = [];
+    this.retrying = [];
+    this.ran = [];
+    this.errors = [];
+  }
+}

@@ -1,0 +1,77 @@
+import type { PassName, RunTrigger } from "@second-self/shared";
+import { db, json } from "../db";
+import type { PipelineRunRow, Rulebook } from "../db/schema";
+import { fetchRulebook, rulebookLabel } from "../domain/rulebooks";
+
+// Shared bookkeeping: every pass records a pipeline run with what it was given,
+// what it produced, which model answered, what it cost and which rules applied.
+
+export interface PassContext {
+  trigger: RunTrigger;
+  /** Rulebook versions to use instead of the active ones, per pass. */
+  versions: Partial<Record<PassName, number>>;
+}
+
+export interface Outcome {
+  output: unknown;
+  provider?: string | null;
+  model?: string | null;
+  usage?: Record<string, number>;
+  cost_usd?: number | null;
+  status?: "succeeded" | "skipped";
+}
+
+export async function recordRun(
+  context: PassContext,
+  run: { pass: PassName; entryId: number; assetId?: number | null; input: unknown },
+  work: (run: PipelineRunRow, rulebook: Rulebook) => Promise<Outcome>,
+): Promise<PipelineRunRow> {
+  const rulebook = await fetchRulebook(run.pass, context.versions[run.pass]);
+  const started = new Date();
+  const row = await db()
+    .insertInto("pipeline_runs")
+    .values({
+      entry_id: run.entryId,
+      asset_id: run.assetId ?? null,
+      rulebook_id: rulebook.id,
+      pass: run.pass,
+      rule_version: rulebookLabel(rulebook),
+      trigger: context.trigger,
+      status: "running",
+      input: json(run.input),
+      started_at: started,
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+
+  const finish = (values: { status: string; output?: string; provider?: string | null; model?: string | null; usage?: string; cost_usd?: number | null; error?: string }) => {
+    const finished = new Date();
+    return db()
+      .updateTable("pipeline_runs")
+      .set({ ...values, finished_at: finished, duration_ms: finished.getTime() - started.getTime(), updated_at: finished })
+      .where("id", "=", row.id)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+  };
+
+  try {
+    const outcome = await work(row, rulebook);
+    return await finish({
+      status: outcome.status ?? "succeeded",
+      output: json(outcome.output),
+      provider: outcome.provider ?? null,
+      model: outcome.model ?? null,
+      usage: json(outcome.usage ?? {}),
+      cost_usd: outcome.cost_usd ?? null,
+    });
+  } catch (error) {
+    await finish({ status: "failed", error: `${(error as Error).constructor.name}: ${(error as Error).message}` });
+    throw error;
+  }
+}
+
+/** Adds up per-call costs, or null if any call's price is unknown. */
+export function totalCost(costs: (number | null)[]): number | null {
+  if (costs.length === 0 || costs.some((cost) => cost === null)) return null;
+  return Math.round(costs.reduce<number>((sum, cost) => sum + (cost ?? 0), 0) * 1e6) / 1e6;
+}
