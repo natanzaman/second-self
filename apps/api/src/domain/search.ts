@@ -11,7 +11,6 @@ const OPEN = "\u0001";
 const CLOSE = "\u0002";
 const LIMIT = 40;
 const RRF_K = 60;
-const MAX_DISTANCE = 0.75;
 
 export interface SearchOptions {
   from?: string | null;
@@ -73,7 +72,8 @@ async function byMeaning(query: string, options: SearchOptions, limit: number): 
       WHERE ${scope(options)} AND moments.embedding_model = ${model} LIMIT 1`.execute(db());
     if (any.rows.length === 0) return [];
 
-    const embedded = await ai.for("embedding").embed([query], { purpose: "query" });
+    const embedder = ai.for("embedding");
+    const embedded = await embedder.embed([query], { purpose: "query" });
     const literal = vector(embedded.vectors[0]!);
     const result = await sql<Row>`
       SELECT ${COLUMNS}, (moments.embedding <=> ${literal}::vector) AS distance
@@ -81,7 +81,7 @@ async function byMeaning(query: string, options: SearchOptions, limit: number): 
       WHERE ${scope(options)} AND moments.embedding_model = ${model}
       ORDER BY distance
       LIMIT ${Math.floor(limit / 2)}`.execute(db());
-    return result.rows.filter((row) => Number(row.distance) < MAX_DISTANCE);
+    return result.rows.filter((row) => Number(row.distance) < embedder.maxDistance);
   } catch (error) {
     if (!(error instanceof AiError)) throw error;
     console.warn(`semantic search unavailable: ${error.constructor.name}`);

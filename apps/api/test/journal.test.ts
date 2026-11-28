@@ -224,6 +224,18 @@ describe("the journal over HTTP", () => {
     expect(embedding.purposes).toEqual(["document", "document", "query"]);
   });
 
+  test("how close a meaning must be is the embedding model's call, not one number for all", async () => {
+    // To the fake, "a lazy zebra" is about 0.53 from "zzz": inside the old
+    // global cut-off of 0.75, outside a model that asks for 0.3.
+    const search = (embedding: FakeEmbedding) => ai.with({ embedding }, async () => (await api.get("/api/search?q=zzz")).json.results.map((result: { text: string }) => result.text));
+    await ai.with({ embedding: new FakeEmbedding() }, async () => {
+      await process(await textEntry("zzzz zzzz zzzz buzzing"));
+      await process(await textEntry("a lazy zebra"));
+    });
+    expect(await search(new FakeEmbedding(0.75))).toEqual(["zzzz zzzz zzzz buzzing", "a lazy zebra"]);
+    expect(await search(new FakeEmbedding(0.3))).toEqual(["zzzz zzzz zzzz buzzing"]);
+  });
+
   test("every pass on an entry can be opened with its input and output", async () => {
     const entry = await process(await textEntry("One thing. Another thing."));
     const { runs } = (await api.get(`/api/entries/${entry.id}/runs`)).json;

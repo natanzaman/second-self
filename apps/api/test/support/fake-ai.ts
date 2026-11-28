@@ -58,6 +58,9 @@ export class FakeEmbedding {
   readonly model = "fake-embedding";
   purposes: (string | undefined)[] = [];
 
+  /** The cosine distance beyond which search drops a match. */
+  constructor(readonly maxDistance = 0.75) {}
+
   async embed(texts: string[], options?: { purpose?: "document" | "query" }): Promise<Embeddings> {
     this.purposes.push(options?.purpose);
     const vectors = texts.map((text) => {
@@ -76,6 +79,7 @@ export class FakeEmbedding {
 export class Unavailable {
   readonly provider = "fake";
   readonly model = "fake-down";
+  readonly maxDistance = 0.75;
 
   private down(): never {
     throw new TransientError("Model is unavailable right now");

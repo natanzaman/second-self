@@ -75,6 +75,8 @@ export interface Llm extends Named {
 export type EmbeddingPurpose = "document" | "query";
 
 export interface Embedder extends Named {
+  /** The cosine distance beyond which a search match is noise. It differs from model to model. */
+  readonly maxDistance: number;
   embed(texts: string[], options?: { purpose?: EmbeddingPurpose }): Promise<Embeddings>;
 }
 

@@ -20,7 +20,8 @@ interface Recorded {
 
 let server: Server;
 let requests: Recorded[];
-let respond: (request: Recorded) => { status?: number; body: unknown };
+/** `cut` sends the status and half the body, then drops the connection. */
+let respond: (request: Recorded) => { status?: number; body: unknown; cut?: boolean };
 const saved = { ...process.env };
 
 beforeEach(async () => {
@@ -38,9 +39,15 @@ beforeEach(async () => {
       }
       const recorded = { method: incoming.method!, url: incoming.url!, headers: incoming.headers, body };
       requests.push(recorded);
-      const { status = 200, body: reply } = respond(recorded);
+      const { status = 200, body: reply, cut = false } = respond(recorded);
+      const text = JSON.stringify(reply);
+      if (cut) {
+        outgoing.writeHead(status, { "content-type": "application/json", "content-length": String(text.length) });
+        outgoing.write(text.slice(0, Math.floor(text.length / 2)), () => incoming.socket.destroy());
+        return;
+      }
       // Tell the SDKs not to retry, so a failure is reported at once.
-      outgoing.writeHead(status, { "content-type": "application/json", "x-should-retry": "false" }).end(JSON.stringify(reply));
+      outgoing.writeHead(status, { "content-type": "application/json", "x-should-retry": "false" }).end(text);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -289,13 +296,15 @@ describe("OpenAI", () => {
 describe("Gemini", () => {
   // Each request gets back a vector of the asked-for size that is not unit
   // length, so the test can see that we normalise it: [3, 4, 0, ...] has length 5.
+  // The third value is the number in the text ("moment 7" -> 7), so every vector
+  // can be traced back to the text it was made from.
   const embeddings = (request: Recorded, extra: Record<string, unknown> = {}) => ({
     body: {
-      embeddings: (request.body.requests as { embedContentConfig: { outputDimensionality: number } }[]).map((one, index) => {
+      embeddings: (request.body.requests as { content: { parts: { text: string }[] }; embedContentConfig: { outputDimensionality: number } }[]).map((one) => {
         const values = new Array<number>(one.embedContentConfig.outputDimensionality).fill(0);
         values[0] = 3;
         values[1] = 4;
-        values[2] = index; // keeps each vector telling us where it came from
+        values[2] = Number(/(\d+)\s*$/.exec(one.content.parts[0]!.text)?.[1] ?? 0);
         return { values };
       }),
       usageMetadata: { promptTokenCount: 10 * (request.body.requests as unknown[]).length },
@@ -329,7 +338,8 @@ describe("Gemini", () => {
       expect(Math.hypot(...vector)).toBeCloseTo(1, 9);
     }
     expect(result.vectors[0]!.slice(0, 3)).toEqual([0.6, 0.8, 0]);
-    expect(result.vectors[101]![2]! / result.vectors[101]![0]!).toBeCloseTo(1 / 3, 9); // second batch, second item
+    // Across all three batches, vector i came from text i.
+    expect(result.vectors.map((vector) => Math.round((3 * vector[2]!) / vector[0]!))).toEqual(texts.map((_text, i) => i));
     expect([result.provider, result.model, result.usage, result.cost_usd]).toEqual(["gemini", "gemini-embedding-2@1536", { input_tokens: 2500 }, 0.0005]);
   });
 
@@ -374,6 +384,34 @@ describe("Gemini", () => {
     respond = () => ({ body: "not json at all" });
     await expect(embed(["one"])).rejects.toThrow(AiError);
     await expect(embed(["one"])).rejects.not.toThrow(TransientError);
+  });
+
+  test("an all-zero vector or a value that is not a number is refused, not stored", async () => {
+    respond = () => ({ body: { embeddings: [{ values: new Array(1536).fill(0) }] } });
+    await expect(embed(["one"])).rejects.toThrow("Gemini returned an all-zero vector");
+    for (const bad of [null, "0.5", Number.NaN]) {
+      respond = () => ({ body: { embeddings: [{ values: [bad, ...new Array(1535).fill(0.1)] }] } });
+      const error = await embed(["one"]).then(() => null, (caught: unknown) => caught);
+      expect(error, String(bad)).toBeInstanceOf(AiError);
+      expect(error, String(bad)).not.toBeInstanceOf(TransientError);
+      expect((error as Error).message).toBe("Gemini returned a vector with a value that is not a number");
+    }
+  });
+
+  test("a request timeout, or a connection lost while the answer is arriving, is transient", async () => {
+    respond = () => ({ status: 408, body: { error: { code: 408, status: "DEADLINE_EXCEEDED" } } });
+    await expect(embed(["one"])).rejects.toThrow(TransientError);
+    respond = (request) => ({ ...embeddings(request), cut: true });
+    await expect(embed(["one"])).rejects.toThrow(TransientError);
+  });
+
+  test("each embedding model brings its own relevance cut-off for search", async () => {
+    // Calibrated live; see GEMINI_MAX_DISTANCE in the provider.
+    expect(ai.for("embedding").maxDistance).toBe(0.32);
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-001";
+    expect(ai.for("embedding").maxDistance).toBe(0.37);
+    process.env.AI_EMBEDDING = "openai:text-embedding-3-small";
+    expect(ai.for("embedding").maxDistance).toBe(0.75); // unchanged
   });
 
   test("rate limits, outages and lost connections are transient; a rejection is not, and never repeats the journal text", async () => {

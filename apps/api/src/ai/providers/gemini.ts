@@ -17,6 +17,19 @@ const MAX_DIMENSIONS = 3072;
 const BATCH = 100;
 const TIMEOUT_MS = 60_000;
 
+/**
+ * Search's cut-off: cosine distances above this are noise. Calibrated live on
+ * 2026-11-28 with 20 made-up journal moments and 10 queries (6 with one clear
+ * match, 4 with none), query and document prefixes on:
+ *   gemini-embedding-2@1536   matching 0.209-0.298 (median 0.244), the rest 0.339-0.498 (median 0.439)
+ *   gemini-embedding-2@768    matching 0.201-0.288, the rest 0.322-0.487
+ *   gemini-embedding-001@1536 matching 0.271-0.346, the rest 0.384-0.528
+ * Each value sits in that model's gap, nearer the noise so looser paraphrases
+ * still count. (text-embedding-3-small on the same set: matching 0.401-0.640,
+ * the rest 0.702-1.031.) A model not listed gets gemini-embedding-2's value.
+ */
+const GEMINI_MAX_DISTANCE: Record<string, number> = { "gemini-embedding-2": 0.32, "gemini-embedding-001": 0.37 };
+
 /** "gemini-embedding-2" -> "gemini-embedding-2@1536"; a size already given is kept. */
 export function geminiModelName(model: string): string {
   if (!model || /@\d+$/.test(model)) return model;
@@ -31,6 +44,7 @@ interface BatchResponse {
 export class GeminiProvider {
   readonly provider = "gemini";
   readonly model: string;
+  readonly maxDistance: number;
   private apiModel: string;
   private dimensions: number;
   private apiKey: string;
@@ -50,6 +64,7 @@ export class GeminiProvider {
     }
     this.apiModel = match[1]!;
     this.dimensions = dimensions;
+    this.maxDistance = GEMINI_MAX_DISTANCE[this.apiModel] ?? GEMINI_MAX_DISTANCE["gemini-embedding-2"]!;
   }
 
   /** Vectors come back unit length whatever the model, so cosine distance compares like with like. */
@@ -65,6 +80,8 @@ export class GeminiProvider {
       for (const row of rows) {
         const values = row.values ?? [];
         if (values.length !== this.dimensions) throw new AiError(`Gemini returned a ${values.length}-dimension vector; expected ${this.dimensions}`);
+        if (!values.every((value) => typeof value === "number" && Number.isFinite(value))) throw new AiError("Gemini returned a vector with a value that is not a number");
+        if (values.every((value) => value === 0)) throw new AiError("Gemini returned an all-zero vector");
         vectors.push(normalise(values));
       }
       // gemini-embedding-001 reports no token count; record none rather than zero.
@@ -103,13 +120,20 @@ export class GeminiProvider {
       throw new TransientError(`Could not reach Gemini (${error instanceof Error ? error.name : "unknown error"})`);
     }
 
+    // A timeout or a dropped connection can also strike while the body arrives.
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      throw new TransientError(`Lost the connection to Gemini (${error instanceof Error ? error.name : "unknown error"})`);
+    }
     let parsed: unknown;
     try {
-      parsed = await response.json();
+      parsed = JSON.parse(text);
     } catch {
       parsed = null;
     }
-    if (response.status === 429 || response.status >= 500) throw new TransientError(`Gemini is unavailable right now (${response.status})`);
+    if (response.status === 408 || response.status === 429 || response.status >= 500) throw new TransientError(`Gemini is unavailable right now (${response.status})`);
     if (!response.ok) {
       const status = (parsed as { error?: { status?: unknown } } | null)?.error?.status;
       const code = typeof status === "string" && /^[A-Z_]+$/.test(status) ? ` ${status}` : "";
@@ -127,5 +151,5 @@ function prefixed(text: string, purpose: EmbeddingPurpose): string {
 
 function normalise(values: number[]): number[] {
   const length = Math.hypot(...values);
-  return length > 0 ? values.map((value) => value / length) : values;
+  return values.map((value) => value / length);
 }
