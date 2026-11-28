@@ -18,6 +18,8 @@ export interface UsersTable {
   otp_confirmed_at: NullableTimestamp;
   otp_last_used_step: number | null;
   recovery_code_digests: Json<string[]>;
+  /** IANA time zone name, set by the client. */
+  time_zone: Generated<string>;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -205,6 +207,151 @@ export interface EvidenceTable {
   updated_at: Timestamp;
 }
 
+// --- phase 2: extraction and actions (migrations/003_phase_two.sql) -----------
+
+export interface EntitiesTable {
+  id: Generated<number>;
+  kind: string;
+  name: string;
+  aliases: Json<string[]>;
+  relation: string | null;
+  summary: string | null;
+  summary_rule_version: string | null;
+  first_seen_on: ColumnType<string | null, string | null | undefined, string | null>;
+  last_seen_on: ColumnType<string | null, string | null | undefined, string | null>;
+  mention_count: Generated<number>;
+  entry_count: Generated<number>;
+  merged_into_id: number | null;
+  archived_at: NullableTimestamp;
+  user_edited_at: NullableTimestamp;
+  /** pgvector, written as "[1,2,3]". */
+  embedding: string | null;
+  embedding_model: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface MentionsTable {
+  id: Generated<number>;
+  entity_id: number;
+  moment_id: number;
+  entry_id: number;
+  pipeline_run_id: number | null;
+  surface: string;
+  quote: string;
+  start_char: number | null;
+  end_char: number | null;
+  active: Generated<boolean>;
+  superseded_at: NullableTimestamp;
+  created_at: Timestamp;
+}
+
+export interface ExtractedItemsTable {
+  id: Generated<number>;
+  moment_id: number;
+  entry_id: number;
+  pipeline_run_id: number | null;
+  kind: string;
+  text: string;
+  quote: string;
+  details: Json<Record<string, unknown>>;
+  active: Generated<boolean>;
+  superseded_at: NullableTimestamp;
+  created_at: Timestamp;
+}
+
+export interface LinksTable {
+  id: Generated<number>;
+  a_type: string;
+  a_id: number;
+  b_type: string;
+  b_id: number;
+  strength: Generated<number>;
+  together_count: Generated<number>;
+  last_seen_on: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface LevelChangesTable {
+  id: Generated<number>;
+  core_memory_id: number;
+  old_level: number | null;
+  new_level: number;
+  reason: string;
+  rule_version: string;
+  created_at: Timestamp;
+}
+
+export interface SuggestionsTable {
+  id: Generated<number>;
+  kind: string;
+  status: Generated<string>;
+  title: string;
+  quote: string | null;
+  moment_id: number | null;
+  entry_id: number | null;
+  extracted_item_id: number | null;
+  entity_id: number | null;
+  reminder_id: number | null;
+  proposal: Json<Record<string, unknown>>;
+  decision: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
+  edited: Generated<boolean>;
+  pipeline_run_id: number | null;
+  rule_version: string;
+  decided_at: NullableTimestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface TasksTable {
+  id: Generated<number>;
+  title: string;
+  notes: string | null;
+  due_on: ColumnType<string | null, string | null | undefined, string | null>;
+  status: Generated<string>;
+  done_at: NullableTimestamp;
+  done_source: string | null;
+  done_moment_id: number | null;
+  suggestion_id: number | null;
+  core_memory_id: number | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface EventsTable {
+  id: Generated<number>;
+  title: string;
+  date: DateString;
+  start_time: string | null;
+  end_time: string | null;
+  part_of_day: string | null;
+  status: Generated<string>;
+  done_source: string | null;
+  done_moment_id: number | null;
+  suggestion_id: number | null;
+  core_memory_id: number | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface RemindersTable {
+  id: Generated<number>;
+  title: string;
+  remind_at: ColumnType<Date, Date | string, Date | string>;
+  status: Generated<string>;
+  sent_count: Generated<number>;
+  last_sent_at: NullableTimestamp;
+  next_nudge_at: NullableTimestamp;
+  acknowledged_at: NullableTimestamp;
+  task_id: number | null;
+  event_id: number | null;
+  suggestion_id: number | null;
+  core_memory_id: number | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
 export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
@@ -218,6 +365,15 @@ export interface Database {
   moments: MomentsTable;
   core_memories: CoreMemoriesTable;
   evidence: EvidenceTable;
+  entities: EntitiesTable;
+  mentions: MentionsTable;
+  extracted_items: ExtractedItemsTable;
+  links: LinksTable;
+  level_changes: LevelChangesTable;
+  suggestions: SuggestionsTable;
+  tasks: TasksTable;
+  events: EventsTable;
+  reminders: RemindersTable;
 }
 
 export type User = Selectable<UsersTable>;
@@ -230,3 +386,11 @@ export type TranscriptRow = Selectable<TranscriptsTable>;
 export type PipelineRunRow = Selectable<PipelineRunsTable>;
 export type MomentRow = Selectable<MomentsTable>;
 export type NewMoment = Insertable<MomentsTable>;
+export type EntityRow = Selectable<EntitiesTable>;
+export type MentionRow = Selectable<MentionsTable>;
+export type ExtractedItemRow = Selectable<ExtractedItemsTable>;
+export type LinkRow = Selectable<LinksTable>;
+export type SuggestionRow = Selectable<SuggestionsTable>;
+export type TaskRow = Selectable<TasksTable>;
+export type EventRow = Selectable<EventsTable>;
+export type ReminderRow = Selectable<RemindersTable>;

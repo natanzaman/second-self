@@ -20,7 +20,10 @@ const { values } = parseArgs({
     to: { type: "string" },
     "normalize-version": { type: "string" },
     "segment-version": { type: "string" },
+    "extract-version": { type: "string" },
+    "resolve-version": { type: "string" },
     "connect-version": { type: "string" },
+    "propose-version": { type: "string" },
   },
 });
 

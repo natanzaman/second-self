@@ -25,8 +25,12 @@ export type InputRole = (typeof INPUT_ROLES)[number];
 export const TRANSCRIPT_SOURCES = ["typed", "machine", "user"] as const;
 export type TranscriptSource = (typeof TRANSCRIPT_SOURCES)[number];
 
-/** The pipeline passes phase 1 runs. Later phases add extract, resolve, reflect and propose. */
-export const PASSES = ["normalize", "segment", "connect"] as const;
+/**
+ * The pipeline passes, in the order they run for an entry. Phase 1 brought
+ * normalize, segment and the embedding half of connect; phase 2 adds extract,
+ * resolve, the linking half of connect, and propose. Reflect arrives in phase 3.
+ */
+export const PASSES = ["normalize", "segment", "extract", "resolve", "connect", "propose"] as const;
 export type PassName = (typeof PASSES)[number];
 
 export const RUN_STATUSES = ["running", "succeeded", "failed", "skipped"] as const;
@@ -77,6 +81,10 @@ export interface Moment {
   end_ms: number | null;
   text: string;
   label: string | null;
+  /** People, places, projects and interests found in this moment (single entry only). */
+  mentions?: import("./phase2").Mention[];
+  /** Events, accomplishments, intentions and self-descriptions found in it (single entry only). */
+  items?: import("./phase2").ExtractedItem[];
 }
 
 /** One raw input of an entry: typed text, or an audio, image or video file. */
@@ -119,6 +127,8 @@ export interface Entry {
   processed_at: ISODateTime | null;
   moment_count: number;
   uncertain_count: number;
+  /** Suggestions from this entry still waiting in the inbox. */
+  pending_suggestions?: number;
   /** The first few moment labels (lists only). */
   labels?: string[];
   inputs: EntryInput[];
@@ -163,14 +173,25 @@ export interface Status {
   /** "local" for the server's disk, otherwise object storage. */
   storage: string;
   rulebooks: { pass: string; version: number; notes: string | null }[];
-  counts: { entries: number; archived: number; moments: number; waiting: number; failed: number };
+  counts: {
+    entries: number;
+    archived: number;
+    moments: number;
+    waiting: number;
+    failed: number;
+    /** Phase 2. Optional so an older server still satisfies the type. */
+    people?: number;
+    interests?: number;
+    inbox?: number;
+    open_tasks?: number;
+  };
   spend_usd: number;
 }
 
 export interface SessionState {
   state: "setup_required" | "signed_out" | "signed_in";
   setup_token_required: boolean;
-  user: { email: string; recovery_codes_left: number } | null;
+  user: { email: string; recovery_codes_left: number; time_zone?: string } | null;
   /** Required in the X-CSRF-Token header on changes made with the session cookie. */
   csrf_token: string;
   /** Only when a token session was asked for: the bearer token, shown once. */

@@ -68,7 +68,7 @@ describe("adopting a database the Rails app built", () => {
           ('file', 'Asset', 1, 1, '2026-11-28 08:15:00'), ('audio_track', 'Asset', 1, 2, '2026-11-28 08:15:05');
       `);
 
-      expect(await migrate(pool)).toEqual(["001_baseline", "002_typescript_port"]);
+      expect(await migrate(pool)).toEqual(["001_baseline", "002_typescript_port", "003_phase_two"]);
       expect(await migrate(pool)).toEqual([]); // and running it again changes nothing
 
       const files = (await pool.query("SELECT asset_id, role, key, filename, content_type, byte_size, checksum, created_at FROM files ORDER BY id")).rows;
@@ -86,7 +86,11 @@ describe("adopting a database the Rails app built", () => {
       expect(entry.created_at.toISOString()).toBe("2026-11-28T08:15:00.123Z");
 
       const tables = (await pool.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")).rows.map((row) => row.tablename);
-      expect(tables).toEqual(["assets", "core_memories", "devices", "entries", "evidence", "files", "migrations", "moments", "pipeline_runs", "rulebooks", "sessions", "transcripts", "users"]);
+      // Rails' own tables are gone; phase 2's tables (003) sit beside the originals.
+      expect(tables).toEqual([
+        "assets", "core_memories", "devices", "entities", "entries", "events", "evidence", "extracted_items", "files", "level_changes", "links",
+        "mentions", "migrations", "moments", "pipeline_runs", "reminders", "rulebooks", "sessions", "suggestions", "tasks", "transcripts", "users",
+      ]);
     } finally {
       await pool.end();
     }
@@ -95,7 +99,7 @@ describe("adopting a database the Rails app built", () => {
   test("a fresh database gets the same schema with no Rails tables to convert", async () => {
     const pool = new pg.Pool({ connectionString: url() });
     try {
-      expect(await migrate(pool)).toEqual(["001_baseline", "002_typescript_port"]);
+      expect(await migrate(pool)).toEqual(["001_baseline", "002_typescript_port", "003_phase_two"]);
       const types = (await pool.query("SELECT DISTINCT data_type FROM information_schema.columns WHERE table_schema = 'public' AND data_type LIKE 'timestamp%'")).rows;
       expect(types).toEqual([{ data_type: "timestamp with time zone" }]);
       const fks = (await pool.query("SELECT count(*)::int AS count FROM pg_constraint WHERE contype = 'f' AND conname LIKE 'fk_rails_%'")).rows[0];
