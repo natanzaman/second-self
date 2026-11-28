@@ -20,7 +20,8 @@ interface Recorded {
 
 let server: Server;
 let requests: Recorded[];
-let respond: (request: Recorded) => { status?: number; body: unknown };
+/** `cut` sends the status and half the body, then drops the connection. */
+let respond: (request: Recorded) => { status?: number; body: unknown; cut?: boolean };
 const saved = { ...process.env };
 
 beforeEach(async () => {
@@ -38,9 +39,15 @@ beforeEach(async () => {
       }
       const recorded = { method: incoming.method!, url: incoming.url!, headers: incoming.headers, body };
       requests.push(recorded);
-      const { status = 200, body: reply } = respond(recorded);
+      const { status = 200, body: reply, cut = false } = respond(recorded);
+      const text = JSON.stringify(reply);
+      if (cut) {
+        outgoing.writeHead(status, { "content-type": "application/json", "content-length": String(text.length) });
+        outgoing.write(text.slice(0, Math.floor(text.length / 2)), () => incoming.socket.destroy());
+        return;
+      }
       // Tell the SDKs not to retry, so a failure is reported at once.
-      outgoing.writeHead(status, { "content-type": "application/json", "x-should-retry": "false" }).end(JSON.stringify(reply));
+      outgoing.writeHead(status, { "content-type": "application/json", "x-should-retry": "false" }).end(text);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -49,6 +56,8 @@ beforeEach(async () => {
   process.env.ANTHROPIC_BASE_URL = base;
   process.env.OPENAI_API_KEY = "test-key";
   process.env.OPENAI_BASE_URL = `${base}/v1`;
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_BASE_URL = `${base}/v1beta`;
 });
 
 afterEach(async () => {
@@ -92,9 +101,11 @@ describe("configuration", () => {
       speech_to_text: { provider: "openai", model: "whisper-1" },
       vision: { provider: "claude", model: "claude-opus-5-5" },
       llm: { provider: "claude", model: "claude-opus-5-5" },
-      embedding: { provider: "openai", model: "text-embedding-3-small" },
+      embedding: { provider: "gemini", model: "gemini-embedding-2@1536" },
     });
 
+    delete process.env.GEMINI_API_KEY;
+    expect(ai.configuration().embedding).toEqual({ provider: "openai", model: "text-embedding-3-small" });
     delete process.env.ANTHROPIC_API_KEY;
     expect(ai.configuration().vision).toEqual({ provider: "openai", model: "gpt-5.5" });
     delete process.env.OPENAI_API_KEY;
@@ -108,9 +119,29 @@ describe("configuration", () => {
     expect(() => ai.for("embedding")).toThrow(/Unknown AI provider "mystery"/);
   });
 
+  test("Gemini is only for embeddings, and its model name always carries the vector size", () => {
+    process.env.AI_LLM = "gemini:gemini-embedding-2";
+    expect(() => ai.for("llm")).toThrow(/Gemini is used only for embeddings/);
+
+    // The name is what connect and search compare, so it must say the size.
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-001";
+    expect(ai.configuration().embedding).toEqual({ provider: "gemini", model: "gemini-embedding-001@1536" });
+    expect(ai.for("embedding").model).toBe("gemini-embedding-001@1536");
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-2@768";
+    expect(ai.configuration().embedding).toEqual({ provider: "gemini", model: "gemini-embedding-2@768" });
+    expect(ai.for("embedding").model).toBe("gemini-embedding-2@768");
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-2@5000";
+    expect(() => ai.for("embedding")).toThrow(NotConfigured);
+
+    delete process.env.GEMINI_API_KEY;
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-2";
+    expect(() => ai.for("embedding")).toThrow("GEMINI_API_KEY is not set");
+  });
+
   test("costs come from the price table, and an unlisted model has none", () => {
     expect(ai.cost("claude-opus-5-5", { input_tokens: 1000, output_tokens: 500 })).toBe(0.014);
     expect(ai.cost("whisper-1", { audio_seconds: 60 })).toBe(0.006);
+    expect(ai.cost("gemini-embedding-2", { input_tokens: 1_000_000 })).toBe(0.2);
     expect(ai.cost("some-new-model", { input_tokens: 10 })).toBeNull();
   });
 });
@@ -259,6 +290,150 @@ describe("OpenAI", () => {
     await expect(ask()).rejects.toThrow(TransientError);
     respond = () => ({ status: 400, body: { error: { message: "Invalid schema for response_format" } } });
     await expect(ask()).rejects.toThrow(/OpenAI rejected the request \(400\): .*Invalid schema/);
+  });
+});
+
+describe("Gemini", () => {
+  // Each request gets back a vector of the asked-for size that is not unit
+  // length, so the test can see that we normalise it: [3, 4, 0, ...] has length 5.
+  // The third value is the number in the text ("moment 7" -> 7), so every vector
+  // can be traced back to the text it was made from.
+  const embeddings = (request: Recorded, extra: Record<string, unknown> = {}) => ({
+    body: {
+      embeddings: (request.body.requests as { content: { parts: { text: string }[] }; embedContentConfig: { outputDimensionality: number } }[]).map((one) => {
+        const values = new Array<number>(one.embedContentConfig.outputDimensionality).fill(0);
+        values[0] = 3;
+        values[1] = 4;
+        values[2] = Number(/(\d+)\s*$/.exec(one.content.parts[0]!.text)?.[1] ?? 0);
+        return { values };
+      }),
+      usageMetadata: { promptTokenCount: 10 * (request.body.requests as unknown[]).length },
+      ...extra,
+    },
+  });
+  const embed = (texts: string[], purpose?: "document" | "query") => ai.for("embedding").embed(texts, purpose ? { purpose } : undefined);
+
+  beforeEach(() => {
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-2";
+  });
+
+  test("documents are sent in batches of at most 100 with the key in a header, and come back in order, unit length and costed", async () => {
+    respond = (request) => embeddings(request);
+    const texts = Array.from({ length: 250 }, (_, i) => `moment ${i}`);
+    const result = await embed(texts, "document");
+
+    expect(requests.map((request) => request.body.requests.length)).toEqual([100, 100, 50]);
+    const [request] = requests;
+    expect([request!.method, request!.url]).toEqual(["POST", "/v1beta/models/gemini-embedding-2:batchEmbedContents"]); // no key in the URL
+    expect(request!.headers["x-goog-api-key"]).toBe("test-key");
+    expect(request!.body.requests[1]).toEqual({
+      model: "models/gemini-embedding-2",
+      content: { parts: [{ text: "title: none | text: moment 1" }] },
+      embedContentConfig: { outputDimensionality: 1536 },
+    });
+
+    expect(result.vectors).toHaveLength(250);
+    expect(result.vectors.every((vector) => vector.length === 1536)).toBe(true);
+    for (const vector of [result.vectors[0]!, result.vectors[99]!, result.vectors[249]!]) {
+      expect(Math.hypot(...vector)).toBeCloseTo(1, 9);
+    }
+    expect(result.vectors[0]!.slice(0, 3)).toEqual([0.6, 0.8, 0]);
+    // Across all three batches, vector i came from text i.
+    expect(result.vectors.map((vector) => Math.round((3 * vector[2]!) / vector[0]!))).toEqual(texts.map((_text, i) => i));
+    expect([result.provider, result.model, result.usage, result.cost_usd]).toEqual(["gemini", "gemini-embedding-2@1536", { input_tokens: 2500 }, 0.0005]);
+  });
+
+  test("a query is marked as a search query; with no purpose given, text is embedded as a document", async () => {
+    respond = (request) => embeddings(request);
+    await embed(["where did I sail"], "query");
+    await embed(["where did I sail"]);
+    expect(requests.map((request) => request.body.requests[0].content.parts[0].text)).toEqual([
+      "task: search result | query: where did I sail",
+      "title: none | text: where did I sail",
+    ]);
+    expect(requests[0]!.body.requests[0].embedContentConfig.taskType).toBeUndefined();
+  });
+
+  test("gemini-embedding-001 takes the purpose as a task type, in the older top-level fields, and reports no token count", async () => {
+    // Checked live 2026-11-28: this model ignores embedContentConfig (it returned
+    // 3072 values), honours the top-level fields, sends no usageMetadata, and its
+    // reduced vectors are not unit length.
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-001";
+    respond = (request) => {
+      const requested = request.body.requests as { outputDimensionality: number }[];
+      return { body: { embeddings: requested.map((one) => ({ values: [3, 4, ...new Array<number>(one.outputDimensionality - 2).fill(0)] })) } };
+    };
+    const result = await embed(["a walk by the sea"], "document");
+    await embed(["the sea"], "query");
+
+    expect(requests.map((request) => request.url)).toEqual(Array(2).fill("/v1beta/models/gemini-embedding-001:batchEmbedContents"));
+    expect(requests.map((request) => request.body.requests[0])).toEqual([
+      { model: "models/gemini-embedding-001", content: { parts: [{ text: "a walk by the sea" }] }, outputDimensionality: 1536, taskType: "RETRIEVAL_DOCUMENT" },
+      { model: "models/gemini-embedding-001", content: { parts: [{ text: "the sea" }] }, outputDimensionality: 1536, taskType: "RETRIEVAL_QUERY" },
+    ]);
+    // No token count means no cost on record, rather than a cost of zero.
+    expect([result.model, result.usage, result.cost_usd]).toEqual(["gemini-embedding-001@1536", {}, null]);
+    expect(result.vectors[0]!.slice(0, 2)).toEqual([0.6, 0.8]);
+  });
+
+  test("an answer of the wrong shape is a plain failure", async () => {
+    respond = () => ({ body: { embeddings: [{ values: [1, 0] }] } });
+    await expect(embed(["one"])).rejects.toThrow("Gemini returned a 2-dimension vector; expected 1536");
+    respond = () => ({ body: { embeddings: [] } });
+    await expect(embed(["one"])).rejects.toThrow("Gemini returned 0 embeddings for 1 texts");
+    respond = () => ({ body: "not json at all" });
+    await expect(embed(["one"])).rejects.toThrow(AiError);
+    await expect(embed(["one"])).rejects.not.toThrow(TransientError);
+  });
+
+  test("an all-zero vector or a value that is not a number is refused, not stored", async () => {
+    respond = () => ({ body: { embeddings: [{ values: new Array(1536).fill(0) }] } });
+    await expect(embed(["one"])).rejects.toThrow("Gemini returned an all-zero vector");
+    for (const bad of [null, "0.5", Number.NaN]) {
+      respond = () => ({ body: { embeddings: [{ values: [bad, ...new Array(1535).fill(0.1)] }] } });
+      const error = await embed(["one"]).then(() => null, (caught: unknown) => caught);
+      expect(error, String(bad)).toBeInstanceOf(AiError);
+      expect(error, String(bad)).not.toBeInstanceOf(TransientError);
+      expect((error as Error).message).toBe("Gemini returned a vector with a value that is not a number");
+    }
+  });
+
+  test("a request timeout, or a connection lost while the answer is arriving, is transient", async () => {
+    respond = () => ({ status: 408, body: { error: { code: 408, status: "DEADLINE_EXCEEDED" } } });
+    await expect(embed(["one"])).rejects.toThrow(TransientError);
+    respond = (request) => ({ ...embeddings(request), cut: true });
+    await expect(embed(["one"])).rejects.toThrow(TransientError);
+  });
+
+  test("each embedding model brings its own relevance cut-off for search", async () => {
+    // Calibrated live; see GEMINI_MAX_DISTANCE in the provider.
+    expect(ai.for("embedding").maxDistance).toBe(0.32);
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-001";
+    expect(ai.for("embedding").maxDistance).toBe(0.37);
+    process.env.AI_EMBEDDING = "openai:text-embedding-3-small";
+    expect(ai.for("embedding").maxDistance).toBe(0.75); // unchanged
+  });
+
+  test("rate limits, outages and lost connections are transient; a rejection is not, and never repeats the journal text", async () => {
+    const secret = "I told nobody about the letter";
+    for (const status of [429, 500, 503]) {
+      respond = () => ({ status, body: { error: { code: status, message: "busy", status: "UNAVAILABLE" } } });
+      await expect(embed([secret]), String(status)).rejects.toThrow(TransientError);
+    }
+
+    respond = () => ({ status: 400, body: { error: { code: 400, message: `Invalid value at 'requests[0]' (${secret})`, status: "INVALID_ARGUMENT" } } });
+    const failure = (texts: string[]) => embed(texts).then(() => new Error("expected a failure"), (caught: unknown) => caught as Error);
+    const error = await failure([secret]);
+    expect(error).toBeInstanceOf(AiError);
+    expect(error).not.toBeInstanceOf(TransientError);
+    expect(error.message).toBe("Gemini rejected the request (400 INVALID_ARGUMENT)");
+    expect(String(error.stack)).not.toContain(secret);
+
+    await new Promise((resolve) => server.close(resolve));
+    const lost = await failure([secret]);
+    expect(lost).toBeInstanceOf(TransientError);
+    expect(lost.message).not.toContain(secret);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   });
 });
 

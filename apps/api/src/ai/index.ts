@@ -1,6 +1,7 @@
 import type { AiCapability, ModelChoice } from "@second-self/shared";
 import { config } from "../config";
 import { ClaudeProvider } from "./providers/claude";
+import { GeminiProvider, geminiModelName } from "./providers/gemini";
 import { OpenAiProvider } from "./providers/openai";
 import { cost } from "./prices";
 import { NotConfigured, type Adapters } from "./types";
@@ -12,7 +13,7 @@ import { NotConfigured, type Adapters } from "./types";
 //   ai.for("speech_to_text").transcribe(path)
 //   ai.for("vision").readHandwriting(path, { instructions })
 //   ai.for("llm").json({ instructions, input, schema })
-//   ai.for("embedding").embed(texts)
+//   ai.for("embedding").embed(texts, { purpose: "document" | "query" })
 //
 // Configure with AI_SPEECH_TO_TEXT, AI_VISION, AI_LLM and AI_EMBEDDING, each as
 // "provider:model" (for example "claude:claude-opus-5-5" or "openai:whisper-1"),
@@ -42,8 +43,9 @@ function setting(capability: AiCapability): [string, string] | null {
   const explicit = process.env[ENV_KEYS[capability]];
   if (explicit === "none") return null;
   if (explicit) {
-    const [provider, ...model] = explicit.split(":");
-    return [provider ?? "", model.join(":")];
+    const [provider = "", ...model] = explicit.split(":");
+    // A Gemini model's name carries its vector size, so connect and search compare like with like.
+    return [provider, provider === "gemini" ? geminiModelName(model.join(":")) : model.join(":")];
   }
   return defaultFor(capability);
 }
@@ -53,10 +55,12 @@ function defaultFor(capability: AiCapability): [string, string] | null {
 
   const claude = !!process.env.ANTHROPIC_API_KEY;
   const openai = !!process.env.OPENAI_API_KEY;
+  const gemini = !!process.env.GEMINI_API_KEY;
   switch (capability) {
     case "speech_to_text":
       return openai ? ["openai", "whisper-1"] : null;
     case "embedding":
+      if (gemini) return ["gemini", geminiModelName("gemini-embedding-2")];
       return openai ? ["openai", "text-embedding-3-small"] : null;
     case "vision":
     case "llm":
@@ -72,6 +76,10 @@ function build<K extends AiCapability>(capability: K, provider: string, model: s
       throw new NotConfigured(`Claude has no ${WHAT[capability]} endpoint. Set ${ENV_KEYS[capability]} to another provider.`);
     }
     return new ClaudeProvider(model) as unknown as Adapters[K];
+  }
+  if (provider === "gemini") {
+    if (capability !== "embedding") throw new NotConfigured(`Gemini is used only for embeddings here. Set ${ENV_KEYS[capability]} to another provider.`);
+    return new GeminiProvider(model) as unknown as Adapters[K];
   }
   throw new NotConfigured(`Unknown AI provider "${provider}"`);
 }
