@@ -57,12 +57,19 @@ export function apiRoot(): string {
 /**
  * "postgres:///name" means a local database over the Unix socket as the current
  * system user, the way psql and Rails read it. node-pg needs both spelled out.
+ * The socket folder differs by platform: Homebrew Postgres and Postgres.app on
+ * macOS use /tmp, Linux packages use /var/run/postgresql. PGHOST overrides it.
  */
-export function localDatabaseUrl(url: string, env: NodeJS.ProcessEnv = process.env): string {
+export function localDatabaseUrl(
+  url: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
   const match = url.match(/^(postgres(?:ql)?):\/\/\/([^?]+)$/);
   if (!match) return url;
   const user = encodeURIComponent(env.PGUSER || os.userInfo().username);
-  return `${match[1]}://${user}@/${match[2]}?host=${env.PGHOST || "/var/run/postgresql"}`;
+  const socketFolder = env.PGHOST || (platform === "darwin" ? "/tmp" : "/var/run/postgresql");
+  return `${match[1]}://${user}@/${match[2]}?host=${socketFolder}`;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

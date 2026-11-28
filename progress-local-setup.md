@@ -27,3 +27,9 @@ Works from HANDOFF.md ("First run on the Mac"). Branch claude/handoff-spec-revie
 - Not verified: API keys present in the shell (a hook blocks the check), any pipeline pass with real models, Node 22 (ran on 25.2.1), anything on the iPhone.
 - Found: on macOS the API's default socket dir (/var/run/postgresql, apps/api/src/config.ts:65) is wrong for Homebrew Postgres, so HANDOFF.md's first-run block fails without PGHOST=/tmp. Not fixed.
 - Next: Natan creates the account and journals one entry of each kind (HANDOFF "Suggested order" step 1).
+
+## Socket default fix (2026-11-28 11:58Z)
+- apps/api/src/config.ts `localDatabaseUrl`: socket folder defaults to /tmp on macOS, /var/run/postgresql elsewhere; PGHOST still overrides. README row for DATABASE_URL updated. HANDOFF.md's first-run block now needs only PGPORT=5433 on this Mac (because Postgres 17 is on 5433).
+- Regression test added in apps/api/test/port.test.ts; seen failing before the fix. `PGPORT=5433 npm test` with PGHOST unset: 119 passed (119). Typecheck clean.
+- Review (code-reviewer, Opus high, fresh context): no serious findings; 2 minor. Applied #1 (assert loadConfig follows process.platform). Not applied, open question: `postgres:///name?sslmode=...` (a query string) skips the socket expansion (pre-existing, config.ts regex).
+- Reverse: `git revert` the commit below.

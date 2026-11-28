@@ -464,3 +464,22 @@ describe("in production", () => {
     expect(loadConfig({ NODE_ENV: "test", DATABASE_URL: "postgres://prod/journal" }).databaseUrl).toMatch("second_self_api_test");
   });
 });
+
+describe("a local database named without a host", () => {
+  test("uses the socket folder of the platform it runs on, unless PGHOST names one", async () => {
+    const { localDatabaseUrl } = await import("../src/config");
+    const env = { PGUSER: "natan" };
+    // Homebrew Postgres and Postgres.app put the socket in /tmp; Linux packages use /var/run/postgresql.
+    expect(localDatabaseUrl("postgres:///journal", env, "darwin")).toBe("postgres://natan@/journal?host=/tmp");
+    expect(localDatabaseUrl("postgres:///journal", env, "linux")).toBe("postgres://natan@/journal?host=/var/run/postgresql");
+    expect(localDatabaseUrl("postgres:///journal", { ...env, PGHOST: "/somewhere" }, "darwin")).toBe("postgres://natan@/journal?host=/somewhere");
+    // A URL that names its host is left alone.
+    expect(localDatabaseUrl("postgres://db.example/journal", env, "darwin")).toBe("postgres://db.example/journal");
+    // The server's own configuration follows the platform it is running on.
+    const { loadConfig } = await import("../src/config");
+    const folder = process.platform === "darwin" ? "/tmp" : "/var/run/postgresql";
+    expect(loadConfig({ NODE_ENV: "development", PGUSER: "natan" }).databaseUrl).toBe(
+      `postgres://natan@/second_self_development?host=${folder}`,
+    );
+  });
+});
