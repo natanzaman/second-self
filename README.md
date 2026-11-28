@@ -4,7 +4,11 @@ A private journal you talk, write, photograph or film into. Every entry is kept
 exactly as you made it, turned into text in the background, and split into
 moments that later phases build a memory core on.
 
-This repository is **phase 1 of the spec: capture**, in TypeScript end to end.
+This repository is **phases 1 and 2 of the spec**, in TypeScript end to end:
+capture, then basic extraction. Each entry is read for the people, places,
+projects and interests in it and for what you plan, promise and get done. Plans
+become suggestions in an inbox; nothing becomes a task, a schedule item or a
+reminder until you accept it.
 
 - `apps/api` the backend: Node, Fastify, Postgres with pgvector, a job queue in
   Postgres, S3-compatible media storage, hosted AI models behind one interface
@@ -64,16 +68,21 @@ TestFlight build to talk to yet.
 ## Checks
 
 `apps/api` has the backend tests. `apps/app/e2e` drives the web build in
-Chromium with a fake microphone and camera (`journey.cjs`, `installed.cjs`) and
-makes the phone's exact requests against the API (`phone-contract.cjs`).
+Chromium with a fake microphone and camera (`journey.cjs`, `installed.cjs`),
+walks phase 2 with real models (`phase2-journey.cjs`) or seeded rows
+(`phase2-screens.cjs`), and makes the phone's exact requests against the API
+(`phone-contract.cjs`).
 
 Nothing native has been run on a device yet. Recording with the phone locked,
-the camera, film, background upload and push registration are checked by types,
-bundling and the generated iOS configuration only. The first things to try on a
+the camera, film, background upload, push registration and the phone's local
+reminder notifications are checked by types, bundling and the generated iOS
+configuration only. Reminders fire on the server on time, but delivery to a
+browser or an iPhone has only been tested against local stand-ins: it needs
+web push keys and an Apple push key, described in the API's README. The first things to try on a
 real iPhone are listed at the end of the app's README.
 
 ## Not started
 
-Extraction, suggestions, tasks and reminders (phase 2); core memories,
-importance levels, topic map and trends (phase 3); the assistant (phase 4); the
-second self (phase 5); calendar sync; capture hardware.
+Core memories, importance levels, the nightly and weekly passes, topic map and
+trends (phase 3); the assistant (phase 4); the second self (phase 5); calendar
+sync with Google and Apple; capture hardware.

@@ -1,3 +1,4 @@
+import { db } from "../src/db";
 import { describe, expect, test } from "vitest";
 import { currentOtp, generateRecoveryCodes } from "../src/auth/users";
 import { PASSWORD, client, count, createOwner, firstAsset, textEntry } from "./support/helpers";
@@ -117,6 +118,7 @@ describe("the account", () => {
     }
     expect((await api.post("/api/entries", { inputs: [{ text: "x" }] })).status).toBe(401);
     expect((await api.post("/api/devices", { platform: "ios", push_token: "abc" })).status).toBe(401);
+    expect((await api.delete("/api/devices", { body: { push_token: "abc" } })).status).toBe(401);
   });
 
   test("storage has no unauthenticated way in", async () => {
@@ -188,6 +190,14 @@ describe("the iPhone app's session", () => {
     expect((await api.post("/api/entries", { inputs: [{ text: "From the phone." }] })).status).toBe(201);
     expect((await api.post("/api/devices", { platform: "ios", push_token: "ExponentPushToken[abc]", name: "Natan's iPhone" })).status).toBe(201);
     expect((await api.post("/api/devices", { platform: "ios", push_token: "ExponentPushToken[abc]" })).status).toBe(201); // registering twice keeps one
+
+    // Turning notifications off forgets this device, and only this one.
+    expect((await api.post("/api/devices", { platform: "ios", push_token: "the-other-phone" })).status).toBe(201);
+    const removed = await api.delete("/api/devices", { body: { push_token: "ExponentPushToken[abc]" } });
+    expect([removed.status, removed.json]).toEqual([200, { removed: 1 }]);
+    expect((await db().selectFrom("devices").select("push_token").execute()).map((row) => row.push_token)).toEqual(["the-other-phone"]);
+    expect((await api.delete("/api/devices", { body: { push_token: "ExponentPushToken[abc]" } })).json).toEqual({ removed: 0 });
+    expect((await api.delete("/api/devices", { body: {} })).status).toBe(400);
     expect((await api.app.inject({ method: "GET", url: "/api/entries", headers: { authorization: "Bearer not-the-token" } })).statusCode).toBe(401);
 
     // Signing out ends that token.

@@ -89,3 +89,38 @@ Works from docs/handoff-gemini-embeddings-speech-research.md. Cloud session (the
 3. Confirm the Gemini key is on a paid project before journaling real entries with it. Recommended: check in Google AI Studio; if free tier, switch the key or set AI_EMBEDDING=openai:text-embedding-3-small.
 4. Record "Gemini embeddings" in the spec's Decision log. Recommended: yes, one row; not done from the cloud.
 5. Does he journal in more than one language? Still unanswered; AssemblyAI's main model covers 32 languages.
+
+## Cloud chat 1: phase 2 built and merged (2026-11-28 13:20Z)
+Asked for by Natan in the cloud session ("ok go for phase 2 pls", then "and please start phase 2"). Three parallel agents, each in its own worktree and branch, merged straight into main.
+
+### What is on main
+- Pipeline (branch phase2/pipeline): extract, resolve, connect (now links, counts and summary sheets as well as embeddings, rulebook connect@2) and propose; one retryable job per pass; a failure in any of these never fails the entry. Dates like "tomorrow morning" are worked out in code in the owner's time zone. An evening entry marks a matching task or plan item done only when the match is certain and unique, with undo.
+- Actions (branch phase2/actions): the inbox (accept, accept with changes, accept a whole plan, dismiss, answer, reopen), people and interest sheets with edit and merge, tasks, schedule, reminders, GET /api/today, PATCH /api/account for the time zone. A reminder job runs every minute: notify at the due time, again at +60 and +120 minutes, then it becomes a check-in in the inbox. Migration 004 adds suggestions.core_memory_id.
+- App (branch phase2/app): Today, Inbox, People, the entry additions, five phone tabs (Capture, Today, Timeline, People, Search), notification switches. On iPhone the app also schedules each reminder as a local notification while the server has no Apple key.
+- Wrap-up by the cloud session: DELETE /api/devices so switching notifications off also stops the server sending to that device; root README brought up to phase 2.
+
+### Checks run by the cloud session on merged main (Node 22.23.5, Postgres 16.15)
+- npm run typecheck exit 0; npm test "Test Files 16 passed (16) / Tests 236 passed (236)"; npm run build ok.
+- Browser runs against the built server, all passing: apps/app/e2e/phase2-journey.cjs (real models, first run), phase2-screens.cjs (seeded rows, 46 checks), journey.cjs, installed.cjs, phone-contract.cjs (16 of 16). Search by meaning in journey.cjs ran on gemini-embedding-2@1536.
+- These browser runs used AI_LLM=openai:gpt-5.4-mini to keep the spend to a few cents. The pipeline agent's own live run used gpt-5.5: 4 typed entries, about $0.33 in total, roughly $0.08 per entry, 16 to 36 seconds each. That run was started before the cloud session had read the "ask before paid runs beyond a few cents" rule.
+
+### What the models got right and wrong (pipeline agent's live run, gpt-5.5)
+- Right: "my sister" and "Dana, my sister" became one person; a morning plan became schedule items for the day; "dentist by Friday" a task due Friday; "call my sister at 6" a reminder at 18:00 local; a wish mentioned in three entries became a goal; the evening match marked two things done and left an uncertain one alone.
+- Still wrong sometimes: wordy aliases for interests, trivial events extracted, one self-description split in two. With gpt-5.4-mini in the browser run: "I'll call my sister Dana at seven tonight" came out as a schedule item, not a reminder, and Aviv gained the alias "lunch with Aviv".
+
+### Not verified
+- Anything on a real phone: local reminder notifications, the five tabs, pickers, time zone reading.
+- Delivery of a reminder to a real browser or iPhone. Web push and APNs are tested against local stand-ins only; the server needs VAPID keys and an Apple push key (apps/api/README.md).
+- The Claude adapter on the new passes (no Anthropic key in the cloud).
+- The "unclear match" question raised by real models (covered with fakes only); goals beyond one three-entry case.
+- The gpt-5.5 price in apps/api/config/ai_prices.yml ($5 in, $30 out per million tokens) comes from third-party listings, not OpenAI's own page.
+- Calendar sync is not built (it is outside phase 2's row in the spec and needs Natan's accounts).
+
+### Commits and merges on main (all pushed)
+- d2e9c3b schema and contract; ec04d2b merge of phase2/actions; 2ca02b4 merge of phase2/app; 66b2fdd merge of phase2/pipeline; then the wrap-up merge that carries this entry.
+
+### Decisions for Natan
+1. Which model reads entries. Recommended: keep gpt-5.5 (or Claude once a key exists) for extraction; the cheaper mini model made visibly worse calls on two of three entries. One AI_LLM setting serves every pass today, so a cheaper model for one pass needs a small change.
+2. Reminder nudging: 60 minutes apart, three notifications, then a check-in. Recommended: keep; both are settings (REMINDER_NUDGE_MINUTES, REMINDER_MAX_NUDGES).
+3. Accepting a goal writes a core_memories row now, ahead of phase 3. Recommended: keep; it is what the spec says a goal becomes.
+4. Existing entries on the Mac get the new passes with: npm run pipeline:rerun -- --passes extract,resolve,connect,propose (costs about $0.08 per entry on gpt-5.5).

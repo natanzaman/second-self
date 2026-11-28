@@ -177,4 +177,8 @@ export const registerDeviceRequest = z.object({
 });
 export type RegisterDeviceRequest = z.input<typeof registerDeviceRequest>;
 
+/** DELETE /api/devices -> { removed }. Forgets this device, so the server stops sending reminders to it. */
+export const unregisterDeviceRequest = z.object({ push_token: z.string().min(1) });
+export type UnregisterDeviceRequest = z.input<typeof unregisterDeviceRequest>;
+
 export type { Entry, PipelineRun, SearchResult, SessionState, Status, Transcript };

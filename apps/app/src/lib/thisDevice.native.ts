@@ -1,4 +1,4 @@
-import type { RegisterDeviceRequest } from "@second-self/shared";
+import type { RegisterDeviceRequest, UnregisterDeviceRequest } from "@second-self/shared";
 import * as Device from "expo-device";
 import { File, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
@@ -13,6 +13,7 @@ import { getItem, removeItem, setItem } from "./storage";
 export type PushResult = "enabled" | "denied" | "unavailable" | "no_key";
 
 const REGISTERED = "push-registered";
+const TOKEN = "push-token";
 
 export const pushAvailable = true;
 
@@ -45,19 +46,30 @@ export async function enablePush(): Promise<PushResult> {
       name: Device.deviceName ?? undefined,
     };
     await api("/api/devices", { method: "POST", body });
+    await setItem(TOKEN, body.push_token);
   }
   await setItem(REGISTERED, "1");
   return "enabled";
 }
 
 /**
- * Stops the app scheduling reminders on this phone. An app cannot withdraw its
- * own notification permission, so anything pushed by the server is stopped in
- * the Settings app: hence "system".
+ * Stops reminders reaching this phone: the app stops scheduling them here, and
+ * the journal forgets this phone's push token so the server stops sending.
+ * An app cannot withdraw its own notification permission, so if the journal
+ * could not be told, the Settings app is the way to be sure: hence "system".
  */
 export async function disablePush(): Promise<"off" | "system"> {
   await removeItem(REGISTERED);
-  return "system";
+  const token = await getItem(TOKEN);
+  if (!token) return "off";
+  try {
+    const body: UnregisterDeviceRequest = { push_token: token };
+    await api("/api/devices", { method: "DELETE", body });
+    await removeItem(TOKEN);
+    return "off";
+  } catch {
+    return "system";
+  }
 }
 
 /** Downloads the zip with this phone's session, then opens the share sheet so you choose where it goes. */

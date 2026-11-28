@@ -71,7 +71,7 @@ export function Settings() {
       } else {
         const result = await disablePush();
         setPush(false);
-        if (result === "system") setPushNote("The app will stop scheduling reminders on this phone. To stop every notification from Second Self, turn them off in the Settings app.");
+        if (result === "system") setPushNote("The app will stop scheduling reminders on this phone, but the journal couldn't be reached to stop its own. To be sure, turn notifications off for Second Self in the Settings app.");
       }
       void syncLocalReminders();
     } catch {
