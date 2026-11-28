@@ -36,7 +36,7 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | --- | --- |
 | `NODE_ENV` | `development` (default), `test` or `production` |
 | `PORT`, `HOST` | Where to listen. Default `3000` on `0.0.0.0`. |
-| `DATABASE_URL` | Postgres. Required in production. Default in development: `postgres:///second_self_development`. `postgres:///name` means the local socket as the current system user (`PGHOST`, `PGUSER` override). |
+| `DATABASE_URL` | Postgres. Required in production. Default in development: `postgres:///second_self_development`. `postgres:///name` means the local socket as the current system user (`PGHOST`, `PGUSER` override). The socket folder defaults to `/tmp` on macOS and `/var/run/postgresql` elsewhere; a server on a port other than 5432 needs `PGPORT`. |
 | `TEST_DATABASE_URL` | The database tests wipe between cases. Default `postgres:///second_self_api_test`. Tests never read `DATABASE_URL`. |
 | `SECRET_KEY_BASE` | Signs CSRF tokens, upload ids and local media links. Required in production. Keep it stable. |
 | `ENCRYPTION_KEY` | Encrypts the second-factor secret. Defaults to `SECRET_KEY_BASE`, so changing either locks the owner out. |

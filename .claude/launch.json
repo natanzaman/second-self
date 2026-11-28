@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "second-self",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["PGHOST=/tmp", "PGPORT=5433", "npm", "run", "dev", "--workspace", "@second-self/api"],
+      "port": 3000
+    }
+  ]
+}
