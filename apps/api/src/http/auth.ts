@@ -37,7 +37,9 @@ declare module "fastify" {
   }
 }
 
-function cookieOptions(maxAgeDays = config().sessionDays) {
+// The cookie outlives the session on purpose: the server decides when a session
+// lapses (after sessionDays without use), so the browser only has to keep the token.
+function cookieOptions(maxAgeDays = 400) {
   return { path: "/", httpOnly: true, sameSite: "strict" as const, secure: config().secureCookies, maxAge: maxAgeDays * 86_400 };
 }
 

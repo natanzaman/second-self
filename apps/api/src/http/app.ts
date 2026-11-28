@@ -38,6 +38,15 @@ export async function buildApp(options: { logStream?: NodeJS.WritableStream } = 
     request.log.info({ method: request.method, route: request.routeOptions.url ?? "(unmatched)", status: reply.statusCode, ms: Math.round(reply.elapsedTime) }, "request");
   });
 
+  // A change with no body (archive, confirm, retry) is still a valid JSON request.
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (_request, body, done) => {
+    try {
+      done(null, body ? JSON.parse(body as string) : {});
+    } catch {
+      done(Object.assign(new Error("Malformed JSON"), { statusCode: 400 }));
+    }
+  });
+
   await app.register(cookie);
   if (settings.corsOrigins.length > 0) {
     await app.register(cors, {
@@ -48,8 +57,19 @@ export async function buildApp(options: { logStream?: NodeJS.WritableStream } = 
     });
   }
 
+  // In production everything is HTTPS: plain requests are sent there, and browsers are told to stay.
+  // (FORCE_SSL=false, for trying a production build on localhost, switches this off with the Secure cookie flag.)
+  if (settings.secureCookies) {
+    app.addHook("onRequest", async (request, reply) => {
+      if (request.protocol === "https" || request.url === "/up") return;
+      if (request.method === "GET" || request.method === "HEAD") return reply.redirect(`https://${request.host}${request.url}`, 301);
+      throw new HttpError(403, "https_required", "Use HTTPS.");
+    });
+  }
+
   app.addHook("onSend", async (_request, reply) => {
     reply.header("X-Content-Type-Options", "nosniff");
+    if (settings.secureCookies) reply.header("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
   });
 
   app.setErrorHandler((error: Error & { statusCode?: number; code?: string }, request, reply) => {

@@ -11,7 +11,13 @@ export type SessionKind = "cookie" | "token";
 
 const TOUCH_AFTER_MS = 5 * 60 * 1000;
 
+/** When a session used right now would lapse if never used again. */
+function expiry(): Date {
+  return new Date(Date.now() + config().sessionDays * 86_400_000);
+}
+
 export async function createSession(user: User, kind: SessionKind, userAgent: string | undefined, conn: Db = db()): Promise<{ token: string; session: Session }> {
+  await conn.deleteFrom("sessions").where("expires_at", "<", new Date()).execute(); // sweep out the lapsed ones
   const token = randomToken();
   const session = await conn
     .insertInto("sessions")
@@ -21,7 +27,7 @@ export async function createSession(user: User, kind: SessionKind, userAgent: st
       token_digest: sha256(token),
       csrf_secret: randomToken(24),
       user_agent: userAgent?.slice(0, 500) ?? null,
-      expires_at: new Date(Date.now() + config().sessionDays * 86_400_000),
+      expires_at: expiry(),
     })
     .returningAll()
     .executeTakeFirstOrThrow();
@@ -43,8 +49,9 @@ export async function findSession(token: string | undefined, kind: SessionKind, 
   const user = await conn.selectFrom("users").selectAll().where("id", "=", session.user_id).executeTakeFirst();
   if (!user) return null;
 
+  // A session lasts as long as it is used: each visit pushes its expiry out again.
   if (Date.now() - session.last_seen_at.getTime() > TOUCH_AFTER_MS) {
-    await conn.updateTable("sessions").set({ last_seen_at: new Date() }).where("id", "=", session.id).execute();
+    await conn.updateTable("sessions").set({ last_seen_at: new Date(), expires_at: expiry() }).where("id", "=", session.id).execute();
   }
   return { session, user };
 }

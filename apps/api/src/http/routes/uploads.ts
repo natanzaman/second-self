@@ -8,6 +8,7 @@ import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { config } from "../../config";
 import { randomToken } from "../../crypto";
+import { db } from "../../db";
 import { MAX_BYTES, UnsupportedUpload, UploadTooLarge, createUpload, signedId } from "../../domain/files";
 import { HttpError, invalid, missing, notFound } from "../../errors";
 import { storage } from "../../storage";
@@ -51,6 +52,17 @@ export function uploadRoutes(app: FastifyInstance): void {
       const local = storage();
       const token = LocalStorage.readUploadToken(request.params.token);
       if (!(local instanceof LocalStorage) || !token) throw notFound();
+
+      // Raw is sacred: once an upload belongs to an input, its link cannot write over it.
+      const file = await db().selectFrom("files").select(["asset_id"]).where("key", "=", token.key).executeTakeFirst();
+      if (!file) throw notFound();
+      const landed = await local.stat(token.key);
+      if (file.asset_id !== null) throw new HttpError(409, "already_saved", "That file is already saved and cannot be replaced.");
+      // A client that lost the reply and sends the same file again is told it arrived.
+      if (landed?.size === token.size) {
+        (request.body as Readable).resume();
+        return reply.code(204).send();
+      }
 
       const sent = String(request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
       if (token.type && sent !== token.type) throw invalid("The file's type does not match what was announced.");

@@ -29,7 +29,12 @@ const versions: Partial<Record<PassName, number>> = {};
 for (const pass of PASSES) {
   const version = Number(values[`${pass}-version`]);
   if (Number.isInteger(version) && version > 0) {
-    await fetchRulebook(pass, version); // fails here, before anything is queued, if there is no such version
+    // Checked here, before anything is queued.
+    if (!(await fetchRulebook(pass, version).catch(() => null))) {
+      console.error(`There is no ${pass} rulebook version ${version}.`);
+      await closeDb();
+      process.exit(1);
+    }
     versions[pass] = version;
   }
 }

@@ -160,6 +160,21 @@ describe("uploads", () => {
     expect((await api.app.inject({ method: "PUT", url: `/api/uploads/${fileToken}`, headers: { "content-type": "audio/mp4" }, payload: Buffer.from("x") })).statusCode).toBe(404);
   });
 
+  test("once saved, a file cannot be written over through its upload link", async () => {
+    const data = readFileSync(mediaFiles.tone());
+    const created = (await api.post("/api/uploads", blob(data))).json;
+    const { url, headers } = created.direct_upload;
+    expect((await put(url, headers, data)).statusCode).toBe(204);
+    expect((await put(url, headers, data)).statusCode).toBe(204); // a client that missed the reply may send it again
+
+    expect((await api.post("/api/entries", { inputs: [{ kind: "audio", signed_id: created.signed_id }] })).status).toBe(201);
+    const replaced = await put(url, headers, Buffer.alloc(data.byteLength, 7));
+    expect([replaced.statusCode, replaced.json().error]).toEqual([409, "already_saved"]);
+
+    const { key } = await db().selectFrom("files").select("key").executeTakeFirstOrThrow();
+    expect(readFileSync((storage() as LocalStorage).pathFor(key)).equals(data)).toBe(true); // raw is sacred
+  });
+
   test("files land on disk in the layout Active Storage used", async () => {
     await api.upload(mediaFiles.tone(), "audio/mp4");
     const { key } = await db().selectFrom("files").select("key").executeTakeFirstOrThrow();
@@ -360,5 +375,90 @@ describe("the log", () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe("a trusted second origin", () => {
+  afterEach(() => {
+    delete process.env.CORS_ORIGINS;
+    resetConfig();
+  });
+
+  test("CORS_ORIGINS lets the web dev server call the API with its cookies, and nobody else", async () => {
+    process.env.CORS_ORIGINS = "http://localhost:8081";
+    resetConfig();
+    const app = await buildApp();
+    try {
+      const preflight = await app.inject({
+        method: "OPTIONS",
+        url: "/api/entries",
+        headers: { origin: "http://localhost:8081", "access-control-request-method": "POST", "access-control-request-headers": "content-type,x-csrf-token" },
+      });
+      expect([preflight.statusCode, preflight.headers["access-control-allow-origin"], preflight.headers["access-control-allow-credentials"]]).toEqual([204, "http://localhost:8081", "true"]);
+      expect(String(preflight.headers["access-control-allow-headers"])).toMatch(/X-CSRF-Token/i);
+
+      const stranger = await app.inject({ method: "OPTIONS", url: "/api/entries", headers: { origin: "https://evil.example", "access-control-request-method": "POST" } });
+      expect(stranger.headers["access-control-allow-origin"]).toBeUndefined();
+
+      const api = new Client(app);
+      await api.signIn(await createOwner());
+      const fromDevServer = await api.post("/api/entries", { inputs: [{ text: "x" }] }, { headers: { origin: "http://localhost:8081", host: "localhost:3000" } });
+      expect([fromDevServer.status, fromDevServer.headers["access-control-allow-origin"]]).toEqual([201, "http://localhost:8081"]);
+      expect((await api.post("/api/entries", { inputs: [{ text: "x" }] }, { headers: { origin: "http://localhost:9999", host: "localhost:3000" } })).status).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("in production", () => {
+  const saved = { ...process.env };
+  const production = (extra: Record<string, string> = {}) => {
+    Object.assign(process.env, { NODE_ENV: "production", SECRET_KEY_BASE: "s".repeat(64), DATABASE_URL: config().databaseUrl, ...extra });
+    resetConfig();
+  };
+  afterEach(() => {
+    process.env = { ...saved };
+    resetConfig();
+  });
+
+  test("plain HTTP is sent to HTTPS, cookies are Secure, and browsers are told to stay on HTTPS", async () => {
+    production();
+    const app = await buildApp();
+    try {
+      const plain = await app.inject({ method: "GET", url: "/api/session", headers: { host: "journal.example", "x-forwarded-proto": "http" } });
+      expect([plain.statusCode, plain.headers.location]).toEqual([301, "https://journal.example/api/session"]);
+      const posted = await app.inject({ method: "POST", url: "/api/session", headers: { host: "journal.example", "x-forwarded-proto": "http" }, payload: {} });
+      expect([posted.statusCode, posted.json().error]).toEqual([403, "https_required"]);
+      expect((await app.inject({ method: "GET", url: "/up", headers: { "x-forwarded-proto": "http" } })).statusCode).toBe(200); // the host's health check
+
+      const secure = await app.inject({ method: "GET", url: "/api/session", headers: { host: "journal.example", "x-forwarded-proto": "https" } });
+      expect(secure.statusCode).toBe(200);
+      expect(secure.headers["strict-transport-security"]).toBe("max-age=63072000; includeSubDomains");
+      expect(secure.cookies[0]).toMatchObject({ name: "_second_self_csrf", secure: true, httpOnly: true, sameSite: "Strict" });
+    } finally {
+      await app.close();
+    }
+  });
+
+  test("FORCE_SSL=false is the one switch for trying a production build on localhost", async () => {
+    production({ FORCE_SSL: "false" });
+    const app = await buildApp();
+    try {
+      const local = await app.inject({ method: "GET", url: "/api/session" });
+      expect(local.statusCode).toBe(200);
+      expect(local.headers["strict-transport-security"]).toBeUndefined();
+      expect(local.cookies[0]!.secure).toBeUndefined();
+    } finally {
+      await app.close();
+    }
+  });
+
+  test("the server will not start without its secret or its database", async () => {
+    const { loadConfig } = await import("../src/config");
+    expect(() => loadConfig({ NODE_ENV: "production", DATABASE_URL: "postgres://x/y" })).toThrow("SECRET_KEY_BASE must be set in production.");
+    expect(() => loadConfig({ NODE_ENV: "production", SECRET_KEY_BASE: "s" })).toThrow("DATABASE_URL must be set in production.");
+    // Tests never follow DATABASE_URL, so they cannot be pointed at real data by accident.
+    expect(loadConfig({ NODE_ENV: "test", DATABASE_URL: "postgres://prod/journal" }).databaseUrl).toMatch("second_self_api_test");
   });
 });

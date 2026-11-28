@@ -218,6 +218,42 @@ describe("the iPhone app's session", () => {
     expect((await web.app.inject({ method: "GET", url: "/api/entries", headers: { cookie: `_second_self_session=${token}` } })).statusCode).toBe(401);
   });
 
+  test("a session lasts while it is used, lapses when it is not, and lapsed ones are swept away", async () => {
+    const { db } = await import("../src/db");
+    const owner = await createOwner();
+    const api = await client();
+    await api.signIn(owner);
+    const session = () => db().selectFrom("sessions").selectAll().executeTakeFirstOrThrow();
+    const days = (date: Date) => (date.getTime() - Date.now()) / 86_400_000;
+    expect(days((await session()).expires_at)).toBeCloseTo(30, 1);
+
+    // Used again a while later, with twenty days left: the clock starts over.
+    await db().updateTable("sessions").set({ last_seen_at: new Date(Date.now() - 3_600_000), expires_at: new Date(Date.now() + 20 * 86_400_000) }).execute();
+    expect((await api.get("/api/entries")).status).toBe(200);
+    expect(days((await session()).expires_at)).toBeCloseTo(30, 1);
+
+    // Left alone past its expiry: it no longer opens anything.
+    await db().updateTable("sessions").set({ expires_at: new Date(Date.now() - 1000) }).execute();
+    expect((await api.get("/api/entries")).status).toBe(401);
+
+    // The next sign-in clears it out.
+    const again = await client();
+    await again.post("/api/session", { email: owner.user.email, password: PASSWORD, otp: currentOtp(owner.secret, Date.now() + 30_000) });
+    expect(await count("sessions")).toBe(1);
+  });
+
+  test("a change with no body is still accepted, and malformed JSON is a plain 400", async () => {
+    const owner = await createOwner();
+    const api = await client();
+    await api.signIn(owner);
+    const entry = await textEntry("To be archived.");
+    const headers = { cookie: [...api.cookies].map(([name, value]) => `${name}=${value}`).join("; "), "x-csrf-token": api.csrfToken, "content-type": "application/json" };
+
+    expect((await api.app.inject({ method: "POST", url: `/api/entries/${entry.id}/archive`, headers })).statusCode).toBe(200);
+    const broken = await api.app.inject({ method: "POST", url: "/api/entries", headers, payload: '{"inputs": [' });
+    expect([broken.statusCode, broken.json().error]).toEqual([400, "invalid"]);
+  });
+
   test("setup works without cookies, by setup_id", async () => {
     const api = await client();
     const inject = (url: string, payload: object) => api.app.inject({ method: "POST", url, payload });
