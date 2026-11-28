@@ -1,5 +1,5 @@
 import { Platform } from "react-native";
-import type { ApiErrorBody, SessionState, SetupConfirmRequest, SetupConfirmResponse, SignInRequest } from "@second-self/shared";
+import type { ApiErrorBody, SessionState, SetupConfirmRequest, SetupConfirmResponse, SetupRequest, SetupResponse, SignInRequest } from "@second-self/shared";
 import { tokens } from "./storage";
 
 // Every call the app makes goes through here.
@@ -126,6 +126,14 @@ export async function signIn(credentials: Omit<SignInRequest, "session">): Promi
   });
   await keepToken(session.token);
   return session;
+}
+
+/** First run, step one. The phone asks for a token session here too, so no cookie is ever involved. */
+export function startSetup(request: Omit<SetupRequest, "session">): Promise<SetupResponse> {
+  return api<SetupResponse>("/api/setup", {
+    method: "POST",
+    body: { ...request, session: native ? "token" : "cookie" } satisfies SetupRequest,
+  });
 }
 
 export async function confirmSetup(request: Omit<SetupConfirmRequest, "session">): Promise<SetupConfirmResponse> {

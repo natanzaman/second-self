@@ -1,9 +1,9 @@
-import type { SetupRequest, SetupResponse } from "@second-self/shared";
+import type { SetupResponse } from "@second-self/shared";
 import * as Clipboard from "expo-clipboard";
 import { useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { api, ApiError, confirmSetup, OfflineError, signIn } from "../lib/api";
+import { ApiError, confirmSetup, OfflineError, signIn, startSetup } from "../lib/api";
 import { useSession } from "../session";
 import { fonts, size, space, useTheme } from "../theme";
 import { Button, Field, LinkText, Notice, Row } from "../ui/controls";
@@ -158,8 +158,7 @@ export function SetUp() {
 
   const createAccount = () =>
     void run(async () => {
-      const body: SetupRequest = { email, password, setup_token: token || undefined };
-      setEnrollment(await api<SetupResponse>("/api/setup", { method: "POST", body }));
+      setEnrollment(await startSetup({ email, password, setup_token: token || undefined }));
     });
 
   const confirm = () =>
