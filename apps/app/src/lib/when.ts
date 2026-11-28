@@ -103,7 +103,10 @@ export function outcomeText(suggestion: Suggestion): string {
     const label = suggestion.proposal.options?.find((option) => option.value === value)?.label;
     return label ? `You answered: ${label}` : "Answered";
   }
-  const made =
-    suggestion.kind === "task" ? "Added to your tasks" : suggestion.kind === "reminder" ? "Reminder set" : suggestion.kind === "schedule_block" ? "Added to your schedule" : "Accepted";
+  if (suggestion.kind === "goal") {
+    const kept = suggestion.result?.task_id ? "Kept as a goal, with its first step in your tasks" : "Kept as a goal";
+    return suggestion.edited ? `${kept}, as you changed it` : kept;
+  }
+  const made = suggestion.kind === "task" ? "Added to your tasks" : suggestion.kind === "reminder" ? "Reminder set" : "Added to your schedule";
   return suggestion.edited ? `${made}, with your changes` : made;
 }

@@ -71,7 +71,8 @@ self.addEventListener("fetch", (event) => {
 // --- reminders ------------------------------------------------------------------
 
 // A reminder the journal pushes to this browser. The payload is JSON:
-// { title, body?, url?, tag? }. Reminders are the only thing that notifies.
+// { reminder_id, title }, the title being your own words for the reminder.
+// Reminders are the only thing that notifies.
 self.addEventListener("push", (event) => {
   let message = {};
   try {
@@ -83,7 +84,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body: typeof message.body === "string" ? message.body : undefined,
-      tag: typeof message.tag === "string" ? message.tag : undefined,
+      // A second nudge for the same reminder replaces the first instead of piling up.
+      tag: message.reminder_id != null ? `reminder-${message.reminder_id}` : undefined,
       icon: "/icon-192.png",
       badge: "/icon-192.png",
       data: { url: typeof message.url === "string" && message.url.startsWith("/") ? message.url : "/today" },

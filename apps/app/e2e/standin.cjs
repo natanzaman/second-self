@@ -70,9 +70,9 @@ const suggestions = [
   suggestion({ id: 2, kind: "schedule_block", title: "Lunch with Aviv", quote: "lunch with Aviv at one", proposal: { title: "Lunch with Aviv", date: TODAY, start_time: "13:00" }, moment_id: 11, entry_id: 1, entry_kind: "text", occurred_on: TODAY }),
   suggestion({ id: 3, kind: "task", title: "Email the landlord about the heating", quote: "I should email the landlord about the heating tomorrow.", proposal: { title: "Email the landlord about the heating", due_on: day(1) }, moment_id: 21, entry_id: 2, entry_kind: "text", occurred_on: YESTERDAY }),
   suggestion({ id: 4, kind: "reminder", title: "Call your sister", quote: "I'll call my sister at seven tonight.", proposal: { title: "Call your sister", remind_at: at(0, 19) }, moment_id: 21, entry_id: 2, entry_kind: "text", occurred_on: YESTERDAY }),
-  suggestion({ id: 5, kind: "question", title: "Is Dana Levi the same person as Dana?", quote: "Met Dana Levi from the housing office.", proposal: { options: [{ value: "same", label: "Yes, the same person" }, { value: "different", label: "No, someone else" }] }, entity: ref(3), entry_id: 2, moment_id: 21, entry_kind: "text", occurred_on: day(-3) }),
+  suggestion({ id: 5, kind: "question", title: "Is Dana Levi the same person as Dana?", quote: "Met Dana Levi from the housing office.", proposal: { options: [{ value: "merge:1", label: "Yes, the same person" }, { value: "separate", label: "No, someone else" }] }, entity: ref(3), entry_id: 2, moment_id: 21, entry_kind: "text", occurred_on: day(-3) }),
   suggestion({ id: 6, kind: "goal", title: "Learn to sail properly", quote: "I really want to learn to sail properly.", proposal: { title: "Learn to sail properly", first_step: "Book a trial lesson at the harbour" }, entry_id: 2, moment_id: 21, entry_kind: "voice", occurred_on: day(-2) }),
-  suggestion({ id: 7, kind: "check_in", title: "Still planning to book the dentist?", proposal: { options: [{ value: "done", label: "It's done" }, { value: "still_on", label: "Still planning to" }, { value: "dropped", label: "Let it go" }] } }),
+  suggestion({ id: 7, kind: "check_in", title: "Still planning to book the dentist?", proposal: { options: [{ value: "done", label: "It's done" }, { value: "keep", label: "Still planning to" }, { value: "drop", label: "Let it go" }] } }),
 ];
 
 const tasks = [
