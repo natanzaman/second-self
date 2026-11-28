@@ -327,7 +327,17 @@ describe("resolve: who or what each mention is", () => {
     expect(llm.calls.find((call) => call.name === "resolution")!.input).toContain("boat trips (interest)");
   });
 
+  test("'the journal app' and 'journal app' are the same name, with no model asked", async () => {
+    const llm = new RoutedLlm();
+    await read("Worked on the journal app.", { Worked: { mentions: [mention("the journal app", "project", { name: "the journal app" })] } }, { on: YESTERDAY, llm });
+    await read("The Journal App has a timeline now.", { timeline: { mentions: [mention("The Journal App", "project", { name: "journal app" })] } }, { llm });
+
+    expect((await entities("project")).map((project) => [project.name, project.aliases, project.mention_count])).toEqual([["the journal app", [], 2]]);
+    expect(llm.count("resolution")).toBe(0);
+  });
+
   test("how alike two names or two phrases are", () => {
+    expect(nameSimilarity("the old port", "Old Port.")).toBe(1);
     expect(nameSimilarity("Dana", "dana ")).toBe(1);
     expect(nameSimilarity("Dana", "Dana Levi")).toBe(0.9);
     expect(nameSimilarity("sailing", "sail")).toBe(0.9);
@@ -625,6 +635,21 @@ describe("the evening match", () => {
     const match = ((await runsOf(entry, "propose"))[0]!.output as { evening_match: { matched: unknown[]; not_matched: { why_not: string }[] } }).evening_match;
     expect(match.matched).toEqual([]);
     expect(match.not_matched.map((row) => row.why_not)).toEqual(["matched more than one item", "matched more than one item", "shares too few words with it"]);
+  });
+
+  test("an entry about an earlier day cannot complete a task made since, and an old entry completes nothing", async () => {
+    const { task } = await listed(); // made today
+    const llm = new RoutedLlm({ done_match: matching({ "": [{ target: `task:${task.id}` }] }) });
+
+    const yesterday = await read(evening, found, { on: YESTERDAY, llm });
+    expect(llm.count("done_match")).toBe(0); // only the plan for today is on the list, and it is not yesterday's
+    expect(((await runsOf(yesterday.entry, "propose"))[0]!.output as { evening_match: { reason: string } }).evening_match.reason).toBe("nothing open to match against");
+
+    await db().updateTable("tasks").set({ created_at: new Date(Date.now() - 40 * 86_400_000) }).execute();
+    const old = await read(`${evening} Long ago.`, found, { on: addDays(TODAY, -30), llm });
+    expect(llm.count("done_match")).toBe(0);
+    expect(((await runsOf(old.entry, "propose"))[0]!.output as { evening_match: { reason: string } }).evening_match.reason).toBe("the entry is more than 14 days old");
+    expect((await db().selectFrom("tasks").select("status").execute()).every((row) => row.status === "open")).toBe(true);
   });
 
   test("saying you need to do something is not doing it, and a model that fails changes nothing", async () => {

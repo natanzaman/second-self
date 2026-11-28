@@ -11,6 +11,10 @@ import { PgBossQueue } from "../pipeline/queue";
 //
 //   npm run pipeline:rerun -- --passes segment,connect --from 2026-11-01 --to 2026-11-30 --segment-version 2
 //
+// To read entries captured before extraction existed:
+//
+//   npm run pipeline:rerun -- --passes extract,resolve,connect,propose --from 2026-11-01 --to 2026-11-30
+//
 // The jobs are queued; a running server or worker does the work.
 
 const { values } = parseArgs({

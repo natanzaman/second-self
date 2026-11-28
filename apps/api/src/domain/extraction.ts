@@ -15,11 +15,12 @@ import { validTimeZone } from "./when";
 
 // --- words -----------------------------------------------------------------------
 
-/** How a name is compared: case, spacing and edge punctuation do not matter. */
+/** How a name is compared: case, spacing, edge punctuation and a leading article do not matter. */
 export function nameKey(text: string): string {
   return squish(text)
     .toLowerCase()
-    .replace(/^[\s"'“”‘’.,;:!?()[\]-]+|[\s"'“”‘’.,;:!?()[\]-]+$/g, "");
+    .replace(/^[\s"'“”‘’.,;:!?()[\]-]+|[\s"'“”‘’.,;:!?()[\]-]+$/g, "")
+    .replace(/^(the|an?) (?=\S)/, "");
 }
 
 const STOPWORDS = new Set([

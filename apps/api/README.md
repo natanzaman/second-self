@@ -72,11 +72,42 @@ Two forms, chosen by `session` in the sign-in and setup requests.
 
 ## Jobs
 
-One job per pipeline pass, per input: `pipeline.normalize`, `pipeline.segment`,
-`pipeline.connect`. An entry's jobs form a chain; each does only the work that
-is missing and queues the next. A provider outage is retried up to five times
-with a growing delay, and only then is the entry marked failed. The entry and
-its files are already stored before the first job runs.
+One job per pipeline pass: `pipeline.normalize` and `pipeline.segment` per
+input, then `pipeline.extract`, `pipeline.resolve`, `pipeline.connect` and
+`pipeline.propose` per entry. An entry's jobs form a chain; each does only the
+work that is missing and queues the next. A provider outage is retried up to
+five times with a growing delay. The entry and its files are already stored
+before the first job runs.
+
+An entry is captured once its inputs are read and split into moments. If
+normalize or segment cannot finish, the entry is marked failed. The passes
+after that only add to it: if one fails, its pipeline run says why, the entry
+is still ready, and the pass can be run again.
+
+## The passes
+
+| Pass | What it does | Model |
+| --- | --- | --- |
+| normalize | Transcribes audio and video, reads photographed pages, keeps typed text | speech-to-text, vision |
+| segment | Splits the transcript into moments | language model; rules without one |
+| extract | Finds the people, places, projects and interests each moment mentions, and its events, accomplishments, intentions and self-descriptions. Every quote is checked against the moment's own text. | language model; skipped without one |
+| resolve | Matches each mention to a known entity by name, alias or relation; asks the model when a name only resembles one; asks you (a question in the inbox) when it cannot tell | language model, only for unclear names |
+| connect | Embeds moments; links entities mentioned together and recounts them; keeps each entity's summary sheet current | embedding; language model for sheets |
+| propose | Turns intentions into suggestions (task, reminder, schedule item, goal) by the rules in its rulebook; marks an open task or planned item done when an entry certainly says it is | language model, only for the done-match |
+
+Date words ("tomorrow", "by Friday") are classified by the model and turned
+into dates in code (`src/domain/when.ts`), counted from the day the entry is
+about, in the owner's time zone.
+
+Derived rows are never deleted. When an entry's text is corrected, what was
+read from the old moments is superseded, suggestions still waiting from them
+are withdrawn, and what you already decided stays.
+
+To read entries captured before these passes existed:
+
+```sh
+npm run pipeline:rerun -- --passes extract,resolve,connect,propose --from 2026-11-01 --to 2026-11-30
+```
 
 ## Coming from the Rails app
 

@@ -100,7 +100,7 @@ export async function propose(entryId: number, context: PassContext, options: { 
 
   return recordRun(context, { pass: "propose", entryId, input }, async (run, rulebook) => {
     // The model is asked first, so a provider outage leaves nothing half-written.
-    const evening = await eveningMatch(entry, done, rulebook);
+    const evening = await eveningMatch(entry, done, { timeZone, today }, rulebook);
 
     if (options.force) {
       // A forced re-run starts over: what was still waiting from this entry is withdrawn and proposed afresh.
@@ -333,20 +333,31 @@ async function duplicateOf(plan: Planned, proposedNow: Record<string, unknown>[]
  * Asks whether anything the entry says got done is one of your open tasks or
  * one of that day's planned items. Only asks; `applyMatches` acts on it.
  */
-async function eveningMatch(entry: EntryRow, done: ExtractedItemRow[], rulebook: Rulebook): Promise<{ match: EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[] }; accounting: Partial<Outcome> | null }> {
+async function eveningMatch(
+  entry: EntryRow,
+  done: ExtractedItemRow[],
+  clock: { timeZone: string; today: ISODate },
+  rulebook: Rulebook,
+): Promise<{ match: EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[] }; accounting: Partial<Outcome> | null }> {
   const match: EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[] } = { checked: done.length, matched: [], not_matched: [], certain: [] };
   if (done.length === 0) return { match, accounting: null };
 
+  // An old entry, read now, says nothing about today's list.
+  const maxAge = param(rulebook, "max_entry_age_days", 14);
+  if (daysBetween(entry.occurred_on, clock.today) > maxAge) return { match: { ...match, reason: `the entry is more than ${maxAge} days old` }, accounting: null };
+
   // Tasks this very entry proposed are not candidates: saying you need to do something is not doing it.
-  const tasks = await db()
+  const open = await db()
     .selectFrom("tasks")
     .leftJoin("suggestions", "suggestions.id", "tasks.suggestion_id")
-    .select(["tasks.id", "tasks.title", "tasks.due_on"])
+    .select(["tasks.id", "tasks.title", "tasks.due_on", "tasks.created_at"])
     .where("tasks.status", "=", "open")
     .where((eb) => eb.or([eb("suggestions.entry_id", "is", null), eb("suggestions.entry_id", "!=", entry.id)]))
     .orderBy("tasks.id", "desc")
     .limit(param(rulebook, "match_max_tasks", 80))
     .execute();
+  // Nor is a task that did not exist yet on the day the entry is about.
+  const tasks = open.filter((task) => dayIn(clock.timeZone, task.created_at) <= entry.occurred_on);
   const events = await db()
     .selectFrom("events")
     .select(["id", "title", "date", "start_time", "part_of_day"])

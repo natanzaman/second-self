@@ -10,6 +10,10 @@ claude-sonnet-5-5:
 claude-haiku-5-5:
   input_tokens: 0.0000001
   output_tokens: 0.0000005
+# As listed by third-party price trackers in November 2026; not checked against OpenAI's own page.
+gpt-5.5:
+  input_tokens: 0.000005
+  output_tokens: 0.00003
 whisper-1:
   audio_seconds: 0.0001
 text-embedding-3-small:

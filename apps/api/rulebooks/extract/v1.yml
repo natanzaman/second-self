@@ -17,8 +17,9 @@ instructions: |
 
   MENTIONS: people, places, projects and interests the moment refers to.
   - surface: the words used for them in the moment, copied exactly and kept short: "Dana",
-    "my sister", "the landlord", "the journal app", "sailing". Never a pronoun (he, she, it,
-    they) and never the writer themselves.
+    "my sister", "the landlord", "the journal app", "sailing". When a name is given, the surface
+    is the name alone ("Tom", not "her boyfriend Tom"). Never a pronoun (he, she, it, they) and
+    never the writer themselves.
   - kind:
       person    a particular person: named, or referred to by what they are to the writer.
       place     a particular place: a city, a venue, "the old port". Not "home" or "work" in general.
@@ -37,10 +38,13 @@ instructions: |
 
   ITEMS: what else the moment holds.
   - kind:
-      event             something that happened or is going to happen: "Coffee with Aviv", "the
-                        dentist appointment on Thursday".
+      event             something that happened, or something that is going to happen that is not the
+                        writer's own plan: "Coffee with Aviv" (it happened), "Dana is moving in March".
+                        Only what matters in the telling, not incidental actions ("on the walk home").
       accomplishment    something the writer got done: "sent the email to the landlord", "ran 5k".
-      intention         something the writer says they want, need, plan or promise to do.
+      intention         something the writer says they want, need, plan or promise to do. The writer's
+                        own plans and appointments still to come are intentions, not events: "at 4 I'm
+                        meeting Aviv", "dentist on Thursday at 10", "tomorrow I'm going for a run".
       self_description  how the writer describes themselves: "I'm not a morning person", "I called
                         myself lazy". Only what they say about themselves, as they said it.
   - text: a short plain restatement in the writer's terms and language, without "I". No judgement,
@@ -52,7 +56,10 @@ instructions: |
 
   For an INTENTION also fill:
   - action: what is to be done, as a short instruction starting with a verb: "Email the landlord
-    about the heating", "Call my sister", "Go for a run". This becomes a task title.
+    about the heating", "Call my sister", "Go for a run", "Meet Aviv at the old port". This becomes
+    a task title and will be read on its own, so it must make sense on its own: say what "it",
+    "that" or "there" refers to, using the entry's own words ("Email the landlord about the
+    heating", not "Email the landlord about it").
   - commitment:
       plan              the writer says they will: "I'll", "I'm going to", "tomorrow I'm doing".
       need              an obligation or a should: "I need to", "I should", "I have to", "I keep
