@@ -72,8 +72,13 @@ export interface Llm extends Named {
   json(request: { instructions: string; input: string; schema: object; name?: string }): Promise<Completion>;
 }
 
+/** What a text is embedded for: stored for finding later, or a search. Some providers embed the two differently. */
+export type EmbeddingPurpose = "document" | "query";
+
 export interface Embedder extends Named {
-  embed(texts: string[]): Promise<Embeddings>;
+  /** The cosine distance beyond which a search match is noise. It differs from model to model. */
+  readonly maxDistance: number;
+  embed(texts: string[], options?: { purpose?: EmbeddingPurpose }): Promise<Embeddings>;
 }
 
 export interface Adapters {

@@ -4,7 +4,8 @@ import { AiError, TransientError, ai } from "../ai";
 import { RESOLUTION_SCHEMA } from "../ai/extraction-schemas";
 import { db, json, vector, type Db } from "../db";
 import type { EntityRow, PipelineRunRow, Rulebook } from "../db/schema";
-import { createEntity, learnAbout, liveEntities, liveEntity, mergeEntity, nameKey, nameSimilarity, supersedeMoments } from "../domain/extraction";
+import { mergeEntities } from "../domain/entities";
+import { createEntity, learnAbout, liveEntities, liveEntity, nameKey, nameSimilarity, supersedeMoments } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
 import { activeMomentsOf, type ExtractOutput, type MentionCandidate } from "./extract";
 import { recordRun, type Outcome, type PassContext } from "./pass";
@@ -124,7 +125,7 @@ export async function resolve(entryId: number, context: PassContext, options: { 
             entity = await createEntity(newEntity(mention), tx);
           } else {
             entity = verdict.entity;
-            if (verdict.merge) entity = await mergeEntity(verdict.merge.id, entity.id, tx);
+            if (verdict.merge) entity = await mergeEntities(verdict.merge.id, entity.id, tx);
             entity = await learnAbout(entity, learned(mention, entity, verdict.how, rulebook), tx);
           }
           touched.add(entity.id);
@@ -352,9 +353,11 @@ async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<
   }
   if (wanted.length === 0) return found;
 
-  const maxDistance = param(rulebook, "embedding_max_distance", 0.45);
   try {
-    const result = await ai.for("embedding").embed(wanted.map(({ mention }) => mention.name || mention.surface));
+    const embedder = ai.for("embedding");
+    // Distances mean different things from model to model, so the cut-off is a share of the model's own search cut-off.
+    const maxDistance = embedder.maxDistance * param(rulebook, "embedding_distance_factor", 0.8);
+    const result = await embedder.embed(wanted.map(({ mention }) => mention.name || mention.surface), { purpose: "query" });
     for (const [position, { index, mention }] of wanted.entries()) {
       const { rows } = await sql<{ id: number; distance: number }>`
         SELECT id, embedding <=> ${vector(result.vectors[position]!)}::vector AS distance
@@ -433,7 +436,7 @@ export async function embedEntities(ids: number[], conn: Db = db()): Promise<num
   if (ids.length === 0 || !ai.available("embedding")) return 0;
   const entities = await conn.selectFrom("entities").selectAll().where("id", "in", ids).where("merged_into_id", "is", null).execute();
   if (entities.length === 0) return 0;
-  const result = await ai.for("embedding").embed(entities.map(entityText));
+  const result = await ai.for("embedding").embed(entities.map(entityText), { purpose: "document" });
   for (const [index, entity] of entities.entries()) {
     await conn.updateTable("entities").set({ embedding: vector(result.vectors[index]!), embedding_model: result.model }).where("id", "=", entity.id).execute();
   }

@@ -19,6 +19,8 @@ interface VerboseTranscription {
 
 export class OpenAiProvider {
   readonly provider = "openai";
+  /** Search's cut-off for text-embedding-3-small, kept as it was tuned. */
+  readonly maxDistance = 0.75;
   private client: OpenAI;
 
   constructor(readonly model: string) {

@@ -49,7 +49,7 @@ async function embed(moments: MomentRow[], rulebook: Rulebook): Promise<Outcome>
 
   for (let start = 0; start < moments.length; start += batchSize) {
     const batch = moments.slice(start, start + batchSize);
-    const result = await embedder.embed(batch.map((moment) => moment.text));
+    const result = await embedder.embed(batch.map((moment) => moment.text), { purpose: "document" });
     model = result.model;
     for (const [index, moment] of batch.entries()) {
       const values = result.vectors[index]!;

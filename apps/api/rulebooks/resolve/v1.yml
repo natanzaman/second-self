@@ -11,9 +11,12 @@ params:
   # Candidates shown to the model, and choices offered to you, per mention.
   max_candidates: 4
   question_max_options: 3
-  # For places, projects and interests with no similar name: a known one this
-  # close in meaning (cosine distance of embeddings) is offered as a candidate.
-  embedding_max_distance: 0.45
+  # For places, projects and interests with no similar name: a known one close
+  # in meaning is offered as a candidate. "Close" is this share of the embedding
+  # model's own search cut-off, because distances mean different things from
+  # model to model (about 0.6 for OpenAI's text-embedding-3-small, whose
+  # cut-off is 0.75).
+  embedding_distance_factor: 0.8
   # Relations many people can share. An unnamed "my friend" is never assumed to
   # be a particular named friend; it is kept under its own stand-in.
   shared_relations:

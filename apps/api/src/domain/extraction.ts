@@ -177,36 +177,6 @@ export async function learnAbout(entity: EntityRow, learned: { aliases?: string[
     .executeTakeFirstOrThrow();
 }
 
-/**
- * Makes one entity out of two. Every mention of `from` moves to `into`, its
- * names become aliases there, and `from` stays on record pointing at the
- * survivor. Returns the survivor with its counts and links recomputed.
- */
-export async function mergeEntity(fromId: number, intoId: number, conn: Db = db()): Promise<EntityRow> {
-  const from = await conn.selectFrom("entities").selectAll().where("id", "=", fromId).executeTakeFirstOrThrow();
-  const into = await liveEntity(intoId, conn);
-  if (!into) throw new Error("There is nothing to merge into");
-  if (from.id === into.id) return into;
-
-  await conn.updateTable("mentions").set({ entity_id: into.id }).where("entity_id", "=", from.id).execute();
-  // Anything that pointed at the merged entity (other merged entities, questions about it) follows it.
-  await conn.updateTable("entities").set({ merged_into_id: into.id }).where("merged_into_id", "=", from.id).execute();
-  await conn.updateTable("entities").set({ merged_into_id: into.id, updated_at: new Date() }).where("id", "=", from.id).execute();
-
-  // An entity you edited keeps its name and relation; it still gains the other's names as aliases,
-  // because that is what merging means.
-  const aliases = distinctAliases(into.name, [...into.aliases, from.name, ...from.aliases]);
-  await conn
-    .updateTable("entities")
-    .set({ aliases: json(aliases), relation: into.relation ?? from.relation, updated_at: new Date() })
-    .where("id", "=", into.id)
-    .execute();
-
-  await recomputeEntities([from.id, into.id], conn);
-  await recomputeLinks([from.id, into.id], conn);
-  return conn.selectFrom("entities").selectAll().where("id", "=", into.id).executeTakeFirstOrThrow();
-}
-
 // --- counts and links ----------------------------------------------------------------
 
 /** A mention counts while it, its moment and its entry are all live. */

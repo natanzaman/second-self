@@ -20,3 +20,9 @@ text-embedding-3-small:
   input_tokens: 0.00000002
 text-embedding-3-large:
   input_tokens: 0.00000013
+# Gemini paid tier, text input, standard (not Batch API) price, from
+# https://ai.google.dev/gemini-api/docs/pricing on 2026-11-28.
+gemini-embedding-2:
+  input_tokens: 0.0000002
+gemini-embedding-001:
+  input_tokens: 0.00000015

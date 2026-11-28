@@ -35,7 +35,8 @@ recovery codes it shows you.
 
 Without any API keys, typed entries work fully. Voice, film and photographed
 pages are stored safely and wait, marked "Needs another try", until a model is
-configured (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or the `AI_*` settings in
+configured (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` for search
+by meaning, or the `AI_*` settings in
 the API's README).
 
 ## The iPhone app

@@ -3,16 +3,17 @@ import { AiError, TransientError, ai } from "../src/ai";
 import { db, json } from "../src/db";
 import type { EntityRow, EntryRow } from "../src/db/schema";
 import { findEntry, setArchived } from "../src/domain/entries";
-import { createEntity, mergeEntity, nameSimilarity, phraseSimilarity } from "../src/domain/extraction";
+import { mergeEntities } from "../src/domain/entities";
+import { createEntity, nameSimilarity, phraseSimilarity } from "../src/domain/extraction";
 import { correctTranscript } from "../src/domain/transcripts";
 import { addDays, dayIn, instantIn } from "../src/domain/when";
 import { QUEUES, enqueueProcessing } from "../src/pipeline";
 import { summarise } from "../src/pipeline/connect";
 import { locate } from "../src/pipeline/extract";
 import { RETRY_LIMIT } from "../src/pipeline/queue";
-import { FakeEmbedding } from "./support/fake-ai";
+import { FakeEmbedding, Unavailable } from "./support/fake-ai";
 import { RoutedLlm, deciding, extracting, intention, item, matching, mention, when, type Found } from "./support/fake-extraction";
-import { activeMoments, createOwner, currentTranscriptOf, firstAsset, process, reload, runsOf, textEntry } from "./support/helpers";
+import { activeMoments, client, createOwner, currentTranscriptOf, firstAsset, process, reload, runsOf, textEntry } from "./support/helpers";
 import { queue } from "./support/setup";
 
 // Entries are dated around the real today, because suggestions are only made
@@ -232,8 +233,9 @@ describe("resolve: who or what each mention is", () => {
     expect((await entity("Dana")).mention_count).toBe(2);
 
     // Answering "the same" is a merge: everything said about the provisional Dana moves over.
-    const merged = await mergeEntity(provisional.id, known.id);
+    const merged = await mergeEntities(provisional.id, known.id);
     expect([merged.name, merged.aliases, merged.mention_count]).toEqual(["Dana Levi", ["Dana"], 3]);
+    expect((await suggestions()).map((row) => row.status)).toEqual(["withdrawn"]); // the question has been answered
   });
 
   test("when the model cannot answer or names someone it was not shown, nothing is guessed", async () => {
@@ -269,7 +271,7 @@ describe("resolve: who or what each mention is", () => {
   test("a merged entity is never attached to: its survivor is", async () => {
     const levi = await createEntity({ kind: "person", name: "Dana Levi" });
     const dana = await createEntity({ kind: "person", name: "Dana", aliases: ["Dani"] });
-    const merged = await mergeEntity(dana.id, levi.id);
+    const merged = await mergeEntities(dana.id, levi.id);
     expect(merged.aliases).toEqual(["Dana", "Dani"]);
 
     const llm = new RoutedLlm();
@@ -769,6 +771,67 @@ describe("the life of what was read", () => {
   });
 });
 
+describe("what the pipeline writes is what the inbox, the day and the people screens read", () => {
+  test("from an entry to the inbox, to a task, to the day's plan, to an answered question", async () => {
+    const owner = await createOwner();
+    const api = await client();
+    await api.signIn(owner);
+    const today = dayIn(owner.user.time_zone);
+
+    await read("Coffee with Dana Levi.", { Coffee: { mentions: [mention("Dana Levi", "person", { name: "Dana Levi" })] } }, { on: addDays(today, -1) });
+    const llm = new RoutedLlm({ resolution: deciding({ decision: "unclear" }) });
+    const { entry } = await read(
+      "This morning I'm going for a run. I should email the landlord. Dana rang.",
+      {
+        "going for a run": {
+          mentions: [mention("Dana", "person", { name: "Dana", quote: "Dana rang." })],
+          items: [
+            intention("Go for a run", "This morning I'm going for a run", "plan", { when: when({ words: "This morning", day: "today", part_of_day: "morning" }) }),
+            intention("Email the landlord", "I should email the landlord", "need"),
+          ],
+        },
+      },
+      { on: today, llm },
+    );
+
+    // The inbox holds the three things the pipeline proposed, each with the words that triggered it.
+    const inbox = (await api.get("/api/suggestions")).json;
+    expect(inbox.pending_count).toBe(3);
+    const byKind = Object.fromEntries(inbox.suggestions.map((suggestion: { kind: string }) => [suggestion.kind, suggestion]));
+    expect(byKind.task).toMatchObject({ title: "Email the landlord", quote: "I should email the landlord", entry_id: entry.id, rule_version: "propose@1" });
+    expect(byKind.question).toMatchObject({ title: "Is Dana the same person as Dana Levi?", rule_version: "resolve@1" });
+
+    // The plan you said this morning waits on the day, to confirm in one tap.
+    const day = (await api.get(`/api/today?date=${today}`)).json;
+    expect(day.plan).toHaveLength(1);
+    expect(day.plan[0].entry_id).toBe(entry.id);
+    expect(day.plan[0].suggestions.map((suggestion: { title: string }) => suggestion.title)).toEqual(["Go for a run"]);
+    const confirmed = await api.post("/api/suggestions/accept", { ids: [byKind.schedule_block.id] });
+    expect(confirmed.status).toBe(200);
+    expect((await api.get(`/api/today?date=${today}`)).json.schedule.map((item: { title: string; part_of_day: string }) => [item.title, item.part_of_day])).toEqual([["Go for a run", "morning"]]);
+
+    // Accepting the task makes it a task.
+    const accepted = (await api.post(`/api/suggestions/${byKind.task.id}/accept`, {})).json;
+    expect(accepted.task).toMatchObject({ title: "Email the landlord", status: "open", quote: "I should email the landlord" });
+
+    // Answering the question with the pipeline's own option merges the provisional Dana into Dana Levi.
+    const provisional = await entity("Dana");
+    const known = await entity("Dana Levi");
+    const option = byKind.question.proposal.options[0];
+    expect(option).toEqual({ value: `merge:${known.id}`, label: "Yes, the same as Dana Levi" });
+    expect((await api.post(`/api/suggestions/${byKind.question.id}/answer`, { value: option.value })).status).toBe(200);
+    expect((await entity("Dana")).merged_into_id).toBe(known.id);
+    const people = (await api.get("/api/entities?kind=person")).json.entities;
+    expect(people.map((person: { name: string; mention_count: number }) => [person.name, person.mention_count])).toEqual([["Dana Levi", 2]]);
+    expect(provisional.id).not.toBe(known.id);
+
+    // And the entry itself shows what was found in its moment.
+    const shown = (await api.entry(entry.id)).inputs[0]!.moments![0]!;
+    expect(shown.mentions!.map((found) => [found.entity.name, found.surface])).toEqual([["Dana Levi", "Dana"]]);
+    expect(shown.items!.map((found) => [found.kind, found.text])).toEqual([["intention", "Go for a run"], ["intention", "Email the landlord"]]);
+  });
+});
+
 describe("one job per pass, and failures that stay where they are", () => {
   const TEXT = "Dana and I should email the landlord.";
   const found = { landlord: { mentions: [mention("Dana", "person", { name: "Dana" })], items: [intention("Email the landlord", "should email the landlord", "need")] } };
@@ -839,6 +902,33 @@ describe("one job per pass, and failures that stay where they are", () => {
     });
     expect(await runsOf(other, "extract")).toHaveLength(RETRY_LIMIT + 1);
     expect([(await reload(other)).status, (await activeMoments(other)).length]).toEqual(["ready", 1]);
+  });
+
+  test("an embedding outage that outlasts every retry leaves the entry ready", async () => {
+    const entry = await textEntry(TEXT, TODAY);
+
+    await ai.with({ embedding: new Unavailable() }, async () => {
+      await enqueueProcessing(entry.id);
+      await queue.drain();
+      // Embedding is waiting on its retry; the entry is not failed while it does.
+      expect(queue.retrying.map((job) => job.name)).toEqual([QUEUES.connect]);
+      expect((await reload(entry)).status).toBe("processing");
+
+      await queue.drain({ retry: true });
+    });
+
+    const after = await reload(entry);
+    expect([after.status, after.status_detail]).toEqual(["ready", null]);
+    const connects = await runsOf(entry, "connect");
+    expect(connects).toHaveLength(RETRY_LIMIT + 1);
+    expect(connects.every((run) => run.status === "failed" && run.error === "TransientError: Model is unavailable right now")).toBe(true);
+    // The chain went on to its end after the last attempt, once.
+    expect(queue.ran.filter((name) => name === QUEUES.propose)).toHaveLength(1);
+    expect((await activeMoments(entry)).length).toBe(1);
+
+    // When the model is back, running the entry again fills in what was missed.
+    await ai.with({ embedding: new FakeEmbedding() }, () => process(entry));
+    expect((await activeMoments(entry))[0]!.embedding_model).toBe("fake-embedding");
   });
 
   test("forcing propose withdraws what was waiting from the entry and proposes afresh", async () => {
