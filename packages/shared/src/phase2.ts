@@ -124,8 +124,13 @@ export type PartOfDay = (typeof PARTS_OF_DAY)[number];
  *   reminder        title, remind_at
  *   schedule_block  title, date, start_time? end_time? part_of_day?
  *   goal            title, first_step (becomes a task when accepted)
- *   check_in        title, options (what happened to the thing a reminder kept nudging about)
- *   question        title, options (e.g. whether two names are the same person)
+ *   check_in        title, options (what happened to the thing a reminder kept nudging about):
+ *                     "done"  it happened: the reminder is closed and its task or schedule item marked done
+ *                     "keep"  still on: the reminder is set again for the same time tomorrow
+ *                     "drop"  let it go: the reminder is cancelled, its task dropped or schedule item skipped
+ *   question        title, options (whether a name is someone already known):
+ *                     "merge:<entity id>"  the same as that entity: the two are merged
+ *                     "separate"           someone or something new
  * Accepting with `changes` overrides any of these; that is an edit.
  */
 export const suggestionProposal = z.object({
@@ -165,7 +170,7 @@ export interface Suggestion {
   /** Your changes, or your answer to a question. */
   decision: Record<string, unknown> | null;
   /** What accepting it made. */
-  result: { task_id?: number; event_id?: number; reminder_id?: number } | null;
+  result: { task_id?: number; event_id?: number; reminder_id?: number; core_memory_id?: number } | null;
   created_at: ISODateTime;
   decided_at: ISODateTime | null;
 }

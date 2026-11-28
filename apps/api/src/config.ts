@@ -40,6 +40,20 @@ export interface Config {
     forcePathStyle: boolean;
   };
   sessionDays: number;
+  /**
+   * How reminders behave when they get no answer. This is the one place that
+   * decides it: a reminder is sent when it is due, nudges again every
+   * `nudgeAfterMinutes` while unanswered, and after `maxNudges` notifications in
+   * a row with no answer it stops and becomes a check-in in the inbox instead.
+   * There is no daily cap and there are no quiet hours.
+   */
+  reminders: { nudgeAfterMinutes: number; maxNudges: number };
+  push: {
+    /** Web push (VAPID). Null when the keys are not set. */
+    web: { publicKey: string; privateKey: string; subject: string } | null;
+    /** Apple Push Notification service, token-based. Null when the key is not set. */
+    ios: { key: string; keyId: string; teamId: string; bundleId: string; host: string } | null;
+  };
 }
 
 const DEVELOPMENT_SECRET = "second-self-development-secret-not-for-production-use-0123456789abcdef";
@@ -70,6 +84,11 @@ export function localDatabaseUrl(
   const user = encodeURIComponent(env.PGUSER || os.userInfo().username);
   const socketFolder = env.PGHOST || (platform === "darwin" ? "/tmp" : "/var/run/postgresql");
   return `${match[1]}://${user}@/${match[2]}?host=${socketFolder}`;
+}
+
+function positive(value: string | undefined, fallback: number): number {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : fallback;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -114,6 +133,30 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       forcePathStyle: env.S3_FORCE_PATH_STYLE === "true",
     },
     sessionDays: 30,
+    reminders: {
+      nudgeAfterMinutes: positive(env.REMINDER_NUDGE_MINUTES, 60),
+      maxNudges: positive(env.REMINDER_MAX_NUDGES, 3),
+    },
+    push: {
+      web:
+        env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY
+          ? { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT || env.PUBLIC_URL || "mailto:owner@localhost" }
+          : null,
+      ios:
+        env.APNS_KEY && env.APNS_KEY_ID && env.APNS_TEAM_ID && env.APNS_BUNDLE_ID
+          ? {
+              // The .p8 file's contents. A value pasted on one line with a literal backslash-n between lines works too.
+              key: env.APNS_KEY.split("\\n").join("\n"),
+              keyId: env.APNS_KEY_ID,
+              teamId: env.APNS_TEAM_ID,
+              bundleId: env.APNS_BUNDLE_ID,
+              // TestFlight and App Store builds use production; a development build uses the sandbox.
+              host:
+                env.APNS_HOST ||
+                (env.APNS_ENVIRONMENT === "development" || env.APNS_ENVIRONMENT === "sandbox" ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com"),
+            }
+          : null,
+    },
   };
 }
 
