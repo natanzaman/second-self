@@ -33,3 +33,16 @@ Works from HANDOFF.md ("First run on the Mac"). Branch claude/handoff-spec-revie
 - Regression test added in apps/api/test/port.test.ts; seen failing before the fix. `PGPORT=5433 npm test` with PGHOST unset: 119 passed (119). Typecheck clean.
 - Review (code-reviewer, Opus high, fresh context): no serious findings; 2 minor. Applied #1 (assert loadConfig follows process.platform). Not applied, open question: `postgres:///name?sslmode=...` (a query string) skips the socket expansion (pre-existing, config.ts regex).
 - Reverse: `git revert` the commit below.
+
+## Merge and move to the cloud (2026-11-28 12:20Z)
+- Merged claude/handoff-spec-review-43d7cf into main as d160b19 (--no-ff) and pushed; main = origin/main.
+- Account created by Natan on the Mac at http://localhost:3000 (his word; not checked in the database).
+- Natan, 2026-11-28: "ok we'll use gemini embeddings please. and look into which dedicated service for audio / video-audio into text please." Then: "give me handoff to give to cloud. so we can run it there instread please".
+- No Gemini code written here. Two helper agents started for this (speech research, Gemini docs fetch) were stopped before reporting.
+- Cloud handoff: docs/handoff-gemini-embeddings-speech-research.md.
+- State: local chat done once this is pushed. Next: the cloud session does tasks 1 and 2 of that handoff. Waiting on: Natan's answers to its three decisions.
+
+## Phase 2 on main is Natan's (2026-11-28 12:45Z)
+- d2e9c3b "Start phase 2: schema and shared contract for extraction and actions" was pushed to main by another session during the merge. Natan: "Yes, that's mine". Rebased onto it; `PGPORT=5433 npm test` on the rebased branch: 119 passed (119); typecheck exit 0.
+- Cloud handoff merged to main as 4a34267 and pushed; handoff text updated to say phase 2 is his.
+- State: local chat done. Dev server (:3000) and Postgres 17 (:5433) still running on the Mac.

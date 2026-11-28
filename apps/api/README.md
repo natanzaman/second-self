@@ -53,6 +53,10 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | `S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | Any S3-compatible store. Setting `S3_BUCKET` switches storage to it. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Provider keys. |
 | `AI_SPEECH_TO_TEXT`, `AI_VISION`, `AI_LLM`, `AI_EMBEDDING` | `provider:model`, or `none`. Defaults follow from the keys present. |
+| `REMINDER_NUDGE_MINUTES`, `REMINDER_MAX_NUDGES` | How long an unanswered reminder waits before nudging again (default 60), and how many notifications in a row go unanswered before it becomes a check-in (default 3). |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push. Make a key pair once with `npx web-push generate-vapid-keys`. The subject is a `mailto:` or `https:` address the push service can contact; it defaults to `PUBLIC_URL`. |
+| `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID` | iPhone push. The key is the contents of the `.p8` file from the Apple developer account (line breaks may be written as `\n`); the bundle id is the app's. |
+| `APNS_ENVIRONMENT` | `production` (default: TestFlight and App Store builds) or `development` (a development build). `APNS_HOST` overrides the address outright. |
 
 With a bucket, clients upload to it directly, so it needs a CORS rule allowing
 `PUT` from the app's origin with the `Content-Type` and `Content-MD5` headers.
@@ -77,6 +81,52 @@ One job per pipeline pass, per input: `pipeline.normalize`, `pipeline.segment`,
 is missing and queues the next. A provider outage is retried up to five times
 with a growing delay, and only then is the entry marked failed. The entry and
 its files are already stored before the first job runs.
+
+## The inbox, and what comes of it
+
+The pipeline proposes; nothing becomes a task, a schedule item or a reminder
+until it is accepted. Routes and shapes are in `packages/shared/src/phase2.ts`.
+
+- **Accept** makes the thing (`tasks`, `events`, `reminders`, or for a goal a
+  `core_memories` row with its first step as a task), each pointing back at its
+  suggestion. Accepting with `changes` is an edit: only the fields that really
+  differ are kept in `decision`. `POST /api/suggestions/accept` takes a whole
+  plan in one call, all or none.
+- **Dismiss**, **answer** (questions and check-ins) and **reopen** complete the
+  set. Every decision stays on the suggestion beside its `rule_version`.
+- **Reopen** is undo: back to pending, and what accepting made is put aside,
+  not deleted (an open task dropped, a planned item skipped, a live reminder
+  cancelled, a goal archived). An answer cannot be reopened (`409 not_reversible`).
+- Deciding something already decided is `409 already_decided`. A request that
+  cannot be carried out is `422 invalid` with a sentence the owner can read.
+
+Entities (people, places, projects, interests) are written by the pipeline and
+read here. Their counts and dates are always worked out from live mentions:
+active, in a moment that still stands, in an entry that is not archived.
+
+## Reminders and notifications
+
+A pg-boss schedule (`reminders.fire`, every minute) sends each due reminder once
+and marks it `sent`. Unanswered, it nudges again after `REMINDER_NUDGE_MINUTES`.
+After `REMINDER_MAX_NUDGES` notifications in a row with no answer it stops,
+becomes `converted`, and a check-in appears in the inbox in its place, with
+three answers: `done` (close it and mark its task or schedule item done), `keep`
+(set it again for the same time tomorrow) and `drop` (cancel it and let the task
+or schedule item go). There is no daily cap and there are no quiet hours.
+
+A reminder becomes `sent` on time whether or not any device could be reached.
+Delivery goes through one interface (`src/notify`) with a channel per kind of
+device, registered through `POST /api/devices`:
+
+- `web`: the browser's `PushSubscription` as a JSON string. Sent with web push,
+  encrypted for that browser, signed with the VAPID key. The service worker
+  receives `{ "reminder_id": 12, "title": "…" }`.
+- `ios`: the APNs device token. Sent to Apple over HTTP/2 with a token signed by
+  the team's key: `{ "aps": { "alert": "<title>", "sound": "default" }, "reminder_id": 12 }`.
+
+The payload is the reminder's id and its title, nothing else. A device the push
+service says is gone is forgotten. `GET /api/push` says which channels the
+server has credentials for.
 
 ## Coming from the Rails app
 

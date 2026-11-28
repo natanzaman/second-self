@@ -2,6 +2,8 @@ import type { Entry, EntryInput, InputKind, InputRole, InputStatus, Moment, Pipe
 import { sql } from "kysely";
 import { db, type Db } from "../db";
 import type { AssetRow, EntryRow, FileRow, MomentRow, PipelineRunRow, TranscriptRow } from "../db/schema";
+import { itemsForMoments, mentionsForMoments } from "./entities";
+import { pendingByEntry } from "./suggestions";
 import { uncertainPending } from "./transcripts";
 
 // The JSON the API returns, built to the shared contract.
@@ -138,10 +140,14 @@ export async function entrySummaries(entries: EntryRow[], conn: Db = db()): Prom
     .orderBy("position")
     .execute();
 
+  // One grouped query for the whole page, however many suggestions there are.
+  const pending = await pendingByEntry(ids, conn);
+
   return entries.map((entry) => ({
     ...entryBase(entry),
     moment_count: Number(counts.find((row) => row.entry_id === entry.id)?.count ?? 0),
     uncertain_count: Number(uncertain.find((row) => row.entry_id === entry.id)?.count ?? 0),
+    pending_suggestions: pending.get(entry.id) ?? 0,
     labels: labels.filter((row) => row.entry_id === entry.id).slice(0, 6).map((row) => row.label!),
     inputs: assets.filter((asset) => asset.entry_id === entry.id).map((asset) => inputSummary(asset, files)),
   }));
@@ -154,16 +160,25 @@ export async function entryDetail(entry: EntryRow, conn: Db = db()): Promise<Ent
   const moments = await conn.selectFrom("moments").selectAll().where("entry_id", "=", entry.id).where("active", "=", true).orderBy("position").execute();
   const current = transcripts.filter((row) => row.current);
 
+  // What extraction found in each moment: who and what is mentioned, and what else it holds.
+  const momentIds = moments.map((row) => row.id);
+  const mentions = await mentionsForMoments(momentIds, conn);
+  const items = await itemsForMoments(momentIds, conn);
+  const pending = await pendingByEntry([entry.id], conn);
+
   return {
     ...entryBase(entry),
     uncertain_count: current.reduce((sum, row) => sum + (uncertainPending(row) ? row.uncertain.length : 0), 0),
     moment_count: moments.length,
+    pending_suggestions: pending.get(entry.id) ?? 0,
     inputs: assets.map((asset) => {
       const own = current.find((row) => row.asset_id === asset.id);
       return {
         ...inputSummary(asset, files),
         transcript: own ? transcript(own, transcripts.filter((row) => row.asset_id === asset.id).length) : null,
-        moments: moments.filter((row) => row.asset_id === asset.id).map(moment),
+        moments: moments
+          .filter((row) => row.asset_id === asset.id)
+          .map((row) => ({ ...moment(row), mentions: mentions.get(row.id) ?? [], items: items.get(row.id) ?? [] })),
       };
     }),
   };

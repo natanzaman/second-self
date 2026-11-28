@@ -73,6 +73,18 @@ export class PgBossQueue implements JobQueue {
     }
   }
 
+  /**
+   * Runs `handler` on a cron schedule (to the minute). The schedule lives in
+   * Postgres with the jobs, so several processes share it and each tick runs once.
+   */
+  async schedule(name: string, cron: string, handler: () => Promise<unknown>): Promise<void> {
+    await this.ready(name);
+    await this.boss.schedule(name, cron);
+    await this.boss.work(name, { pollingIntervalSeconds: this.options.pollingIntervalSeconds ?? 1 }, async () => {
+      await handler();
+    });
+  }
+
   async stop(): Promise<void> {
     if (!this.started) return;
     await this.started;
