@@ -29,3 +29,6 @@ dist/
 /apps/api/storage/*
 !/apps/api/storage/.keep
 *.tsbuildinfo
+
+# agent worktrees (local only)
+/.claude/worktrees/
