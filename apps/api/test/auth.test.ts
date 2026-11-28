@@ -1,0 +1,266 @@
+import { describe, expect, test } from "vitest";
+import { currentOtp, generateRecoveryCodes } from "../src/auth/users";
+import { PASSWORD, client, count, createOwner, firstAsset, textEntry } from "./support/helpers";
+
+describe("the account", () => {
+  test("first run: create the account, confirm the second factor, receive recovery codes", async () => {
+    const api = await client();
+    expect((await api.get("/api/session")).json.state).toBe("setup_required");
+
+    const setup = await api.post("/api/setup", { email: "me@example.com", password: PASSWORD });
+    expect(setup.status).toBe(201);
+    expect(setup.json.otp_uri).toMatch("otpauth://totp/");
+    expect(setup.json.qr_svg).toMatch("<svg");
+    const secret = setup.json.secret.replaceAll(" ", "");
+
+    expect((await api.get("/api/entries")).status).toBe(401); // an unconfirmed account cannot read anything
+
+    expect((await api.post("/api/setup/confirm", { otp: "000000" })).status).toBe(currentOtp(secret) === "000000" ? 200 : 422);
+
+    const confirmed = await api.post("/api/setup/confirm", { otp: currentOtp(secret) });
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.json.recovery_codes).toHaveLength(8);
+
+    const session = (await api.get("/api/session")).json;
+    expect([session.state, session.user.email]).toEqual(["signed_in", "me@example.com"]);
+    expect((await api.get("/api/entries")).status).toBe(200);
+  });
+
+  test("setup is closed once the journal has its owner", async () => {
+    await createOwner();
+    const api = await client();
+    expect((await api.post("/api/setup", { email: "intruder@example.com", password: PASSWORD })).status).toBe(403);
+    expect((await api.post("/api/setup/confirm", { otp: "123456" })).status).toBe(403);
+    expect(await count("users")).toBe(1);
+  });
+
+  test("an abandoned setup can be started again", async () => {
+    const api = await client();
+    await api.post("/api/setup", { email: "first@example.com", password: PASSWORD });
+    const second = await api.post("/api/setup", { email: "second@example.com", password: PASSWORD });
+    expect(second.status).toBe(201);
+    expect(await count("users")).toBe(1);
+    expect((await api.post("/api/setup/confirm", { otp: currentOtp(second.json.secret.replaceAll(" ", "")) })).status).toBe(200);
+    expect((await api.get("/api/session")).json.user.email).toBe("second@example.com");
+  });
+
+  test("a weak password is refused at setup", async () => {
+    const api = await client();
+    const response = await api.post("/api/setup", { email: "me@example.com", password: "short" });
+    expect(response.status).toBe(422);
+    expect(response.json.message).toMatch("too short");
+  });
+
+  test("signing in needs the password and the code", async () => {
+    const owner = await createOwner();
+    const api = await client();
+
+    expect((await api.post("/api/session", { email: owner.user.email, password: "wrong password here" })).json.error).toBe("invalid_credentials");
+
+    const passwordOnly = await api.post("/api/session", { email: owner.user.email, password: PASSWORD });
+    expect(passwordOnly.status).toBe(401);
+    expect(passwordOnly.json.error).toBe("otp_required");
+    expect((await api.get("/api/entries")).status).toBe(401); // the password alone opens nothing
+
+    const wrong = currentOtp(owner.secret) === "123456" ? "654321" : "123456";
+    expect((await api.post("/api/session", { email: owner.user.email, password: PASSWORD, otp: wrong })).json.error).toBe("invalid_credentials");
+
+    await api.signIn(owner);
+    expect((await api.get("/api/entries")).status).toBe(200);
+
+    await api.delete("/api/session");
+    expect((await api.get("/api/entries")).status).toBe(401);
+    expect(await count("sessions")).toBe(0); // signing out ends the session on the server too
+  });
+
+  test("a recovery code signs in once", async () => {
+    const owner = await createOwner();
+    const [code] = await generateRecoveryCodes(owner.user);
+    const api = await client();
+
+    expect((await api.post("/api/session", { email: owner.user.email, password: PASSWORD, recovery_code: code })).status).toBe(200);
+    await api.delete("/api/session");
+    expect((await api.post("/api/session", { email: owner.user.email, password: PASSWORD, recovery_code: code })).status).toBe(401);
+  });
+
+  test("repeated sign-in attempts are slowed down", async () => {
+    const owner = await createOwner();
+    const api = await client();
+    let last = 0;
+    for (let attempt = 0; attempt < 8; attempt += 1) last = (await api.post("/api/session", { email: owner.user.email, password: "nope nope nope" })).status;
+    expect(last).toBe(401);
+
+    // Even the right credentials wait once the limit is hit.
+    const blocked = await api.post("/api/session", { email: owner.user.email, password: PASSWORD, otp: currentOtp(owner.secret) });
+    expect(blocked.status).toBe(429);
+    expect(blocked.json.error).toBe("slow_down");
+  });
+
+  test("every screen of the journal is behind the sign-in", async () => {
+    await createOwner();
+    const entry = await textEntry("private");
+    const asset = await firstAsset(entry);
+    const api = await client();
+
+    for (const path of [
+      "/api/entries",
+      `/api/entries/${entry.id}`,
+      `/api/entries/${entry.id}/runs`,
+      "/api/search?q=private",
+      "/api/export",
+      "/api/status",
+      `/api/inputs/${asset.id}/transcripts`,
+      `/api/inputs/${asset.id}/media`,
+      `/api/inputs/${asset.id}/media/link`,
+    ]) {
+      expect((await api.get(path)).status, path).toBe(401);
+    }
+    expect((await api.post("/api/entries", { inputs: [{ text: "x" }] })).status).toBe(401);
+    expect((await api.post("/api/devices", { platform: "ios", push_token: "abc" })).status).toBe(401);
+  });
+
+  test("storage has no unauthenticated way in", async () => {
+    await createOwner();
+    const api = await client();
+    const blob = { filename: "x.png", byte_size: 4, content_type: "image/png" };
+
+    // Rails' own upload endpoints are gone, and ours needs a session.
+    expect((await api.post("/rails/active_storage/direct_uploads", { blob })).status).toBe(404);
+    expect((await api.post("/api/uploads", { blob })).status).toBe(401);
+    // The two token-signed routes accept nothing but a token this server signed.
+    const forged = await api.app.inject({ method: "PUT", url: "/api/uploads/not-a-real-token", headers: { "content-type": "image/png" }, payload: Buffer.from("data") });
+    expect(forged.statusCode).toBe(404);
+    expect((await api.get("/api/files/anything/x.png")).status).toBe(404);
+    expect((await api.get("/rails/active_storage/blobs/redirect/anything/x.png")).status).toBe(404);
+  });
+
+  test("a request that changes something needs the CSRF token", async () => {
+    const owner = await createOwner();
+    const api = await client();
+    const token = (await api.get("/api/session")).json.csrf_token;
+    const credentials = () => ({ email: owner.user.email, password: PASSWORD, otp: currentOtp(owner.secret) });
+
+    const bare = await api.post("/api/session", credentials(), { csrf: false });
+    expect(bare.status).toBe(403);
+    expect(bare.json.error).toBe("csrf");
+
+    const signedIn = await api.post("/api/session", credentials(), { csrf: false, headers: { "x-csrf-token": token } });
+    expect(signedIn.status).toBe(200);
+    const fresh = signedIn.json.csrf_token;
+    expect(fresh).not.toBe(token); // signing in starts a new session
+
+    expect((await api.post("/api/entries", { inputs: [{ text: "x" }] }, { csrf: false })).status).toBe(403);
+    expect((await api.post("/api/entries", { inputs: [{ text: "x" }] }, { csrf: false, headers: { "x-csrf-token": token } })).status).toBe(403); // the old token is dead
+    expect((await api.post("/api/entries", { inputs: [{ text: "x" }] }, { csrf: false, headers: { "x-csrf-token": fresh } })).status).toBe(201);
+  });
+
+  test("a change from another site's origin is refused even with the token", async () => {
+    const owner = await createOwner();
+    const api = await client();
+    await api.signIn(owner);
+
+    const foreign = await api.post("/api/entries", { inputs: [{ text: "x" }] }, { headers: { origin: "https://evil.example", host: "journal.example" } });
+    expect(foreign.status).toBe(403);
+    const own = await api.post("/api/entries", { inputs: [{ text: "x" }] }, { headers: { origin: "https://journal.example", host: "journal.example" } });
+    expect(own.status).toBe(201);
+  });
+});
+
+describe("the iPhone app's session", () => {
+  test("signing in for a token returns it once, sets no cookie, and needs no CSRF token", async () => {
+    const owner = await createOwner();
+    const api = await client();
+
+    const response = await api.app.inject({
+      method: "POST",
+      url: "/api/session",
+      payload: { email: owner.user.email, password: PASSWORD, otp: currentOtp(owner.secret), session: "token" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.cookies).toEqual([]);
+    const { token, state } = response.json();
+    expect(state).toBe("signed_in");
+    expect(token).toMatch(/^[\w-]{40,}$/);
+
+    api.bearer = token;
+    expect((await api.get("/api/session")).json.user.email).toBe(owner.user.email);
+    expect((await api.get("/api/session")).json.token).toBeUndefined(); // shown once
+    expect((await api.post("/api/entries", { inputs: [{ text: "From the phone." }] })).status).toBe(201);
+    expect((await api.post("/api/devices", { platform: "ios", push_token: "ExponentPushToken[abc]", name: "Natan's iPhone" })).status).toBe(201);
+    expect((await api.post("/api/devices", { platform: "ios", push_token: "ExponentPushToken[abc]" })).status).toBe(201); // registering twice keeps one
+    expect((await api.app.inject({ method: "GET", url: "/api/entries", headers: { authorization: "Bearer not-the-token" } })).statusCode).toBe(401);
+
+    // Signing out ends that token.
+    expect((await api.delete("/api/session")).json.state).toBe("signed_out");
+    expect((await api.get("/api/entries")).status).toBe(401);
+  });
+
+  test("only the hash of a session token is stored", async () => {
+    const owner = await createOwner();
+    const api = await client();
+    const { token } = (await api.app.inject({ method: "POST", url: "/api/session", payload: { email: owner.user.email, password: PASSWORD, otp: currentOtp(owner.secret), session: "token" } })).json();
+
+    const { db } = await import("../src/db");
+    const [row] = await db().selectFrom("sessions").selectAll().execute();
+    expect(row!.kind).toBe("token");
+    expect(row!.token_digest).not.toContain(token);
+    expect(row!.token_digest).toHaveLength(64);
+  });
+
+  test("a token session cannot be used as a cookie, nor a cookie session as a token", async () => {
+    const owner = await createOwner();
+    const web = await client();
+    await web.signIn(owner);
+    const cookieToken = web.cookies.get("_second_self_session")!;
+    expect((await web.app.inject({ method: "GET", url: "/api/entries", headers: { authorization: `Bearer ${cookieToken}` } })).statusCode).toBe(401);
+
+    const { token } = (await web.app.inject({ method: "POST", url: "/api/session", payload: { email: owner.user.email, password: PASSWORD, otp: currentOtp(owner.secret, Date.now() + 30_000), session: "token" } })).json();
+    expect((await web.app.inject({ method: "GET", url: "/api/entries", headers: { cookie: `_second_self_session=${token}` } })).statusCode).toBe(401);
+  });
+
+  test("setup works without cookies, by setup_id", async () => {
+    const api = await client();
+    const inject = (url: string, payload: object) => api.app.inject({ method: "POST", url, payload });
+
+    const setup = await inject("/api/setup", { email: "me@example.com", password: PASSWORD, session: "token" });
+    expect(setup.statusCode).toBe(201);
+    expect(setup.cookies).toEqual([]);
+    const { secret, setup_id } = setup.json();
+
+    // Without the setup_id (and with no cookie) there is nothing to confirm.
+    expect((await inject("/api/setup/confirm", { otp: currentOtp(secret.replaceAll(" ", "")), session: "token" })).statusCode).toBe(422);
+    expect((await inject("/api/setup/confirm", { otp: currentOtp(secret.replaceAll(" ", "")), setup_id: "forged", session: "token" })).statusCode).toBe(422);
+
+    const confirmed = await inject("/api/setup/confirm", { otp: currentOtp(secret.replaceAll(" ", "")), setup_id, session: "token" });
+    expect(confirmed.statusCode).toBe(200);
+    expect(confirmed.cookies).toEqual([]);
+    expect(confirmed.json().recovery_codes).toHaveLength(8);
+
+    api.bearer = confirmed.json().token;
+    expect((await api.get("/api/session")).json.state).toBe("signed_in");
+  });
+
+  test("in production the account cannot be created without the server's setup token", async () => {
+    const { resetConfig } = await import("../src/config");
+    const api = await client();
+    const previous = { ...process.env };
+    try {
+      process.env.NODE_ENV = "production";
+      process.env.SECRET_KEY_BASE = "x".repeat(64);
+      process.env.DATABASE_URL = (await import("../src/config")).config().databaseUrl;
+      resetConfig();
+      const locked = await api.post("/api/setup", { email: "me@example.com", password: PASSWORD });
+      expect([locked.status, locked.json.error]).toEqual([403, "setup_locked"]);
+
+      process.env.SETUP_TOKEN = "let-me-in";
+      resetConfig();
+      expect((await api.get("/api/session")).json.setup_token_required).toBe(true);
+      const wrong = await api.post("/api/setup", { email: "me@example.com", password: PASSWORD, setup_token: "nope" });
+      expect([wrong.status, wrong.json.error]).toEqual([403, "setup_token"]);
+      expect((await api.post("/api/setup", { email: "me@example.com", password: PASSWORD, setup_token: "let-me-in" })).status).toBe(201);
+    } finally {
+      process.env = previous;
+      resetConfig();
+    }
+  });
+});

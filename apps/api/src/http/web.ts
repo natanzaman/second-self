@@ -1,5 +1,5 @@
 import fastifyStatic from "@fastify/static";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { config } from "../config";
@@ -49,14 +49,20 @@ export function registerWeb(app: FastifyInstance): void {
     });
   }
 
-  app.setNotFoundHandler(async (request, reply) => {
-    const pathname = request.url.split("?")[0]!;
-    const screen = request.method === "GET" && !pathname.startsWith("/api/") && path.extname(pathname) === "";
-    if (!screen) throw notFound();
-
+  const shell = async (reply: FastifyReply) => {
     if (!built()) {
       return reply.code(404).type("text/plain").send("The web app has not been built. Build apps/app for the web, or use its dev server.");
     }
     return reply.sendFile("index.html", root);
+  };
+
+  // The static file handler refuses a bare directory, so the front door is answered here.
+  app.get("/", { config: { public: true } }, async (_request, reply) => shell(reply));
+
+  app.setNotFoundHandler(async (request, reply) => {
+    const pathname = request.url.split("?")[0]!;
+    const screen = request.method === "GET" && !pathname.startsWith("/api/") && path.extname(pathname) === "";
+    if (!screen) throw notFound();
+    return shell(reply);
   });
 }

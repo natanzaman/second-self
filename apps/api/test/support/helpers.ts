@@ -142,13 +142,14 @@ export class Client {
   constructor(readonly app: FastifyInstance) {}
 
   async request<T = any>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, options: RequestOptions = {}): Promise<ApiResponse<T>> {
+    const sendsCsrf = method !== "GET" && options.csrf !== false && !this.bearer;
+    // Like the web app, learn the CSRF token (and get its cookie) before the first change.
+    if (sendsCsrf && !this.csrfToken) await this.request("GET", "/api/session");
+
     const headers: Record<string, string> = { ...options.headers };
     if (this.bearer) headers.authorization = `Bearer ${this.bearer}`;
     else if (this.cookies.size > 0) headers.cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
-    if (method !== "GET" && options.csrf !== false && !this.bearer) {
-      if (!this.csrfToken) await this.request("GET", "/api/session");
-      headers["x-csrf-token"] = this.csrfToken;
-    }
+    if (sendsCsrf) headers["x-csrf-token"] = this.csrfToken;
 
     const response = await this.app.inject({
       method,

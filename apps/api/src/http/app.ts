@@ -1,6 +1,6 @@
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { LogController, type FastifyInstance } from "fastify";
 import { config } from "../config";
 import { getPool } from "../db";
 import { HttpError } from "../errors";
@@ -13,15 +13,22 @@ import { registerWeb } from "./web";
 
 // Everything a client does goes through this API.
 
-export async function buildApp(): Promise<FastifyInstance> {
+export async function buildApp(options: { logStream?: NodeJS.WritableStream } = {}): Promise<FastifyInstance> {
   const settings = config();
+  const logger = options.logStream
+    ? { level: "info", stream: options.logStream }
+    : settings.env === "test"
+      ? false
+      : { level: process.env.LOG_LEVEL || "info" };
   const app = Fastify({
     // Behind a TLS-terminating proxy in production: believe its forwarded scheme and host.
     trustProxy: settings.env === "production",
-    logger: settings.env === "test" ? false : { level: process.env.LOG_LEVEL || "info" },
+    logger,
     // Fastify's own request log prints the full URL. Ours (below) does not.
-    disableRequestLogging: true,
+    logController: new LogController({ disableRequestLogging: true }),
     bodyLimit: 5 * 1024 * 1024,
+    // Signed upload and file tokens ride in the path and are longer than the default allows.
+    routerOptions: { maxParamLength: 4096 },
   });
 
   // Journal content never goes to the logs: only the method, the route's pattern
