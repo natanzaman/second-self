@@ -41,3 +41,8 @@ Works from HANDOFF.md ("First run on the Mac"). Branch claude/handoff-spec-revie
 - No Gemini code written here. Two helper agents started for this (speech research, Gemini docs fetch) were stopped before reporting.
 - Cloud handoff: docs/handoff-gemini-embeddings-speech-research.md.
 - State: local chat done once this is pushed. Next: the cloud session does tasks 1 and 2 of that handoff. Waiting on: Natan's answers to its three decisions.
+
+## Phase 2 on main is Natan's (2026-11-28 12:45Z)
+- d2e9c3b "Start phase 2: schema and shared contract for extraction and actions" was pushed to main by another session during the merge. Natan: "Yes, that's mine". Rebased onto it; `PGPORT=5433 npm test` on the rebased branch: 119 passed (119); typecheck exit 0.
+- Cloud handoff merged to main as 4a34267 and pushed; handoff text updated to say phase 2 is his.
+- State: local chat done. Dev server (:3000) and Postgres 17 (:5433) still running on the Mac.
