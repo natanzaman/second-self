@@ -68,7 +68,8 @@ export interface Vision extends Named {
 }
 
 export interface Llm extends Named {
-  json(request: { instructions: string; input: string; schema: object }): Promise<Completion>;
+  /** `name` says which shape is being asked for ("extraction", "resolution"...); providers may pass it along. */
+  json(request: { instructions: string; input: string; schema: object; name?: string }): Promise<Completion>;
 }
 
 /** What a text is embedded for: stored for finding later, or a search. Some providers embed the two differently. */

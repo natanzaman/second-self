@@ -278,8 +278,11 @@ describe("OpenAI", () => {
 
     respond = () => ({ body: completion({ content: '{"moments":[]}' }) });
     const result = await ask();
-    expect([result.data, result.model, result.usage, result.cost_usd]).toEqual([{ moments: [] }, "gpt-5.5-2026-04-23", { input_tokens: 12, output_tokens: 4 }, null]);
+    expect([result.data, result.model, result.usage, result.cost_usd]).toEqual([{ moments: [] }, "gpt-5.5-2026-04-23", { input_tokens: 12, output_tokens: 4 }, 0.00018]);
     expect(requests[0]!.body.response_format).toEqual({ type: "json_schema", json_schema: { name: "result", strict: true, schema: MOMENTS_SCHEMA } });
+    // A pass can name the shape it is asking for.
+    await ai.for("llm").json({ instructions: "Split.", input: "1. One.", schema: MOMENTS_SCHEMA, name: "done match" });
+    expect(requests[1]!.body.response_format.json_schema.name).toBe("done_match");
     expect(requests[0]!.body.messages).toEqual([{ role: "system", content: "Split." }, { role: "user", content: "1. One." }]);
 
     respond = () => ({ body: completion({ content: null, refusal: "I can't help with that." }) });

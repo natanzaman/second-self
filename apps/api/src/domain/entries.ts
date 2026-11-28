@@ -3,6 +3,7 @@ import { sql } from "kysely";
 import { db, type Db } from "../db";
 import type { AssetRow, EntryRow, FileRow } from "../db/schema";
 import { HttpError, invalid, notFound } from "../errors";
+import { refreshEntitiesForEntry } from "./extraction";
 import { confirmUpload } from "./files";
 import { preview } from "./text";
 
@@ -192,12 +193,15 @@ export async function refreshPreview(entryId: number, conn: Db = db()): Promise<
 /** Nothing is deleted, only archived. */
 export async function setArchived(entry: EntryRow, archived: boolean, conn: Db = db()): Promise<EntryRow> {
   if (archived === (entry.archived_at !== null)) return entry;
-  return conn
+  const updated = await conn
     .updateTable("entries")
     .set({ archived_at: archived ? new Date() : null, updated_at: new Date() })
     .where("id", "=", entry.id)
     .returningAll()
     .executeTakeFirstOrThrow();
+  // An archived entry's mentions stop counting toward the people and things it mentions.
+  await refreshEntitiesForEntry(entry.id, conn);
+  return updated;
 }
 
 export interface TimelineQuery {

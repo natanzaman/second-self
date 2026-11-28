@@ -15,8 +15,11 @@ function withRulebooks<T>(work: (dir: string) => Promise<T>): Promise<T> {
 describe("rulebooks", () => {
   test("syncing loads each pass and activates its newest version", async () => {
     const active = await db().selectFrom("rulebooks").select("pass").where("active", "=", true).orderBy("pass").execute();
-    expect(active.map((row) => row.pass)).toEqual(["connect", "normalize", "segment"]);
+    expect(active.map((row) => row.pass)).toEqual(["connect", "extract", "normalize", "propose", "resolve", "segment"]);
     expect(rulebookLabel(await currentRulebook("segment"))).toBe("segment@1");
+    // Connect was completed in phase 2 under a new version; the first stays on record.
+    expect(rulebookLabel(await currentRulebook("connect"))).toBe("connect@2");
+    expect((await fetchRulebook("connect", 1)).active).toBe(false);
   });
 
   test("a new version file takes over and the old one stays on record", async () => {
@@ -42,7 +45,7 @@ describe("rulebooks", () => {
   test("the rulebook files are the ones the Rails app used, byte for byte", async () => {
     // The checksums below are what the Rails app recorded for these files, so a
     // database it built syncs cleanly instead of reporting an edited rulebook.
-    const rows = await db().selectFrom("rulebooks").select(["pass", "checksum"]).orderBy("pass").execute();
+    const rows = await db().selectFrom("rulebooks").select(["pass", "checksum"]).where("version", "=", 1).where("pass", "in", ["connect", "normalize", "segment"]).orderBy("pass").execute();
     expect(Object.fromEntries(rows.map((row) => [row.pass, row.checksum.length]))).toEqual({ connect: 64, normalize: 64, segment: 64 });
   });
 });

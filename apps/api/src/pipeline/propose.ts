@@ -1,0 +1,460 @@
+import type { ISODate, SuggestionKind, SuggestionProposal } from "@second-self/shared";
+import { sql } from "kysely";
+import { AiError, TransientError, ai } from "../ai";
+import { DONE_MATCH_SCHEMA } from "../ai/extraction-schemas";
+import { db, json } from "../db";
+import type { EntryRow, ExtractedItemRow, PipelineRunRow, Rulebook } from "../db/schema";
+import { findEntry } from "../domain/entries";
+import { ownerTimeZone, phraseSimilarity } from "../domain/extraction";
+import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
+import { squish } from "../domain/text";
+import { addDays, dayIn, daysBetween, instantIn, resolveWhen, weekdayOf, type WhenWords } from "../domain/when";
+import { recordRun, type Outcome, type PassContext } from "./pass";
+
+// Pass 7. Turns what you said you intend into suggestions for the inbox, and
+// notices when an entry says something on your list got done.
+//
+// Nothing here creates a task, a reminder or a schedule item. A suggestion
+// waits until you accept, edit or dismiss it. The one thing this pass changes
+// on its own is marking an open task or a planned item done when your own
+// words say it is ("the evening match"), and only when the match is certain.
+
+interface Planned {
+  item: ExtractedItemRow;
+  kind: SuggestionKind;
+  title: string;
+  proposal: SuggestionProposal;
+  entity_id?: number | null;
+}
+
+interface Skipped {
+  item_id: number;
+  text: string;
+  reason: string;
+}
+
+interface DoneTarget {
+  key: string; // "task:12" | "event:3"
+  title: string;
+  detail: string;
+}
+
+interface EveningMatch {
+  checked: number;
+  matched: { item_id: number; target: string; title: string; reason: string }[];
+  not_matched: { item_id: number; target: string; certainty: string; why_not: string }[];
+  reason?: string;
+}
+
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The ids listed under `key` by the succeeded runs of this pass for an entry, under these rules. */
+async function handled(entryId: number, label: string, key: "item_ids" | "done_item_ids"): Promise<Set<number>> {
+  const runs = await db()
+    .selectFrom("pipeline_runs")
+    .select("output")
+    .where("entry_id", "=", entryId)
+    .where("pass", "=", "propose")
+    .where("status", "=", "succeeded")
+    .where("rule_version", "=", label)
+    .execute();
+  const ids = new Set<number>();
+  for (const run of runs) for (const id of (run.output as Record<string, number[] | undefined>)[key] ?? []) ids.add(id);
+  return ids;
+}
+
+async function activeItems(entryId: number): Promise<ExtractedItemRow[]> {
+  return db()
+    .selectFrom("extracted_items")
+    .innerJoin("moments", "moments.id", "extracted_items.moment_id")
+    .selectAll("extracted_items")
+    .where("extracted_items.entry_id", "=", entryId)
+    .where("extracted_items.active", "=", true)
+    .where("moments.active", "=", true)
+    .orderBy("extracted_items.id")
+    .execute();
+}
+
+export async function propose(entryId: number, context: PassContext, options: { force?: boolean } = {}): Promise<PipelineRunRow | null> {
+  const label = rulebookLabel(await fetchRulebook("propose", context.versions.propose));
+  const items = await activeItems(entryId);
+
+  const proposedBefore = options.force ? new Set<number>() : await handled(entryId, label, "item_ids");
+  const matchedBefore = options.force ? new Set<number>() : await handled(entryId, label, "done_item_ids");
+  const intentions = items.filter((item) => item.kind === "intention" && !proposedBefore.has(item.id));
+  const done = items.filter((item) => !matchedBefore.has(item.id) && (item.kind === "accomplishment" || (item.kind === "event" && item.details.tense === "past")));
+  if (intentions.length === 0 && done.length === 0) return null;
+
+  const entry = await findEntry(entryId);
+  const timeZone = await ownerTimeZone();
+  const now = new Date();
+  const today = dayIn(timeZone, now);
+  const input = {
+    occurred_on: entry.occurred_on,
+    today,
+    time_zone: timeZone,
+    intentions: intentions.map((item) => ({ id: item.id, text: item.text, details: item.details })),
+    done: done.map((item) => ({ id: item.id, text: item.text })),
+  };
+
+  return recordRun(context, { pass: "propose", entryId, input }, async (run, rulebook) => {
+    // The model is asked first, so a provider outage leaves nothing half-written.
+    const evening = await eveningMatch(entry, done, { timeZone, today }, rulebook);
+
+    if (options.force) {
+      // A forced re-run starts over: what was still waiting from this entry is withdrawn and proposed afresh.
+      await db()
+        .updateTable("suggestions")
+        .set({ status: "withdrawn", decided_at: now, updated_at: now })
+        .where("entry_id", "=", entryId)
+        .where("status", "=", "pending")
+        .where("kind", "in", ["task", "reminder", "schedule_block", "goal"])
+        .execute();
+    }
+
+    const skipped: Skipped[] = [];
+    const planned: Planned[] = [];
+    for (const item of intentions) {
+      const plan = planFor(item, entry, { timeZone, today, now }, rulebook);
+      if ("reason" in plan) skipped.push({ item_id: item.id, text: item.text, reason: plan.reason });
+      else planned.push(plan);
+    }
+    for (const goal of await goals(intentions, entry, today, rulebook)) planned.push(goal);
+
+    const proposed: Record<string, unknown>[] = [];
+    for (const plan of planned) {
+      const duplicate = await duplicateOf(plan, proposed, rulebook);
+      if (duplicate) {
+        skipped.push({ item_id: plan.item.id, text: plan.title, reason: `already ${duplicate}` });
+        continue;
+      }
+      const row = await db()
+        .insertInto("suggestions")
+        .values({
+          kind: plan.kind,
+          title: plan.title,
+          quote: plan.item.quote,
+          moment_id: plan.item.moment_id,
+          entry_id: entryId,
+          extracted_item_id: plan.item.id,
+          entity_id: plan.entity_id ?? null,
+          proposal: json(plan.proposal),
+          pipeline_run_id: run.id,
+          rule_version: label,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      proposed.push({ suggestion_id: row.id, item_id: plan.item.id, kind: plan.kind, title: plan.title, proposal: plan.proposal });
+    }
+
+    const applied = await applyMatches(evening.match, done);
+    const { certain: _certain, ...matchRecord } = evening.match;
+    const outcome: Outcome = {
+      output: {
+        item_ids: intentions.map((item) => item.id),
+        done_item_ids: done.map((item) => item.id),
+        proposed,
+        skipped,
+        evening_match: { ...matchRecord, matched: applied },
+      },
+    };
+    if (evening.accounting) Object.assign(outcome, evening.accounting);
+    return outcome;
+  });
+}
+
+// --- from an intention to a suggestion --------------------------------------------------
+
+const STRENGTHS = ["weak", "normal", "strong"];
+
+/** What one intention becomes, or why it becomes nothing. */
+export function planFor(item: ExtractedItemRow, entry: Pick<EntryRow, "occurred_on">, clock: { timeZone: string; today: ISODate; now: Date }, rulebook: Rulebook): Planned | { reason: string } {
+  const details = item.details as { action?: string; commitment?: string; strength?: string; when?: Partial<WhenWords> };
+  const title = capitalise(squish(details.action || item.text)).replace(/[.!]+$/, "");
+  const commitment = details.commitment || "need";
+  const when = resolveWhen(details.when, entry.occurred_on);
+
+  if (commitment === "wish") return { reason: "a wish: counted toward a goal, not a task" };
+  const maxAge = param(rulebook, "max_entry_age_days", 14);
+  if (daysBetween(entry.occurred_on, clock.today) > maxAge) return { reason: `the entry is more than ${maxAge} days old` };
+  if (STRENGTHS.indexOf(details.strength || "normal") < STRENGTHS.indexOf(param(rulebook, "min_strength", "normal"))) return { reason: "said in passing" };
+
+  const past = when.date !== null && when.date < clock.today;
+  const task = (dueOn: ISODate | null): Planned => ({ item, kind: "task", title, proposal: { title, due_on: dueOn, notes: null } });
+
+  // A reminder needs an instant: the day, and the time said or the default hour for that part of the day.
+  const hours = param<Record<string, string>>(rulebook, "part_of_day_times", { morning: "09:00", afternoon: "14:00", evening: "18:00" });
+  const remindAt = (date: ISODate): Date => instantIn(clock.timeZone, date, when.time ?? (when.part_of_day ? hours[when.part_of_day] : undefined) ?? param(rulebook, "default_reminder_time", "09:00"));
+  const reminder = (date: ISODate): Planned | null => {
+    const at = remindAt(date);
+    if (at.getTime() <= clock.now.getTime()) return null;
+    return { item, kind: "reminder", title, proposal: { title, remind_at: at.toISOString() } };
+  };
+
+  if (commitment === "reminder_request") {
+    // "Remind me to..." with no time is a task: there is nothing to ring a bell at.
+    return (when.date && !past ? reminder(when.date) : null) ?? task(null);
+  }
+  if (commitment === "promise") {
+    // A promise to someone gets a nudge even when no time was said.
+    const date = when.date && !past ? when.date : addDays(clock.today, param(rulebook, "promise_default_days", 1));
+    return reminder(date) ?? task(null);
+  }
+  if (when.date && when.time && !past) {
+    // A plan at a time goes on the schedule; something you need to do at a time gets a reminder.
+    if (commitment === "plan") return { item, kind: "schedule_block", title, proposal: { title, date: when.date, start_time: when.time, end_time: null, part_of_day: null } };
+    return reminder(when.date) ?? task(when.date);
+  }
+  if (commitment === "plan" && when.date && when.precision === "day") {
+    if (past) return { reason: "that day has passed" };
+    return { item, kind: "schedule_block", title, proposal: { title, date: when.date, start_time: null, end_time: null, part_of_day: when.part_of_day } };
+  }
+  // "I should", "I need to", "I keep meaning to", or a plan with no particular day.
+  return task(when.date && !past ? when.date : null);
+}
+
+/**
+ * A wish that keeps coming back becomes a goal suggestion. A wish recurs when
+ * enough separate entries, within the window, hold a wish about the same
+ * interest or project, or a wish worded alike.
+ */
+async function goals(intentions: ExtractedItemRow[], entry: EntryRow, today: ISODate, rulebook: Rulebook): Promise<Planned[]> {
+  const minEntries = param(rulebook, "goal_min_entries", 3);
+  const windowDays = param(rulebook, "goal_window_days", 60);
+  const similar = param(rulebook, "duplicate_similarity", 0.7);
+  if (daysBetween(entry.occurred_on, today) > param(rulebook, "goal_max_entry_age_days", 60)) return [];
+  const since = addDays(entry.occurred_on, -windowDays);
+
+  const planned: Planned[] = [];
+  const wishes = intentions.filter((item) => item.details.commitment === "wish");
+  if (wishes.length === 0) return planned;
+
+  const allWishes = await db()
+    .selectFrom("extracted_items")
+    .innerJoin("entries", "entries.id", "extracted_items.entry_id")
+    .innerJoin("moments", "moments.id", "extracted_items.moment_id")
+    .select(["extracted_items.id", "extracted_items.entry_id", "extracted_items.moment_id", "extracted_items.text", "extracted_items.details"])
+    .where("extracted_items.kind", "=", "intention")
+    .where("extracted_items.active", "=", true)
+    .where("moments.active", "=", true)
+    .where("entries.archived_at", "is", null)
+    .where("entries.occurred_on", ">=", since)
+    .where("entries.occurred_on", "<=", entry.occurred_on)
+    .where(sql<boolean>`extracted_items.details->>'commitment' = 'wish'`)
+    .execute();
+  const actionOf = (wish: { text: string; details: Record<string, unknown> }) => String(wish.details.action || wish.text);
+
+  for (const wish of wishes) {
+    const title = capitalise(squish(actionOf(wish))).replace(/[.!]+$/, "");
+    const firstStep = squish(String(wish.details.first_step ?? "")) || null;
+
+    // The interests and projects this wish is about.
+    const about = await db()
+      .selectFrom("mentions")
+      .innerJoin("entities", "entities.id", "mentions.entity_id")
+      .select(["entities.id", "entities.name"])
+      .where("mentions.moment_id", "=", wish.moment_id)
+      .where("mentions.active", "=", true)
+      .where("entities.kind", "in", ["interest", "project"])
+      .execute();
+
+    let recurring: { entity_id: number | null; entries: number } | null = null;
+    let askedBefore = false;
+    for (const entity of about) {
+      const moments = await db().selectFrom("mentions").select("moment_id").where("entity_id", "=", entity.id).where("active", "=", true).execute();
+      const momentIds = new Set(moments.map((row) => row.moment_id));
+      const entries = new Set(allWishes.filter((other) => momentIds.has(other.moment_id)).map((other) => other.entry_id));
+      if (entries.size < minEntries) continue;
+      // A goal is proposed once per interest. Whatever you decided then stands.
+      const asked = await db().selectFrom("suggestions").select("id").where("kind", "=", "goal").where("entity_id", "=", entity.id).where("status", "!=", "withdrawn").executeTakeFirst();
+      if (asked) askedBefore = true;
+      else recurring = { entity_id: entity.id, entries: entries.size };
+      break;
+    }
+    if (askedBefore) continue;
+    if (!recurring && about.length === 0) {
+      const entries = new Set(allWishes.filter((other) => phraseSimilarity(actionOf(other), actionOf(wish)) >= similar).map((other) => other.entry_id));
+      if (entries.size >= minEntries) recurring = { entity_id: null, entries: entries.size };
+    }
+    if (!recurring) continue;
+    if (planned.some((goal) => phraseSimilarity(goal.title, title) >= similar)) continue;
+    planned.push({ item: wish, kind: "goal", title, proposal: { title, first_step: firstStep }, entity_id: recurring.entity_id });
+  }
+  return planned;
+}
+
+/**
+ * The same thing is not proposed twice. A suggestion duplicates another when
+ * their titles are alike (see `phraseSimilarity`; the threshold is the
+ * rulebook's `duplicate_similarity`) and, for reminders and schedule items,
+ * they are for the same day. It is compared with what is waiting in the inbox,
+ * with what you decided within the last `duplicate_window_days`, with your open
+ * tasks and planned schedule, and with what this run has already proposed.
+ */
+async function duplicateOf(plan: Planned, proposedNow: Record<string, unknown>[], rulebook: Rulebook): Promise<string | null> {
+  const threshold = param(rulebook, "duplicate_similarity", 0.7);
+  const alike = (title: string) => phraseSimilarity(plan.title, title) >= threshold;
+  const dayOf = (proposal: SuggestionProposal | Record<string, unknown>): string | null =>
+    (proposal.date as string | null | undefined) ?? (typeof proposal.remind_at === "string" ? proposal.remind_at.slice(0, 10) : null) ?? null;
+  const dated = plan.kind === "reminder" || plan.kind === "schedule_block";
+  const sameDay = (other: Record<string, unknown>) => !dated || dayOf(other) === null || dayOf(other) === dayOf(plan.proposal);
+
+  for (const other of proposedNow) {
+    if (alike(String(other.title)) && sameDay(other.proposal as Record<string, unknown>)) return "proposed from this entry";
+  }
+
+  const since = new Date(Date.now() - param(rulebook, "duplicate_window_days", 30) * 86_400_000);
+  const suggestions = await db()
+    .selectFrom("suggestions")
+    .select(["id", "title", "status", "proposal", "kind"])
+    .where("kind", "in", ["task", "reminder", "schedule_block", "goal"])
+    .where((eb) => eb.or([eb("status", "=", "pending"), eb.and([eb("status", "in", ["accepted", "dismissed"]), eb("decided_at", ">", since)])]))
+    .execute();
+  for (const other of suggestions) {
+    if ((plan.kind === "goal") !== (other.kind === "goal")) continue;
+    if (alike(other.title) && sameDay(other.proposal)) return other.status === "pending" ? "waiting in the inbox" : `${other.status} before`;
+  }
+  if (plan.kind === "goal") return null;
+
+  const tasks = await db().selectFrom("tasks").select("title").where("status", "=", "open").execute();
+  if (tasks.some((task) => alike(task.title))) return "an open task";
+
+  if (plan.kind === "schedule_block" && plan.proposal.date) {
+    const events = await db().selectFrom("events").select("title").where("date", "=", plan.proposal.date).where("status", "=", "planned").execute();
+    if (events.some((event) => alike(event.title))) return "on the schedule";
+  }
+  return null;
+}
+
+// --- the evening match ----------------------------------------------------------------
+
+/**
+ * Asks whether anything the entry says got done is one of your open tasks or
+ * one of that day's planned items. Only asks; `applyMatches` acts on it.
+ */
+async function eveningMatch(
+  entry: EntryRow,
+  done: ExtractedItemRow[],
+  clock: { timeZone: string; today: ISODate },
+  rulebook: Rulebook,
+): Promise<{ match: EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[] }; accounting: Partial<Outcome> | null }> {
+  const match: EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[] } = { checked: done.length, matched: [], not_matched: [], certain: [] };
+  if (done.length === 0) return { match, accounting: null };
+
+  // An old entry, read now, says nothing about today's list.
+  const maxAge = param(rulebook, "max_entry_age_days", 14);
+  if (daysBetween(entry.occurred_on, clock.today) > maxAge) return { match: { ...match, reason: `the entry is more than ${maxAge} days old` }, accounting: null };
+
+  // Tasks this very entry proposed are not candidates: saying you need to do something is not doing it.
+  const open = await db()
+    .selectFrom("tasks")
+    .leftJoin("suggestions", "suggestions.id", "tasks.suggestion_id")
+    .select(["tasks.id", "tasks.title", "tasks.due_on", "tasks.created_at"])
+    .where("tasks.status", "=", "open")
+    .where((eb) => eb.or([eb("suggestions.entry_id", "is", null), eb("suggestions.entry_id", "!=", entry.id)]))
+    .orderBy("tasks.id", "desc")
+    .limit(param(rulebook, "match_max_tasks", 80))
+    .execute();
+  // Nor is a task that did not exist yet on the day the entry is about.
+  const tasks = open.filter((task) => dayIn(clock.timeZone, task.created_at) <= entry.occurred_on);
+  const events = await db()
+    .selectFrom("events")
+    .select(["id", "title", "date", "start_time", "part_of_day"])
+    .where("status", "=", "planned")
+    .where("date", ">=", addDays(entry.occurred_on, -param(rulebook, "match_days_back", 1)))
+    .where("date", "<=", entry.occurred_on)
+    .orderBy("date")
+    .execute();
+
+  const targets: DoneTarget[] = [
+    ...tasks.map((task) => ({ key: `task:${task.id}`, title: task.title, detail: task.due_on ? `due ${task.due_on}` : "no due date" })),
+    ...events.map((event) => ({ key: `event:${event.id}`, title: event.title, detail: [event.date, event.start_time ?? event.part_of_day ?? ""].filter(Boolean).join(" ") })),
+  ];
+  if (targets.length === 0) return { match: { ...match, reason: "nothing open to match against" }, accounting: null };
+  if (!ai.available("llm")) return { match: { ...match, reason: "No language model is configured" }, accounting: null };
+
+  const input = [
+    `Entry date: ${DAY_NAMES[weekdayOf(entry.occurred_on)]} ${entry.occurred_on}`,
+    "",
+    "What the entry says was done:",
+    ...done.map((item, index) => `${index + 1}. ${item.text} (in the entry's words: "${squish(item.quote)}")`),
+    "",
+    "Open tasks and planned items:",
+    ...targets.map((target) => `${target.key} - ${target.title} (${target.detail})`),
+  ].join("\n");
+
+  let result;
+  try {
+    result = await ai.for("llm").json({ instructions: param(rulebook, "match_instructions", "Match what was done to the open items it refers to."), input, schema: DONE_MATCH_SCHEMA, name: "done_match" });
+  } catch (error) {
+    if (error instanceof TransientError || !(error instanceof AiError)) throw error;
+    // A model that cannot answer changes nothing on your list.
+    return { match: { ...match, reason: error.message }, accounting: null };
+  }
+
+  const minShared = param(rulebook, "match_min_similarity", 0.2);
+  const raw = Array.isArray(result.data.matches) ? (result.data.matches as Record<string, unknown>[]) : [];
+  const byItem = new Map<number, { target: DoneTarget; certainty: string; reason: string }[]>();
+  for (const answer of raw) {
+    const item = done[Math.trunc(Number(answer.done)) - 1];
+    const target = targets.find((candidate) => candidate.key === String(answer.target).trim());
+    if (!item || !target) continue;
+    const list = byItem.get(item.id) ?? [];
+    list.push({ target, certainty: String(answer.certainty), reason: String(answer.reason ?? "") });
+    byItem.set(item.id, list);
+  }
+
+  const claimed = new Set<string>();
+  for (const item of done) {
+    const answers = byItem.get(item.id) ?? [];
+    const certain = answers.filter((answer) => answer.certainty === "certain");
+    for (const answer of answers.filter((other) => other.certainty !== "certain" && other.certainty !== "no")) {
+      match.not_matched.push({ item_id: item.id, target: answer.target.key, certainty: answer.certainty, why_not: "not certain" });
+    }
+    if (certain.length === 0) continue;
+    if (certain.length > 1) {
+      // It could be either. An ambiguous match changes nothing.
+      for (const answer of certain) match.not_matched.push({ item_id: item.id, target: answer.target.key, certainty: "certain", why_not: "matched more than one item" });
+      continue;
+    }
+    const [only] = certain as [{ target: DoneTarget; certainty: string; reason: string }];
+    // The model's word alone is not enough: the two must share some of their words.
+    if (phraseSimilarity(`${item.text} ${item.quote}`, only.target.title) < minShared) {
+      match.not_matched.push({ item_id: item.id, target: only.target.key, certainty: "certain", why_not: "shares too few words with it" });
+      continue;
+    }
+    if (claimed.has(only.target.key)) continue; // said twice in one entry
+    claimed.add(only.target.key);
+    match.certain.push({ item_id: item.id, target: only.target, reason: only.reason });
+  }
+  return { match, accounting: { provider: result.provider, model: result.model, usage: result.usage, cost_usd: result.cost_usd } };
+}
+
+/** Marks done what the entry certainly says is done, pointing each at the passage that says so. */
+async function applyMatches(match: { certain: { item_id: number; target: DoneTarget; reason: string }[] }, done: ExtractedItemRow[]): Promise<EveningMatch["matched"]> {
+  const applied: EveningMatch["matched"] = [];
+  const now = new Date();
+  for (const { item_id, target, reason } of match.certain) {
+    const item = done.find((candidate) => candidate.id === item_id)!;
+    const [type, id] = target.key.split(":") as ["task" | "event", string];
+    const changed =
+      type === "task"
+        ? await db()
+            .updateTable("tasks")
+            .set({ status: "done", done_at: now, done_source: "journal", done_moment_id: item.moment_id, updated_at: now })
+            .where("id", "=", Number(id))
+            .where("status", "=", "open")
+            .returning("id")
+            .execute()
+        : await db()
+            .updateTable("events")
+            .set({ status: "done", done_source: "journal", done_moment_id: item.moment_id, updated_at: now })
+            .where("id", "=", Number(id))
+            .where("status", "=", "planned")
+            .returning("id")
+            .execute();
+    if (changed.length > 0) applied.push({ item_id, target: target.key, title: target.title, reason });
+  }
+  return applied;
+}

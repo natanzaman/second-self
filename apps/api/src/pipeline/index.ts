@@ -1,35 +1,48 @@
 import type { PassName, RunTrigger } from "@second-self/shared";
-import { AiError, TransientError } from "../ai";
+import { TransientError } from "../ai";
 import { db } from "../db";
 import type { AssetRow, TranscriptRow } from "../db/schema";
 import { entryAssets, refreshPreview, setStatus } from "../domain/entries";
 import { fetchRulebook, rulebookLabel } from "../domain/rulebooks";
 import { currentTranscript } from "../domain/transcripts";
-import { connect } from "./connect";
+import { connect, link, summarise } from "./connect";
+import { extract } from "./extract";
 import { isInputFailure, normalize } from "./normalize";
 import type { PassContext } from "./pass";
+import { propose } from "./propose";
 import type { JobHandler, JobMeta, JobQueue } from "./queue";
+import { resolve } from "./resolve";
 import { segment } from "./segment";
 
-// The ingestion pipeline. The spec has seven passes per entry; phase 1 runs the
-// three that capture needs. Each pass saves its full input, output and rule
-// version as a pipeline run.
+// The ingestion pipeline. The spec has seven passes per entry; six run today.
+// Each pass saves its full input, output and rule version as a pipeline run.
 //
 //   1 normalize  transcribe audio and video, read handwriting, keep typed text
 //   2 segment    split the transcript into moments
-//   5 connect    store an embedding for each moment (links arrive in phase 2)
+//   3 extract    pull out who and what each moment mentions, and what it holds
+//   4 resolve    match each mention to a known person or thing, or ask you
+//   5 connect    embed each moment, link what is mentioned together, keep sheets current
+//   7 propose    turn intentions into suggestions; notice what got done
 //
-// Later phases add: 3 extract, 4 resolve, 6 reflect, 7 propose.
+// Pass 6, reflect, arrives with the memory core in phase 3.
 //
 // Every pass runs as its own job, so each can retry alone. An entry's jobs form
 // a chain: normalize for each input in order, then segment for each input, then
-// connect, which also settles the entry's status. Each job does only the work
-// that is missing (unless a pass is forced for a re-run) and queues the next.
+// extract, resolve, connect and propose for the entry, the last of which also
+// settles the entry's status. Each job does only the work that is missing
+// (unless a pass is forced for a re-run) and queues the next.
+//
+// An entry is captured once its inputs are read and split into moments. The
+// passes after that only add to it: if one of them fails, the run says so and
+// the entry is still ready, with nothing lost.
 
 export const QUEUES = {
   normalize: "pipeline.normalize",
   segment: "pipeline.segment",
+  extract: "pipeline.extract",
+  resolve: "pipeline.resolve",
   connect: "pipeline.connect",
+  propose: "pipeline.propose",
 } as const;
 
 export interface ProcessOptions {
@@ -77,7 +90,7 @@ export async function enqueueProcessing(entryId: number, options: ProcessOptions
     force: options.force ?? [],
     versions: options.versions ?? {},
   };
-  await getQueue().send(job.assetIds.length > 0 ? QUEUES.normalize : QUEUES.connect, job);
+  await getQueue().send(job.assetIds.length > 0 ? QUEUES.normalize : QUEUES.extract, job);
 }
 
 /** The handlers a worker runs, one per pass. */
@@ -85,7 +98,10 @@ export function pipelineHandlers(): Record<string, JobHandler> {
   return {
     [QUEUES.normalize]: guarded(normalizeJob),
     [QUEUES.segment]: guarded(segmentJob),
+    [QUEUES.extract]: guarded(extractJob),
+    [QUEUES.resolve]: guarded(resolveJob),
     [QUEUES.connect]: guarded(connectJob),
+    [QUEUES.propose]: guarded(proposeJob),
   };
 }
 
@@ -116,21 +132,48 @@ async function segmentJob(job: ChainJob): Promise<void> {
 
   const next = job.index + 1;
   if (next < job.assetIds.length) await getQueue().send(QUEUES.segment, { ...job, index: next });
-  else await getQueue().send(QUEUES.connect, job);
+  else await getQueue().send(QUEUES.extract, job);
 }
 
-async function connectJob(job: ChainJob): Promise<void> {
-  try {
-    await connect(job.entryId, contextOf(job));
-  } catch (error) {
-    // Embeddings only sharpen search. Their failure does not fail the entry.
-    if (error instanceof TransientError || !(error instanceof AiError)) throw error;
-    console.warn(`connect pass failed for entry ${job.entryId}: ${error.constructor.name}`);
-  }
+async function extractJob(job: ChainJob, meta: JobMeta): Promise<void> {
+  await later(job, meta, "extract", () => extract(job.entryId, contextOf(job), { force: job.force.includes("extract") }));
+  await getQueue().send(QUEUES.resolve, job);
+}
 
-  // The chain has settled: say how the entry reads now, and whether it all worked.
+async function resolveJob(job: ChainJob, meta: JobMeta): Promise<void> {
+  await later(job, meta, "resolve", () => resolve(job.entryId, contextOf(job), { force: job.force.includes("resolve") }));
+  await getQueue().send(QUEUES.connect, job);
+}
+
+async function connectJob(job: ChainJob, meta: JobMeta): Promise<void> {
+  // Three steps, each recorded on its own. One failing does not stop the next.
+  await later(job, meta, "connect", () => connect(job.entryId, contextOf(job)));
+  await later(job, meta, "connect", () => link(job.entryId, contextOf(job)));
+  await later(job, meta, "connect", () => summarise(job.entryId, contextOf(job)));
+  await getQueue().send(QUEUES.propose, job);
+}
+
+async function proposeJob(job: ChainJob, meta: JobMeta): Promise<void> {
+  await later(job, meta, "propose", () => propose(job.entryId, contextOf(job), { force: job.force.includes("propose") }));
+
+  // The chain has settled: say how the entry reads now, and whether its inputs were all read.
   await refreshPreview(job.entryId);
   await setStatus(job.entryId, job.failures.length > 0 ? "failed" : "ready", job.failures[0] ?? null);
+}
+
+/**
+ * Runs one of the passes that only add to a captured entry. A provider outage
+ * is still retried by the queue with a growing delay; when the retries run out,
+ * or the pass fails any other way, the chain moves on. The pipeline run records
+ * what went wrong, and the pass can be run again later.
+ */
+async function later(job: ChainJob, meta: JobMeta, pass: PassName, work: () => Promise<unknown>): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    if (error instanceof TransientError && !meta.lastAttempt) throw error;
+    console.warn(`${pass} pass failed for entry ${job.entryId}: ${(error as Error).constructor.name}`);
+  }
 }
 
 /**
@@ -139,10 +182,10 @@ async function connectJob(job: ChainJob): Promise<void> {
  * failed. Anything else is a bug: the entry is marked so you can retry it
  * yourself, and the job is not run again. The entry itself is never lost.
  */
-function guarded(handler: (job: ChainJob) => Promise<void>): JobHandler {
+function guarded(handler: (job: ChainJob, meta: JobMeta) => Promise<void>): JobHandler {
   return async (payload: ChainJob, meta: JobMeta) => {
     try {
-      await handler(payload);
+      await handler(payload, meta);
     } catch (error) {
       if (error instanceof TransientError) {
         if (!meta.lastAttempt) throw error;

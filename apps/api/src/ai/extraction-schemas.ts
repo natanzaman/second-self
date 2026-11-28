@@ -1,0 +1,143 @@
+import { ENTITY_KINDS, ITEM_KINDS } from "@second-self/shared";
+import { DAY_WORDS } from "../domain/when";
+
+// JSON shapes the language model must return for the phase 2 passes, shared by
+// every provider. Strict structured output wants every field present, so "none"
+// is an empty string, false, or 0.
+
+const text = { type: "string" } as const;
+
+/** Date and time words, classified. The calendar arithmetic is done in code (domain/when.ts). */
+const WHEN = {
+  type: "object",
+  properties: {
+    words: text,
+    day: { type: "string", enum: [...DAY_WORDS] },
+    week: { type: "string", enum: ["", "this", "next"] },
+    date_text: text,
+    time: text,
+    part_of_day: { type: "string", enum: ["", "morning", "afternoon", "evening", "night"] },
+    deadline: { type: "boolean" },
+  },
+  required: ["words", "day", "week", "date_text", "time", "part_of_day", "deadline"],
+  additionalProperties: false,
+} as const;
+
+/** Pass 3: what each moment holds. */
+export const EXTRACTION_SCHEMA = {
+  type: "object",
+  properties: {
+    extractions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          moment: { type: "integer" },
+          mentions: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                surface: text,
+                kind: { type: "string", enum: [...ENTITY_KINDS] },
+                name: text,
+                relation: text,
+                quote: text,
+              },
+              required: ["surface", "kind", "name", "relation", "quote"],
+              additionalProperties: false,
+            },
+          },
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                kind: { type: "string", enum: [...ITEM_KINDS] },
+                text,
+                quote: text,
+                action: text,
+                commitment: { type: "string", enum: ["", "plan", "need", "wish", "promise", "reminder_request"] },
+                strength: { type: "string", enum: ["", "strong", "normal", "weak"] },
+                person: text,
+                tense: { type: "string", enum: ["", "past", "present", "future"] },
+                first_step: text,
+                when: WHEN,
+              },
+              required: ["kind", "text", "quote", "action", "commitment", "strength", "person", "tense", "first_step", "when"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["moment", "mentions", "items"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["extractions"],
+  additionalProperties: false,
+} as const;
+
+/** Pass 4: whether an unclear mention is someone or something already known. */
+export const RESOLUTION_SCHEMA = {
+  type: "object",
+  properties: {
+    decisions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          mention: { type: "integer" },
+          decision: { type: "string", enum: ["same", "new", "unclear"] },
+          entity_id: { type: "integer" },
+          reason: text,
+        },
+        required: ["mention", "decision", "entity_id", "reason"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["decisions"],
+  additionalProperties: false,
+} as const;
+
+/** Pass 5: the sheet for each person, place, project or interest. */
+export const SUMMARIES_SCHEMA = {
+  type: "object",
+  properties: {
+    summaries: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { entity_id: { type: "integer" }, summary: text },
+        required: ["entity_id", "summary"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["summaries"],
+  additionalProperties: false,
+} as const;
+
+/** Pass 7, the evening match: which open task or planned item something done refers to. */
+export const DONE_MATCH_SCHEMA = {
+  type: "object",
+  properties: {
+    matches: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          done: { type: "integer" },
+          target: text,
+          certainty: { type: "string", enum: ["certain", "probable", "no"] },
+          reason: text,
+        },
+        required: ["done", "target", "certainty", "reason"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["matches"],
+  additionalProperties: false,
+} as const;

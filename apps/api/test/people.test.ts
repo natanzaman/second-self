@@ -221,8 +221,10 @@ describe("people, places, projects and interests", () => {
     // Links: the two with Aviv became one, the one with sailing moved over, the one joining the pair is gone.
     const links = await db().selectFrom("links").selectAll().orderBy("a_id").orderBy("b_id").execute();
     expect(links.map((row) => [row.a_id, row.b_id, row.together_count, Number(row.strength).toFixed(1), row.last_seen_on])).toEqual([
-      [dana.id, aviv.id, 2, "0.6", "2026-11-12"],
-      [dana.id, sailing.id, 2, "0.3", "2026-11-05"],
+      // Strength and last seen are worked out again from the mentions as they now stand (the connect
+      // pass's formula): two moments mention both, three mention either, so 2/3.
+      [dana.id, aviv.id, 2, "0.7", "2026-11-12"],
+      [dana.id, sailing.id, 2, "0.7", "2026-11-12"],
     ]);
 
     // Asking for the merged one answers with the one it became.

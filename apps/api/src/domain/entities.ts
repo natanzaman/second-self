@@ -3,6 +3,7 @@ import { sql, type RawBuilder } from "kysely";
 import { db, json, type Db } from "../db";
 import type { EntityRow } from "../db/schema";
 import { invalid, notFound } from "../errors";
+import { recomputeLinks } from "./extraction";
 
 // People, places, projects and interests: the read and edit side.
 //
@@ -280,6 +281,8 @@ export async function mergeEntities(fromId: number, intoId: number, conn: Db = d
           JOIN entries e ON e.id = ma.entry_id AND e.archived_at IS NULL
         WHERE ma.active AND ma.entity_id = l.a_id AND mb.entity_id = l.b_id)
       WHERE l.a_type = 'entity' AND l.b_type = 'entity' AND (l.a_id = ${into.id} OR l.b_id = ${into.id})`.execute(tx);
+    // ...and so is how strong each link is: the connect pass's own formula, from the mentions as they now stand.
+    await recomputeLinks([into.id], tx);
 
     // A question about whether `from` is someone already known has just been answered.
     await tx

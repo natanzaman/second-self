@@ -32,7 +32,7 @@ export class ClaudeProvider {
     return { text: data.text ?? "", uncertain: data.uncertain ?? [], ...this.accounting(message) };
   }
 
-  async json(request: { instructions: string; input: string; schema: object }): Promise<Completion> {
+  async json(request: { instructions: string; input: string; schema: object; name?: string }): Promise<Completion> {
     const message = await this.request(request.instructions, request.schema, request.input);
     return { data: this.parse(message), ...this.accounting(message) };
   }

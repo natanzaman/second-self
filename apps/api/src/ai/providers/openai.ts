@@ -88,8 +88,8 @@ export class OpenAiProvider {
     return { text: data.text ?? "", uncertain: data.uncertain ?? [], ...this.accounting(response) };
   }
 
-  async json(request: { instructions: string; input: string; schema: object }): Promise<Completion> {
-    const response = await this.chat(request.instructions, request.input, request.schema, "result");
+  async json(request: { instructions: string; input: string; schema: object; name?: string }): Promise<Completion> {
+    const response = await this.chat(request.instructions, request.input, request.schema, request.name?.replace(/[^a-zA-Z0-9_-]/g, "_") || "result");
     return { data: this.parse(response), ...this.accounting(response) };
   }
 
