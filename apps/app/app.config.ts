@@ -23,7 +23,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     bundleIdentifier: "com.natanzaman.secondself",
     supportsTablet: false,
-    config: { usesNonExemptEncryption: false },
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       // Lets a development build reach an API on your own network over http.
@@ -67,7 +66,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
     ["expo-image-picker", { photosPermission: PHOTOS, cameraPermission: CAMERA, microphonePermission: MICROPHONE }],
     "expo-video",
-    "expo-secure-store",
+    // The session token is kept in the Keychain without a Face ID prompt.
+    ["expo-secure-store", { faceIDPermission: false }],
     "expo-notifications",
     "expo-sharing",
     "expo-font",

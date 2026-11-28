@@ -109,7 +109,10 @@ export function TalkPanel({ date, ways, onBusy, onProblem, active }: PanelProps)
       </Stage>
       {ways}
       <KeyArea>
-        <Key label={recording ? "Stop and save" : "Start recording"} recording={!!recording} disabled={!supported || starting} onPressIn={press} onPressOut={release} />
+        {/* The key is never disabled while the microphone is starting: disabling a
+            control in the middle of a press loses the release, and a later tap
+            elsewhere would then be taken for the end of a hold. */}
+        <Key label={recording ? "Stop and save" : "Start recording"} recording={!!recording} disabled={!supported} onPressIn={press} onPressOut={release} />
         <Hint>
           {recording ? (
             <>
