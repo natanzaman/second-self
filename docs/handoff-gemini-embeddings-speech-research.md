@@ -14,7 +14,8 @@ Full picture: `HANDOFF.md` (root, the port's handoff), the spec https://claude.a
 (Decision log, Open questions), `apps/api/README.md`. Do not start phase 2.
 
 ## Git state (2026-11-28 12:20Z)
-- Repo github.com:natanzaman/second-self, branch `main`, HEAD `d160b19` plus the commit that adds this file. Clean.
+- Repo github.com:natanzaman/second-self, branch `main`, HEAD `d2e9c3b` plus the merge that adds this file. Clean.
+- `d2e9c3b` "Start phase 2: schema and shared contract for extraction and actions" was pushed to main by another session at 12:23Z, while this handoff was being written. It adds `apps/api/migrations/003_phase_two.sql`, `packages/shared/src/phase2.ts`, and edits `apps/api/src/db/schema.ts`, `apps/api/src/cli/pipeline-rerun.ts`, `apps/api/test/port.test.ts`, `packages/shared/src/domain.ts`, `packages/shared/src/index.ts`. The local session did not start it and does not know who asked for it. Expect that session to keep pushing to main: fetch and rebase often, and stay out of its files.
 - Work in your own branch (name `second-self-gemini-embeddings`), then merge to main. No pull requests.
 
 ## Checks already run
@@ -82,6 +83,7 @@ On the Mac only: Postgres 17 runs on port 5433, so prefix with `PGPORT=5433` (se
 1. Record "Gemini embeddings" in the spec's Decision log. Recommended: yes, one row; the spec is the source of truth and the cloud session may not be able to edit it.
 2. Speech service: after the report, pick one to add and benchmark against `whisper-1`.
 3. Does he journal in more than one language? Unanswered; it affects the speech choice.
+4. Phase 2 has been started on main by another session (`d2e9c3b`). Recommended: Natan confirms it was his instruction; the spec's gate for phase 2 (two weeks of journaling) has not been met.
 
 ## Subagents and sessions started by the local session
 - Review of the socket fix (code-reviewer, Opus high, 37k tokens): no serious findings, done.
