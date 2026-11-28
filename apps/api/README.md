@@ -51,8 +51,8 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | `LOG_LEVEL` | Default `info`. The request log carries the route pattern only, never URLs or content. |
 | `STORAGE_ROOT` | Local disk storage. Default `./storage`. |
 | `S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | Any S3-compatible store. Setting `S3_BUCKET` switches storage to it. |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | Provider keys. |
-| `AI_SPEECH_TO_TEXT`, `AI_VISION`, `AI_LLM`, `AI_EMBEDDING` | `provider:model`, or `none`. Defaults follow from the keys present. |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | Provider keys. Gemini is used for embeddings only. Use a Gemini key from a project with billing on: on the free tier Google uses what you send to improve its products. |
+| `AI_SPEECH_TO_TEXT`, `AI_VISION`, `AI_LLM`, `AI_EMBEDDING` | `provider:model`, or `none`. Defaults follow from the keys present: speech `openai:whisper-1`; handwriting and language `claude:claude-opus-5-5`, else `openai:gpt-5.5`; embedding `gemini:gemini-embedding-2@1536`, else `openai:text-embedding-3-small`. A Gemini model may end in `@size` (128 to 3072, default 1536); the size is part of the name stored with each vector, so after a change of model or size, search by meaning ignores older vectors until an entry's connect pass runs again and replaces them. |
 | `REMINDER_NUDGE_MINUTES`, `REMINDER_MAX_NUDGES` | How long an unanswered reminder waits before nudging again (default 60), and how many notifications in a row go unanswered before it becomes a check-in (default 3). |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push. Make a key pair once with `npx web-push generate-vapid-keys`. The subject is a `mailto:` or `https:` address the push service can contact; it defaults to `PUBLIC_URL`. |
 | `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID` | iPhone push. The key is the contents of the `.p8` file from the Apple developer account (line breaks may be written as `\n`); the bundle id is the app's. |

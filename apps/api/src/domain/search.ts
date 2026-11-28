@@ -73,7 +73,7 @@ async function byMeaning(query: string, options: SearchOptions, limit: number): 
       WHERE ${scope(options)} AND moments.embedding_model = ${model} LIMIT 1`.execute(db());
     if (any.rows.length === 0) return [];
 
-    const embedded = await ai.for("embedding").embed([query]);
+    const embedded = await ai.for("embedding").embed([query], { purpose: "query" });
     const literal = vector(embedded.vectors[0]!);
     const result = await sql<Row>`
       SELECT ${COLUMNS}, (moments.embedding <=> ${literal}::vector) AS distance

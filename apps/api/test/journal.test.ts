@@ -212,13 +212,16 @@ describe("the journal over HTTP", () => {
   });
 
   test("search also finds moments by meaning when an embedding model is configured", async () => {
-    const results = await ai.with({ embedding: new FakeEmbedding() }, async () => {
+    const embedding = new FakeEmbedding();
+    const results = await ai.with({ embedding }, async () => {
       await process(await textEntry("zzzz zzzz zzzz buzzing"));
       await process(await textEntry("quiet evening with a book"));
       return (await api.get("/api/search?q=zzz")).json.results;
     });
     expect([...new Set(results.map((result: { matched: string }) => result.matched))]).toEqual(["meaning"]);
     expect(results[0].text).toMatch("buzzing");
+    // Moments are embedded as documents and the search as a query (Gemini embeds the two differently).
+    expect(embedding.purposes).toEqual(["document", "document", "query"]);
   });
 
   test("every pass on an entry can be opened with its input and output", async () => {

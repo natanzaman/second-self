@@ -56,8 +56,10 @@ export class FakeLlm {
 export class FakeEmbedding {
   readonly provider = "fake";
   readonly model = "fake-embedding";
+  purposes: (string | undefined)[] = [];
 
-  async embed(texts: string[]): Promise<Embeddings> {
+  async embed(texts: string[], options?: { purpose?: "document" | "query" }): Promise<Embeddings> {
+    this.purposes.push(options?.purpose);
     const vectors = texts.map((text) => {
       const counts = new Array<number>(26).fill(0);
       for (const char of text.toLowerCase()) {

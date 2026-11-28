@@ -71,8 +71,11 @@ export interface Llm extends Named {
   json(request: { instructions: string; input: string; schema: object }): Promise<Completion>;
 }
 
+/** What a text is embedded for: stored for finding later, or a search. Some providers embed the two differently. */
+export type EmbeddingPurpose = "document" | "query";
+
 export interface Embedder extends Named {
-  embed(texts: string[]): Promise<Embeddings>;
+  embed(texts: string[], options?: { purpose?: EmbeddingPurpose }): Promise<Embeddings>;
 }
 
 export interface Adapters {
