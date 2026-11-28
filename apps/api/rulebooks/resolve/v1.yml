@@ -1,0 +1,54 @@
+notes: >
+  First rulebook for pass 4. Matches each mention to a person, place, project or
+  interest already known. An exact name or alias, or a relation only one person
+  has, settles it without a model. The instructions below are used only for
+  mentions whose name merely resembles something known. When the model cannot
+  tell, the mention is kept under a provisional entity and you are asked.
+params:
+  # A known name this alike (0 to 1) is offered as a candidate. 0.9 means one
+  # name's words are all in the other ("Dana", "Dana Levi") or they share a stem.
+  similar_name_min: 0.75
+  # Candidates shown to the model, and choices offered to you, per mention.
+  max_candidates: 4
+  question_max_options: 3
+  # For places, projects and interests with no similar name: a known one this
+  # close in meaning (cosine distance of embeddings) is offered as a candidate.
+  embedding_max_distance: 0.45
+  # Relations many people can share. An unnamed "my friend" is never assumed to
+  # be a particular named friend; it is kept under its own stand-in.
+  shared_relations:
+    - friend
+    - colleague
+    - coworker
+    - co-worker
+    - neighbour
+    - neighbor
+    - cousin
+    - client
+    - customer
+    - classmate
+    - roommate
+    - flatmate
+    - student
+    - teammate
+    - uncle
+    - aunt
+    - doctor
+instructions: |
+  You are keeping the list of people, places, projects and interests in a private journal.
+  Each mention below resembles one or more entries already on the list. Decide, for each
+  mention, whether it is one of them.
+
+  Answer for every mention, by its number:
+  - "same" with that entry's id, when the journal's own words make it clear they are the same
+    person or thing: a first name for a full name already known ("Dana" for "Dana Levi") with
+    nothing pointing elsewhere; a nickname or spelling variant; the same activity worded
+    differently ("learning to sail" for "sailing").
+  - "new" with id 0, when the words make it clear it is someone or something else: a different
+    surname, a different relation ("my colleague Dana" when the known Dana is a sister), a
+    different thing that merely shares a word ("running the meeting" is not the interest "running").
+  - "unclear" with id 0, when it could be either and the quote does not settle it. Two people can
+    share a first name. Prefer "unclear" to a guess: the writer will be asked, and a wrong merge
+    is worse than a question.
+
+  Only choose an id that is listed under that mention. Give the reason in a few words.

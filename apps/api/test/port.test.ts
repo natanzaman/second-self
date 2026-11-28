@@ -22,8 +22,9 @@ import { mediaFiles } from "./support/media-files";
 // What is new in the TypeScript backend, beyond the behaviour carried over from Rails.
 
 describe("adopting a database the Rails app built", () => {
-  const name = "second_self_api_migration_check";
-  const url = () => config().databaseUrl.replace(/\/second_self_[a-z_]+(\?|$)/, `/${name}$1`);
+  // A scratch database named after the test database, so two checkouts running tests at once do not share it.
+  const name = `${config().databaseUrl.match(/\/([A-Za-z0-9_]+)(\?|$)/)![1]}_migration_check`;
+  const url = () => config().databaseUrl.replace(/\/[A-Za-z0-9_]+(\?|$)/, `/${name}$1`);
   const admin = () => new pg.Client({ connectionString: config().databaseUrl });
 
   const reset = async () => {
@@ -278,6 +279,7 @@ describe("the queue in Postgres", () => {
       expect((await runsOf(entry)).map((run) => [run.pass, run.status])).toEqual([
         ["normalize", "succeeded"],
         ["segment", "succeeded"],
+        ["extract", "skipped"],
         ["connect", "skipped"],
       ]);
 
@@ -285,8 +287,10 @@ describe("the queue in Postgres", () => {
       const pool = new pg.Pool({ connectionString: config().databaseUrl });
       const names = (await pool.query("SELECT name, state FROM pgboss.job WHERE name LIKE 'pipeline.%' ORDER BY created_on")).rows;
       await pool.end();
-      expect(names.map((row) => row.name).slice(-3)).toEqual(["pipeline.normalize", "pipeline.segment", "pipeline.connect"]);
-      expect(names.slice(-3).every((row) => row.state === "completed")).toBe(true);
+      expect(names.map((row) => row.name).slice(-6)).toEqual([
+        "pipeline.normalize", "pipeline.segment", "pipeline.extract", "pipeline.resolve", "pipeline.connect", "pipeline.propose",
+      ]);
+      expect(names.slice(-6).every((row) => row.state === "completed")).toBe(true);
     } finally {
       await boss.stop();
     }

@@ -1,0 +1,45 @@
+notes: >
+  Second rulebook for pass 5, now complete. As in v1 it stores an embedding for
+  each moment. It also links the people, places, projects and interests that are
+  mentioned together, keeps each one's first-seen, last-seen and counts, and
+  keeps each one's summary sheet current.
+params:
+  batch_size: 96
+
+  # Links. Two entities are linked when a moment mentions both. The strength of
+  # a link is the share of the moments mentioning either that mention both:
+  #   strength = moments with both / (moments with A + moments with B - moments with both)
+  # It runs from 0 to 1, needs no model, and is recomputed from the mentions
+  # whenever they change. Only live mentions count: not superseded ones, and not
+  # those of archived entries.
+
+  # Summary sheets. A sheet is rewritten when its entity has gained at least
+  # this many mentions since it was last written.
+  summary_min_new_mentions: 1
+  # At most this many sheets are rewritten per entry.
+  summary_max_entities: 12
+  # Quotes given to the model per entity: the newest, plus four of the oldest.
+  summary_quotes: 16
+  summary_max_chars: 500
+  summary_instructions: |
+    You are keeping the summary sheets for the people, places, projects and interests in a
+    private journal. For each entity below you are given what the writer has said about it,
+    as dated quotes from their own entries. Write its sheet.
+
+    A sheet is two to four plain sentences addressed to the writer as "you": who or what this
+    is to you, and what you have said about it. For example: "Your sister. You went sailing
+    with her on 27 November and have twice said you should call her."
+
+    Rules:
+    - Observations, not diagnoses. Count and quote; do not interpret. "You called the heating
+      a constant problem in three entries" is allowed. A conclusion about anyone's character,
+      feelings or motives is not, unless it is the writer's own words, given as their words.
+    - Use only what the quotes say. No guesses about who someone is, no advice, no praise.
+    - Use the writer's own terms. Mention dates or how often something came up when it helps.
+    - If the quotes disagree over time, say both with their dates; changing your mind is part
+      of the record.
+    - If there is almost nothing to say, say that little: one sentence is fine.
+
+    Return a summary for every entity, by its id.
+instructions: |
+  Embed each moment's text as written, with no prefix or instruction.

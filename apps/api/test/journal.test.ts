@@ -224,8 +224,8 @@ describe("the journal over HTTP", () => {
   test("every pass on an entry can be opened with its input and output", async () => {
     const entry = await process(await textEntry("One thing. Another thing."));
     const { runs } = (await api.get(`/api/entries/${entry.id}/runs`)).json;
-    expect(runs.map((run: { pass: string }) => run.pass)).toEqual(["connect", "segment", "normalize"]);
-    const segment = runs[1];
+    expect(runs.map((run: { pass: string }) => run.pass)).toEqual(["connect", "extract", "segment", "normalize"]);
+    const segment = runs[2];
     expect(segment.input.text).toBe("One thing. Another thing.");
     expect(segment.rule_version).toBe("segment@1");
     expect(segment.output.moments.length).toBeGreaterThan(0);
@@ -268,7 +268,9 @@ describe("the journal over HTTP", () => {
     const exported = journal.entries.find((entry: { id: number }) => entry.id === voice.id);
     expect(exported.inputs[0].transcripts.map((t: { text: string }) => t.text)).toEqual(["Spoken words.", "Spoken words, corrected."]);
     expect(exported.pipeline_runs.some((run: { pass: string }) => run.pass === "normalize")).toBe(true);
-    expect(journal.rulebooks).toHaveLength(3);
+    expect(journal.rulebooks.map((rulebook: { pass: string; version: number }) => `${rulebook.pass}@${rulebook.version}`).sort()).toEqual([
+      "connect@1", "connect@2", "extract@1", "normalize@1", "propose@1", "resolve@1", "segment@1",
+    ]);
   });
 
   test("status reports the models in use and what is in the journal", async () => {
@@ -277,7 +279,7 @@ describe("the journal over HTTP", () => {
     expect(status.models.speech_to_text).toEqual({ provider: "fake", model: "fake-speech" });
     expect(status.models.vision).toBeNull();
     expect([status.counts.entries, status.counts.moments, status.counts.failed]).toEqual([1, 1, 0]);
-    expect(status.rulebooks.map((rulebook: { pass: string }) => rulebook.pass)).toEqual(["connect", "normalize", "segment"]);
+    expect(status.rulebooks.map((rulebook: { pass: string }) => rulebook.pass)).toEqual(["connect", "extract", "normalize", "propose", "resolve", "segment"]);
     expect(status.storage).toBe("local");
   });
 

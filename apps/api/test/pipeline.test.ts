@@ -38,8 +38,9 @@ describe("the pipeline", () => {
     expect(moments.reduce((sum, moment) => sum + moment.text.length, 0) + 2).toBe(transcript.text.length); // moments cover the whole text
 
     const runs = await runsOf(entry);
-    expect(runs.map((run) => run.pass)).toEqual(["normalize", "segment", "connect"]);
-    expect(runs.map((run) => run.status)).toEqual(["succeeded", "succeeded", "skipped"]);
+    // With no models, extraction and embeddings each say once that they were skipped.
+    expect(runs.map((run) => run.pass)).toEqual(["normalize", "segment", "extract", "connect"]);
+    expect(runs.map((run) => run.status)).toEqual(["succeeded", "succeeded", "skipped", "skipped"]);
     expect(runs[1]!.rule_version).toBe("segment@1");
     expect((runs[1]!.input as { text: string }).text).toBe(LONG); // the full input is saved
     expect((runs[1]!.output as { method: string }).method).toBe("rules");
@@ -329,12 +330,13 @@ describe("one job per pass", () => {
     expect((await reload(entry)).status).toBe("saved");
 
     await queue.drain();
-    expect(queue.ran).toEqual([QUEUES.normalize, QUEUES.normalize, QUEUES.segment, QUEUES.segment, QUEUES.connect]);
+    expect(queue.ran).toEqual([QUEUES.normalize, QUEUES.normalize, QUEUES.segment, QUEUES.segment, QUEUES.extract, QUEUES.resolve, QUEUES.connect, QUEUES.propose]);
     expect((await runsOf(entry)).map((run) => [run.pass, run.asset_id !== null])).toEqual([
       ["normalize", true],
       ["normalize", true],
       ["segment", true],
       ["segment", true],
+      ["extract", false],
       ["connect", false],
     ]);
     expect((await reload(entry)).status).toBe("ready");
@@ -354,7 +356,7 @@ describe("one job per pass", () => {
     expect((await reload(entry)).status).toBe("processing");
 
     await queue.drain({ retry: true });
-    expect(queue.ran).toEqual([QUEUES.normalize, QUEUES.segment, QUEUES.segment, QUEUES.connect]);
+    expect(queue.ran).toEqual([QUEUES.normalize, QUEUES.segment, QUEUES.segment, QUEUES.extract, QUEUES.resolve, QUEUES.connect, QUEUES.propose]);
     expect(await runsOf(entry, "normalize")).toHaveLength(1);
     expect((await reload(entry)).status).toBe("ready");
   });
