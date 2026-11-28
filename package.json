@@ -1,0 +1,17 @@
+{
+  "name": "second-self",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace @second-self/api & npm run web --workspace @second-self/app & wait",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspace @second-self/app --if-present && npm run build --workspace @second-self/api --if-present"
+  }
+}

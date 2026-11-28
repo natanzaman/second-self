@@ -20,3 +20,12 @@ node_modules/
 /api/config/credentials/*.key
 
 .DS_Store
+
+# TypeScript port
+dist/
+.expo/
+/apps/app/ios/
+/apps/app/android/
+/apps/api/storage/*
+!/apps/api/storage/.keep
+*.tsbuildinfo

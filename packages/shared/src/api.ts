@@ -1,0 +1,178 @@
+import { z } from "zod";
+import { ENTRY_KINDS, ENTRY_ORIGINS, INPUT_KINDS, PASSES } from "./domain";
+import type { Entry, PipelineRun, SearchResult, SessionState, Status, Transcript } from "./domain";
+
+// The API surface: every route, what it takes and what it returns.
+//
+// Sessions come in two forms. The web app uses an httpOnly cookie and must send
+// the CSRF token on anything that changes something. The iPhone app asks for a
+// token session and sends `Authorization: Bearer <token>`; no CSRF token needed.
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+const isoDateTime = z.string().datetime({ offset: true });
+const sessionKind = z.enum(["cookie", "token"]).default("cookie");
+
+// --- account ---------------------------------------------------------------
+
+/** GET /api/session -> SessionState */
+/** DELETE /api/session -> SessionState */
+
+/** POST /api/session -> SessionState. 401 `otp_required` when the password is right and no code was sent. */
+export const signInRequest = z.object({
+  email: z.string(),
+  password: z.string(),
+  otp: z.string().optional(),
+  recovery_code: z.string().optional(),
+  session: sessionKind,
+});
+export type SignInRequest = z.input<typeof signInRequest>;
+
+/** POST /api/setup -> SetupResponse (201). Only while the journal has no owner. */
+export const setupRequest = z.object({
+  email: z.string(),
+  password: z.string(),
+  setup_token: z.string().optional(),
+});
+export type SetupRequest = z.input<typeof setupRequest>;
+
+export interface SetupResponse {
+  /** The TOTP secret in groups of four, for typing by hand. */
+  secret: string;
+  otp_uri: string;
+  /** A QR code of otp_uri as standalone SVG markup. */
+  qr_svg: string;
+  /** Identifies this setup when confirming it. Lets a client without cookies finish. */
+  setup_id: string;
+}
+
+/** POST /api/setup/confirm -> SetupConfirmResponse */
+export const setupConfirmRequest = z.object({
+  otp: z.string(),
+  setup_id: z.string().optional(),
+  session: sessionKind,
+});
+export type SetupConfirmRequest = z.input<typeof setupConfirmRequest>;
+
+export interface SetupConfirmResponse {
+  recovery_codes: string[];
+  csrf_token: string;
+  token?: string;
+}
+
+// --- uploads ----------------------------------------------------------------
+
+/** POST /api/uploads -> UploadResponse (201). Then send the bytes to `direct_upload`. */
+export const uploadRequest = z.object({
+  blob: z.object({
+    filename: z.string().min(1),
+    byte_size: z.number().int().positive(),
+    content_type: z.string().min(1),
+    /** Base64 MD5 of the file. Optional; when sent, storage verifies it. */
+    checksum: z.string().optional(),
+  }),
+});
+export type UploadRequest = z.input<typeof uploadRequest>;
+
+export interface UploadResponse {
+  /** Hand this back when creating the entry or adding the input. */
+  signed_id: string;
+  /** PUT the file's bytes here with exactly these headers. */
+  direct_upload: { url: string; headers: Record<string, string> };
+}
+
+// --- entries ----------------------------------------------------------------
+
+export const inputRequest = z.object({
+  kind: z.enum(INPUT_KINDS).optional(),
+  /** Typed text. Exactly one of `text` and `signed_id` is given. */
+  text: z.string().optional(),
+  signed_id: z.string().optional(),
+  /** Idempotency key from the capture outbox. */
+  client_uid: z.string().optional(),
+  duration_ms: z.number().int().nonnegative().optional(),
+  captured_at: isoDateTime.optional(),
+});
+export type InputRequest = z.input<typeof inputRequest>;
+
+/** POST /api/entries -> { entry } (201, or 200 when client_uid was already saved) */
+export const createEntryRequest = z.object({
+  kind: z.enum(ENTRY_KINDS).optional(),
+  origin: z.enum(ENTRY_ORIGINS).optional(),
+  occurred_on: isoDate.optional(),
+  occurred_at: isoDateTime.optional(),
+  client_uid: z.string().optional(),
+  inputs: z.array(inputRequest),
+});
+export type CreateEntryRequest = z.input<typeof createEntryRequest>;
+
+/** GET /api/entries?limit&cursor&archived&on -> EntryList */
+export interface EntryList {
+  entries: Entry[];
+  next_cursor: string | null;
+}
+
+/** GET /api/entries/:id, PATCH /api/entries/:id, POST .../archive, .../unarchive -> EntryResponse */
+export interface EntryResponse {
+  entry: Entry;
+}
+
+export const updateEntryRequest = z.object({ occurred_on: isoDate });
+export type UpdateEntryRequest = z.input<typeof updateEntryRequest>;
+
+/** POST /api/entries/:id/reprocess -> EntryResponse (202). No passes = retry what is missing. */
+export const reprocessRequest = z.object({
+  passes: z.array(z.enum(PASSES)).optional(),
+  versions: z.partialRecord(z.enum(PASSES), z.number().int().positive()).optional(),
+});
+export type ReprocessRequest = z.input<typeof reprocessRequest>;
+
+/** GET /api/entries/:id/runs -> RunList */
+export interface RunList {
+  runs: PipelineRun[];
+}
+
+/** POST /api/entries/:id/inputs (body: InputRequest) -> EntryResponse (201) */
+
+// --- inputs -----------------------------------------------------------------
+
+/** GET /api/inputs/:id/media[?track=audio][&download=1] -> 302 to a link that expires in minutes */
+/** GET /api/inputs/:id/media/link[?track=audio] -> MediaLink, for players that cannot follow an authenticated redirect */
+export interface MediaLink {
+  url: string;
+  expires_at: string;
+}
+
+/** GET /api/inputs/:id/transcripts -> TranscriptList (every version, oldest first) */
+export interface TranscriptList {
+  transcripts: Transcript[];
+}
+
+/** PATCH /api/inputs/:id/transcript -> EntryResponse */
+export const correctTranscriptRequest = z.object({ text: z.string() });
+export type CorrectTranscriptRequest = z.input<typeof correctTranscriptRequest>;
+
+/** POST /api/inputs/:id/transcript/confirm -> EntryResponse */
+
+// --- search, export, status ---------------------------------------------------
+
+/** GET /api/search?q&from&to&kind -> SearchResponse */
+export interface SearchResponse {
+  query: string;
+  results: SearchResult[];
+}
+
+/** GET /api/export -> a zip, streamed */
+/** GET /api/status -> Status */
+/** GET /up -> 200 when the server is healthy */
+
+// --- devices (iPhone push) ----------------------------------------------------
+
+/** POST /api/devices -> { device: { id } }. Registers this phone for native push. Nothing is sent in phase 1. */
+export const registerDeviceRequest = z.object({
+  platform: z.enum(["ios", "android", "web"]),
+  push_token: z.string().min(1),
+  name: z.string().optional(),
+});
+export type RegisterDeviceRequest = z.input<typeof registerDeviceRequest>;
+
+export type { Entry, PipelineRun, SearchResult, SessionState, Status, Transcript };
