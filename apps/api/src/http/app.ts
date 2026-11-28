@@ -1,0 +1,76 @@
+import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
+import Fastify, { type FastifyInstance } from "fastify";
+import { config } from "../config";
+import { getPool } from "../db";
+import { HttpError } from "../errors";
+import { registerAuth } from "./auth";
+import { accountRoutes } from "./routes/account";
+import { entryRoutes } from "./routes/entries";
+import { journalRoutes } from "./routes/journal";
+import { uploadRoutes } from "./routes/uploads";
+import { registerWeb } from "./web";
+
+// Everything a client does goes through this API.
+
+export async function buildApp(): Promise<FastifyInstance> {
+  const settings = config();
+  const app = Fastify({
+    // Behind a TLS-terminating proxy in production: believe its forwarded scheme and host.
+    trustProxy: settings.env === "production",
+    logger: settings.env === "test" ? false : { level: process.env.LOG_LEVEL || "info" },
+    // Fastify's own request log prints the full URL. Ours (below) does not.
+    disableRequestLogging: true,
+    bodyLimit: 5 * 1024 * 1024,
+  });
+
+  // Journal content never goes to the logs: only the method, the route's pattern
+  // (never the URL, which can carry search text and file names), and the outcome.
+  app.addHook("onResponse", async (request, reply) => {
+    if (request.routeOptions.url === "/up") return;
+    request.log.info({ method: request.method, route: request.routeOptions.url ?? "(unmatched)", status: reply.statusCode, ms: Math.round(reply.elapsedTime) }, "request");
+  });
+
+  await app.register(cookie);
+  if (settings.corsOrigins.length > 0) {
+    await app.register(cors, {
+      origin: settings.corsOrigins,
+      credentials: true,
+      methods: ["GET", "POST", "PATCH", "PUT", "DELETE"],
+      allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
+    });
+  }
+
+  app.addHook("onSend", async (_request, reply) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+  });
+
+  app.setErrorHandler((error: Error & { statusCode?: number; code?: string }, request, reply) => {
+    if (error instanceof HttpError) return reply.code(error.status).send({ error: error.code, message: error.message });
+    // Malformed JSON, an oversized body and the like, as Fastify reports them.
+    if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) {
+      return reply.code(error.statusCode).send({ error: "invalid", message: "That request could not be read." });
+    }
+    // The database refused a write that breaks one of its rules.
+    if (error.code === "23514" || error.code === "23505" || error.code === "23503") {
+      return reply.code(422).send({ error: "invalid", message: "That change is not allowed." });
+    }
+    request.log.error({ error: error.constructor.name, route: request.routeOptions.url }, "request failed");
+    return reply.code(500).send({ error: "server_error", message: "Something went wrong on the server." });
+  });
+
+  registerAuth(app);
+
+  app.get("/up", { config: { public: true } }, async () => {
+    await getPool().query("SELECT 1");
+    return { status: "ok" };
+  });
+
+  accountRoutes(app);
+  uploadRoutes(app);
+  entryRoutes(app);
+  journalRoutes(app);
+  registerWeb(app);
+
+  return app;
+}

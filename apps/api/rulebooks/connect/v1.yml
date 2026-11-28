@@ -1,0 +1,8 @@
+notes: >
+  First rulebook for pass 5. In phase 1 this pass only stores an embedding for
+  each moment so similar moments can be found. Links between things mentioned
+  together, and first-seen / last-seen counts, arrive with extraction in phase 2.
+params:
+  batch_size: 96
+instructions: |
+  Embed each moment's text as written, with no prefix or instruction.

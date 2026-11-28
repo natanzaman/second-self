@@ -1,0 +1,232 @@
+import type { ColumnType, Generated, Insertable, Selectable } from "kysely";
+
+// The tables, as Kysely sees them. Names and columns match the database the
+// Rails app created; see migrations/ for the SQL.
+
+type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>;
+type NullableTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+/** jsonb: read as a value, written as a JSON string (node-pg would turn an array into a Postgres array). */
+type Json<T> = ColumnType<T, string | undefined, string>;
+/** "YYYY-MM-DD" */
+type DateString = ColumnType<string, string, string>;
+
+export interface UsersTable {
+  id: Generated<number>;
+  email: string;
+  password_digest: string;
+  otp_secret: string | null;
+  otp_confirmed_at: NullableTimestamp;
+  otp_last_used_step: number | null;
+  recovery_code_digests: Json<string[]>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface SessionsTable {
+  id: Generated<number>;
+  user_id: number;
+  kind: "cookie" | "token";
+  token_digest: string;
+  csrf_secret: string;
+  user_agent: string | null;
+  created_at: Timestamp;
+  last_seen_at: Timestamp;
+  expires_at: ColumnType<Date, Date | string, Date | string>;
+}
+
+export interface DevicesTable {
+  id: Generated<number>;
+  user_id: number;
+  platform: string;
+  push_token: string;
+  name: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface RulebooksTable {
+  id: Generated<number>;
+  pass: string;
+  version: number;
+  instructions: string;
+  params: Json<Record<string, unknown>>;
+  notes: string | null;
+  checksum: string;
+  active: Generated<boolean>;
+  created_at: Timestamp;
+}
+
+export interface EntriesTable {
+  id: Generated<number>;
+  kind: string;
+  origin: Generated<string>;
+  occurred_on: DateString;
+  occurred_at: NullableTimestamp;
+  status: Generated<string>;
+  status_detail: string | null;
+  preview: string | null;
+  client_uid: string | null;
+  processed_at: NullableTimestamp;
+  archived_at: NullableTimestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface AssetsTable {
+  id: Generated<number>;
+  entry_id: number;
+  kind: string;
+  role: Generated<string>;
+  position: Generated<number>;
+  body: string | null;
+  duration_ms: number | null;
+  captured_at: NullableTimestamp;
+  status: Generated<string>;
+  status_detail: string | null;
+  client_uid: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface FilesTable {
+  id: Generated<number>;
+  asset_id: number | null;
+  role: Generated<"original" | "audio_track">;
+  key: string;
+  filename: string;
+  content_type: string | null;
+  byte_size: number;
+  checksum: string | null;
+  created_at: Timestamp;
+}
+
+/** Where a stretch of transcript text sits in the recording. */
+export interface TimingSpan {
+  start_char: number;
+  end_char: number;
+  start_ms?: number;
+  end_ms?: number;
+  confidence?: number;
+}
+
+export interface UncertainSpan {
+  start_char: number;
+  end_char: number;
+  text: string;
+  reason: string;
+  confidence?: number;
+}
+
+export interface TranscriptsTable {
+  id: Generated<number>;
+  entry_id: number;
+  asset_id: number;
+  version: number;
+  source: string;
+  text: string;
+  segments: Json<TimingSpan[]>;
+  uncertain: Json<UncertainSpan[]>;
+  uncertain_reviewed_at: NullableTimestamp;
+  language: string | null;
+  pipeline_run_id: number | null;
+  current: Generated<boolean>;
+  created_at: Timestamp;
+}
+
+export interface PipelineRunsTable {
+  id: Generated<number>;
+  entry_id: number;
+  asset_id: number | null;
+  rulebook_id: number | null;
+  pass: string;
+  rule_version: string;
+  trigger: Generated<string>;
+  status: Generated<string>;
+  provider: string | null;
+  model: string | null;
+  input: Json<unknown>;
+  output: Json<unknown>;
+  usage: Json<Record<string, number>>;
+  /** numeric(12,6): read as a string. */
+  cost_usd: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  error: string | null;
+  started_at: NullableTimestamp;
+  finished_at: NullableTimestamp;
+  duration_ms: number | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface MomentsTable {
+  id: Generated<number>;
+  entry_id: number;
+  asset_id: number;
+  transcript_id: number;
+  pipeline_run_id: number | null;
+  position: number;
+  start_char: number;
+  end_char: number;
+  start_ms: number | null;
+  end_ms: number | null;
+  text: string;
+  label: string | null;
+  /** pgvector: written as "[1,2,3]", read back the same way. */
+  embedding: ColumnType<string | null, string | null | undefined, string | null>;
+  embedding_model: string | null;
+  active: Generated<boolean>;
+  superseded_at: NullableTimestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface CoreMemoriesTable {
+  id: Generated<number>;
+  statement: string;
+  kind: string;
+  level: Generated<number>;
+  level_reason: string | null;
+  rule_version: string | null;
+  life_cycle: Generated<string>;
+  verdict: string | null;
+  first_seen_on: string | null;
+  last_seen_on: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface EvidenceTable {
+  id: Generated<number>;
+  core_memory_id: number;
+  moment_id: number;
+  stance: Generated<string>;
+  quote: string;
+  note: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface Database {
+  users: UsersTable;
+  sessions: SessionsTable;
+  devices: DevicesTable;
+  rulebooks: RulebooksTable;
+  entries: EntriesTable;
+  assets: AssetsTable;
+  files: FilesTable;
+  transcripts: TranscriptsTable;
+  pipeline_runs: PipelineRunsTable;
+  moments: MomentsTable;
+  core_memories: CoreMemoriesTable;
+  evidence: EvidenceTable;
+}
+
+export type User = Selectable<UsersTable>;
+export type Session = Selectable<SessionsTable>;
+export type Rulebook = Selectable<RulebooksTable>;
+export type EntryRow = Selectable<EntriesTable>;
+export type AssetRow = Selectable<AssetsTable>;
+export type FileRow = Selectable<FilesTable>;
+export type TranscriptRow = Selectable<TranscriptsTable>;
+export type PipelineRunRow = Selectable<PipelineRunsTable>;
+export type MomentRow = Selectable<MomentsTable>;
+export type NewMoment = Insertable<MomentsTable>;

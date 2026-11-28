@@ -32,6 +32,8 @@ export const setupRequest = z.object({
   email: z.string(),
   password: z.string(),
   setup_token: z.string().optional(),
+  /** "token" for a client without cookies (the iPhone app): no cookies are set and no CSRF token is needed. */
+  session: sessionKind,
 });
 export type SetupRequest = z.input<typeof setupRequest>;
 
