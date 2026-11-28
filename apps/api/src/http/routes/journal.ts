@@ -6,12 +6,45 @@ import path from "node:path";
 import type { Readable } from "node:stream";
 import { ai } from "../../ai";
 import { db } from "../../db";
+import { entityCounts } from "../../domain/entities";
 import { currentText, entryAssets } from "../../domain/entries";
+import { pendingCount } from "../../domain/suggestions";
 import { entryBase, inputSummary, moment, pipelineRun, transcript } from "../../domain/present";
 import { search } from "../../domain/search";
 import { storage } from "../../storage";
 
 const isDate = (value: string | undefined): value is string => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+/**
+ * Export means everything. Beyond the entries: what extraction found (entities,
+ * each mention with its quote, the other items, the links between entities),
+ * every suggestion with what was decided, and the tasks, schedule items,
+ * reminders and goals that came of them. Rows are written as stored, including
+ * the superseded and merged ones, since nothing is ever deleted.
+ */
+async function exportEverythingElse(): Promise<Record<string, unknown>> {
+  const all = async (table: "mentions" | "extracted_items" | "links" | "suggestions" | "tasks" | "events" | "reminders" | "core_memories" | "evidence" | "level_changes") =>
+    db().selectFrom(table).selectAll().orderBy("id").execute();
+  // The embedding is a derived number list that can be rebuilt; the rest of each entity is kept.
+  const entities = await db()
+    .selectFrom("entities")
+    .select(["id", "kind", "name", "aliases", "relation", "summary", "summary_rule_version", "first_seen_on", "last_seen_on", "mention_count", "entry_count", "merged_into_id", "archived_at", "user_edited_at", "created_at", "updated_at"])
+    .orderBy("id")
+    .execute();
+  return {
+    entities,
+    mentions: await all("mentions"),
+    extracted_items: await all("extracted_items"),
+    links: await all("links"),
+    suggestions: await all("suggestions"),
+    tasks: await all("tasks"),
+    events: await all("events"),
+    reminders: await all("reminders"),
+    core_memories: await all("core_memories"),
+    evidence: await all("evidence"),
+    level_changes: await all("level_changes"),
+  };
+}
 
 export function journalRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: { q?: string; from?: string; to?: string; kind?: string } }>("/api/search", async (request): Promise<SearchResponse> => {
@@ -27,6 +60,8 @@ export function journalRoutes(app: FastifyInstance): void {
     const moments = await sql<{ count: string }>`SELECT count(*) AS count FROM moments WHERE active`.execute(db());
     const spend = await sql<{ total: string | null }>`SELECT sum(cost_usd) AS total FROM pipeline_runs`.execute(db());
     const rulebooks = await db().selectFrom("rulebooks").select(["pass", "version", "notes"]).where("active", "=", true).orderBy("pass").execute();
+    const known = await entityCounts();
+    const openTasks = await db().selectFrom("tasks").select((eb) => eb.fn.countAll<string>().as("count")).where("status", "=", "open").executeTakeFirstOrThrow();
 
     return {
       models: ai.configuration(),
@@ -38,6 +73,10 @@ export function journalRoutes(app: FastifyInstance): void {
         moments: Number(moments.rows[0]!.count),
         waiting: await count(sql`status IN ('saved', 'processing')`),
         failed: await count(sql`archived_at IS NULL AND status = 'failed'`),
+        people: known.people,
+        interests: known.interests,
+        inbox: await pendingCount(),
+        open_tasks: Number(openTasks.count),
       },
       spend_usd: Math.round(Number(spend.rows[0]!.total ?? 0) * 1e4) / 1e4,
     };
@@ -99,7 +138,7 @@ export function journalRoutes(app: FastifyInstance): void {
       }
 
       const rulebooks = await db().selectFrom("rulebooks").select(["pass", "version", "instructions", "params", "notes", "active"]).orderBy("pass").orderBy("version").execute();
-      await add(JSON.stringify({ exported_at: new Date().toISOString(), entries: manifest, rulebooks }, null, 2), "journal.json");
+      await add(JSON.stringify({ exported_at: new Date().toISOString(), entries: manifest, rulebooks, ...(await exportEverythingElse()) }, null, 2), "journal.json");
       await archive.finalize();
     };
 

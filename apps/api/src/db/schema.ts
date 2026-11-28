@@ -294,6 +294,7 @@ export interface SuggestionsTable {
   extracted_item_id: number | null;
   entity_id: number | null;
   reminder_id: number | null;
+  core_memory_id: number | null;
   proposal: Json<Record<string, unknown>>;
   decision: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
   edited: Generated<boolean>;

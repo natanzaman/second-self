@@ -165,7 +165,7 @@ export interface Suggestion {
   /** Your changes, or your answer to a question. */
   decision: Record<string, unknown> | null;
   /** What accepting it made. */
-  result: { task_id?: number; event_id?: number; reminder_id?: number } | null;
+  result: { task_id?: number; event_id?: number; reminder_id?: number; core_memory_id?: number } | null;
   created_at: ISODateTime;
   decided_at: ISODateTime | null;
 }

@@ -130,7 +130,7 @@ export async function sessionState(request: FastifyRequest, reply: FastifyReply,
   const state: SessionState = {
     state: owner === null ? "setup_required" : user ? "signed_in" : "signed_out",
     setup_token_required: owner === null && !!config().setupToken,
-    user: user ? { email: user.email, recovery_codes_left: user.recovery_code_digests.length } : null,
+    user: user ? { email: user.email, recovery_codes_left: user.recovery_code_digests.length, time_zone: user.time_zone } : null,
     csrf_token: csrf,
   };
   if (token) state.token = token;

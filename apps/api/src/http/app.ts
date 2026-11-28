@@ -6,6 +6,8 @@ import { getPool } from "../db";
 import { HttpError } from "../errors";
 import { registerAuth } from "./auth";
 import { accountRoutes } from "./routes/account";
+import { actionRoutes } from "./routes/actions";
+import { entityRoutes } from "./routes/entities";
 import { entryRoutes } from "./routes/entries";
 import { journalRoutes } from "./routes/journal";
 import { uploadRoutes } from "./routes/uploads";
@@ -97,6 +99,8 @@ export async function buildApp(options: { logStream?: NodeJS.WritableStream } = 
   uploadRoutes(app);
   entryRoutes(app);
   journalRoutes(app);
+  entityRoutes(app);
+  actionRoutes(app);
   registerWeb(app);
 
   return app;
