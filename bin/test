@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")/.."
-
-(cd api && bin/rails db:test:prepare && bin/rails test)
-npm --prefix web run typecheck

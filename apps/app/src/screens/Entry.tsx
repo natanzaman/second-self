@@ -559,7 +559,7 @@ function Runs({ entryId, refreshKey }: { entryId: number; refreshKey: string }) 
             {run.model ? `, model ${run.model}` : ", no model used"}
             {run.duration_ms != null ? `, ${(run.duration_ms / 1000).toFixed(1)}s` : ""}
             {run.cost_usd != null ? `, $${run.cost_usd.toFixed(4)}` : ""}
-            {run.trigger !== "upload" ? `, after a ${run.trigger === "rerun" ? "re-run" : run.trigger}` : ""}
+            {run.trigger === "rerun" ? ", after a re-run" : run.trigger === "addition" ? ", after an addition" : run.trigger === "correction" ? ", after a correction" : ""}
           </T>
           {run.error && (
             <T variant="small" weight="semibold" color={colors.record}>

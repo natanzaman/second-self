@@ -1,34 +1,23 @@
-# dependencies
+# dependencies and build output
 node_modules/
-/api/vendor/bundle/
+dist/
+.expo/
+*.tsbuildinfo
 
-# the built web app (bin/build recreates it)
-/api/public/*
+# generated native projects (Expo rebuilds them from app.config.ts)
+/apps/app/ios/
+/apps/app/android/
 
-# local data: uploaded media, logs, temp files
-/api/storage/*
-/api/log/*
-/api/tmp/*
-!/api/storage/.keep
-!/api/log/.keep
-!/api/tmp/.keep
+# local data: uploaded media and scratch files
+/apps/api/storage/*
+!/apps/api/storage/.keep
+/apps/api/tmp/
 
 # secrets
 .env
 .env.*
-/api/config/master.key
-/api/config/credentials/*.key
 
 .DS_Store
-
-# TypeScript port
-dist/
-.expo/
-/apps/app/ios/
-/apps/app/android/
-/apps/api/storage/*
-!/apps/api/storage/.keep
-*.tsbuildinfo
 
 # agent worktrees (local only)
 /.claude/worktrees/

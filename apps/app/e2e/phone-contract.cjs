@@ -2,7 +2,7 @@
 // API answers the way the phone's code expects: token sessions with no cookies,
 // uploads without a checksum, private media links, device registration and the
 // export download. It does not run the app itself (that needs a phone).
-// Expects an empty journal.
+// Expects an empty journal and, if the API requires one, the setup token in SETUP_TOKEN.
 //
 //   BASE=http://localhost:3300 MEDIA=<dir with walk.wav> node apps/app/e2e/phone-contract.cjs
 const crypto = require("node:crypto");
@@ -42,7 +42,7 @@ function expect(what, condition, detail = "") {
 
 (async () => {
   // first run, with no cookies anywhere
-  const setup = await call("/api/setup", { method: "POST", body: { email: "owner@example.com", password: "a long passphrase for testing", session: "token" } });
+  const setup = await call("/api/setup", { method: "POST", body: { email: "owner@example.com", password: "a long passphrase for testing", session: "token", setup_token: process.env.SETUP_TOKEN || undefined } });
   expect("setup answers 201 with a setup_id and a secret", setup.status === 201 && !!setup.data.setup_id && !!setup.data.secret);
   expect("setup sets no cookie for a token session", setup.cookies.length === 0, JSON.stringify(setup.cookies).slice(0, 80));
 
@@ -55,7 +55,7 @@ function expect(what, condition, detail = "") {
 
   // sign in again the way the sign-in screen does
   token = null;
-  const first = await call("/api/session", { method: "POST", body: { email: "owner@example.com", password: "a long passphrase for testing", session: "token" } });
+  const first = await call("/api/session", { method: "POST", body: { email: "owner@example.com", password: "a long passphrase for testing", session: "token", setup_token: process.env.SETUP_TOKEN || undefined } });
   expect("password alone asks for the code", first.status === 401 && first.data.error === "otp_required");
   const second = await call("/api/session", { method: "POST", body: { email: "owner@example.com", password: "a long passphrase for testing", otp: totp(setup.data.secret, Date.now() + 30000), session: "token" } });
   expect("password and code return a token", second.status === 200 && typeof second.data.token === "string", `status ${second.status}`);

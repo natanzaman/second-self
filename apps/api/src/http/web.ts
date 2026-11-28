@@ -61,7 +61,7 @@ export function registerWeb(app: FastifyInstance): void {
 
   app.setNotFoundHandler(async (request, reply) => {
     const pathname = request.url.split("?")[0]!;
-    const screen = request.method === "GET" && !pathname.startsWith("/api/") && path.extname(pathname) === "";
+    const screen = (request.method === "GET" || request.method === "HEAD") && !pathname.startsWith("/api/") && path.extname(pathname) === "";
     if (!screen) throw notFound();
     return shell(reply);
   });

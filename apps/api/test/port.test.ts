@@ -329,6 +329,8 @@ describe("serving the web app", () => {
       const worker = await app.inject({ method: "GET", url: "/sw.js" });
       expect([worker.statusCode, worker.headers["cache-control"]]).toEqual([200, "no-cache"]);
 
+      const head = await app.inject({ method: "HEAD", url: "/timeline" });
+      expect([head.statusCode, head.headers["cache-control"]]).toEqual([200, "no-cache"]);
       expect((await app.inject({ method: "GET", url: "/missing.png" })).statusCode).toBe(404);
       expect((await app.inject({ method: "POST", url: "/timeline" })).statusCode).toBe(404);
       const api = await app.inject({ method: "GET", url: "/api/nothing-here" });

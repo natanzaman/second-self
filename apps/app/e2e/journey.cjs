@@ -66,6 +66,7 @@ async function until(check, timeout, what) {
   await shot(page, "01-setup");
   await page.getByLabel("Email").fill(EMAIL);
   await page.getByLabel("Password").fill(PASSWORD);
+  if (process.env.SETUP_TOKEN) await page.getByLabel("Setup token").fill(process.env.SETUP_TOKEN);
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByRole("heading", { name: "Add the second factor" }).waitFor();
   const secret = (await page.locator(id("otp-secret")).textContent()).trim();
