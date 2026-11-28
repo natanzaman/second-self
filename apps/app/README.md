@@ -13,7 +13,26 @@ phone and the browser genuinely differ are paired files (`*.native.ts(x)` and
 | Pages and film | `expo-camera` in place of the ink trace (`screens/capture`) | File input with camera capture; MediaRecorder |
 | Uploads | Native upload that continues in the background | XHR with progress |
 | Media playback | Short-lived private link from `/media/link` (`lib/media`, `ui/players`) | The redirecting media URL with the cookie |
-| Export, push | Share sheet; device registration (`lib/thisDevice`) | Browser download; none |
+| Export | Share sheet (`lib/thisDevice`) | Browser download |
+| Reminders | Local notifications scheduled on the phone while the server has no Apple key, pushed by the server once it has one (`lib/localReminders`, `lib/thisDevice`) | Web push, shown by the service worker (`public/sw.js`) |
+
+## Screens
+
+Capture is home. Today is the day on one screen: the plan an entry held (one
+button confirms it), the schedule, tasks and reminders you accepted, and what
+the day's entries say got done. Inbox holds what your entries suggested, each
+with the words that triggered it; nothing becomes a task, a reminder or part of
+your schedule until you accept it there. People lists the people, places,
+projects and interests your entries mention, each with a sheet of what you have
+said. Timeline, Search and Settings are as before.
+
+A phone has five tabs (Capture, Today, Timeline, People, Search); Inbox is
+reached from Today, and Settings from a link at the top of Capture and Today. A
+wide screen lists all seven in its rail. An entry or a sheet opens on top of
+these, and going to a place closes it (`useGo` in `ui/Shell`).
+
+Reminders are the only thing that notifies, and only after you turn the switch
+on in Settings. Nothing asks for permission at launch.
 
 All record and request types come from `@second-self/shared`.
 
@@ -83,12 +102,28 @@ npx expo-doctor
 (`journey.cjs`, `installed.cjs`), and `phone-contract.cjs` makes the phone's
 exact requests against the API from Node. See the comment at the top of each.
 
+For phase 2: `phase2-screens.cjs` walks Today, Inbox, People and the entry
+additions over one small journal, either against `standin.cjs` (a stand-in API
+that serves the contract's shapes from memory, so the screens can be looked at
+with no backend) or against the real API seeded from `phase2-seed.sql`.
+`phase2-journey.cjs` is the same ground with real models: entries that mention
+people and plans, the inbox, the plan confirmed, an evening entry that marks
+things done.
+
+One thing to know when writing these: the places stay mounted when you leave
+them (inert, underneath the one you are on), so a lookup by test id or label
+can match a screen that is not showing. The phase 2 scripts look things up with
+`:not([inert] *)`.
+
 ## Not yet checked on a real phone
 
 Nothing native can run without a device. The phone-only paths are verified by
 types, by bundling and by inspecting the generated `Info.plist`, not by use:
 recording with the phone locked, the camera, film, the Keychain, background
-upload, the share sheet and push registration.
+upload, the share sheet and push registration. From phase 2, the same goes for
+reminders scheduled as local notifications (and tapping one to open Today), the
+date and time pickers in the forms, the five tabs on a real screen, and reading
+the device's time zone.
 
 One thing to test first: a voice recording is an `.m4a`, which iOS completes
 only when recording stops. If the app is killed mid-recording (not merely

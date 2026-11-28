@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import type { SessionState } from "@second-self/shared";
-import { loadSession, OfflineError, whenSignedOut } from "./lib/api";
+import type { SessionState, UpdateAccountRequest } from "@second-self/shared";
+import { api, loadSession, OfflineError, whenSignedOut } from "./lib/api";
 import { startOutbox } from "./lib/outbox";
 import { getItem, removeItem, setItem, tokens } from "./lib/storage";
 
@@ -26,6 +26,22 @@ export function useSession(): Session {
 
 const REMEMBERED = "signed-in";
 
+/**
+ * Tells the journal which time zone this device is in whenever it differs from
+ * what the journal has, so "tomorrow at nine" and "today" mean yours. Runs
+ * after sign-in and each time the app starts.
+ */
+function reportTimeZone(known: string | undefined) {
+  let zone: string | undefined;
+  try {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return; // a runtime without time zone names: leave the journal's setting alone
+  }
+  if (!zone || zone === known) return;
+  void api("/api/account", { method: "PATCH", body: { time_zone: zone } satisfies UpdateAccountRequest }).catch(() => undefined);
+}
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Omit<Session, "refresh">>({
     auth: "loading",
@@ -38,6 +54,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const apply = useCallback((session: SessionState) => {
     const auth: Auth = session.state === "setup_required" ? "setup" : session.state;
     void (auth === "signed_in" ? setItem(REMEMBERED, "1") : removeItem(REMEMBERED));
+    if (auth === "signed_in") reportTimeZone(session.user?.time_zone);
     setState({
       auth,
       offline: false,

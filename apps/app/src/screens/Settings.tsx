@@ -1,33 +1,37 @@
 import type { Status } from "@second-self/shared";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Switch, View } from "react-native";
+import { Platform, Switch, View } from "react-native";
 import { api, signOut } from "../lib/api";
 import { duration } from "../lib/dates";
-import { enablePush, exportEverything, pushAvailable, pushEnabled } from "../lib/thisDevice";
+import { syncLocalReminders } from "../lib/localReminders";
+import { disablePush, enablePush, exportEverything, pushAvailable, pushEnabled, pushLabel } from "../lib/thisDevice";
 import { flush, remove } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { useSession } from "../session";
 import { useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
 import { Button, LinkText } from "../ui/controls";
-import { Screen, ScreenTitle, Section } from "../ui/Shell";
+import { Screen, ScreenTitle, Section, useWide } from "../ui/Shell";
 import { T } from "../ui/Text";
 
 const JOBS: [keyof Status["models"], string, string][] = [
   ["speech_to_text", "Speech to text", "Voice and film can't be transcribed until one is set."],
   ["vision", "Reading handwriting", "Photographed pages can't be read until one is set."],
-  ["llm", "Splitting into moments", "Simple rules are used instead."],
+  ["llm", "Splitting into moments, finding people and plans", "Moments are split by simple rules, and nothing is suggested."],
   ["embedding", "Search by meaning", "Search matches words only."],
 ];
 
 export function Settings() {
   const session = useSession();
+  const router = useRouter();
+  const wide = useWide();
   const { colors } = useTheme();
   const [status, setStatus] = useState<Status | null>(null);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [push, setPush] = useState(false);
+  const [pushNote, setPushNote] = useState<string | null>(null);
   const outbox = useOutbox().filter((item) => item.state !== "recording");
 
   useFocusEffect(
@@ -54,15 +58,24 @@ export function Settings() {
     }
   }
 
-  async function turnOnPush() {
+  async function switchPush(on: boolean) {
     setNotice(null);
+    setPushNote(null);
     try {
-      const result = await enablePush();
-      setPush(result === "enabled");
-      if (result === "denied") setNotice("Notifications are turned off for Second Self. Allow them in the Settings app, then try again.");
-      if (result === "unavailable") setNotice("This device can't receive notifications.");
+      if (on) {
+        const result = await enablePush();
+        setPush(result === "enabled");
+        if (result === "denied") setPushNote(`Notifications are turned off for Second Self. Allow them in ${Platform.OS === "web" ? "this browser's site settings" : "the Settings app"}, then try again.`);
+        if (result === "unavailable") setPushNote(Platform.OS === "web" ? "This browser can't show notifications from Second Self here." : "This device can't receive notifications.");
+        if (result === "no_key") setPushNote("The journal's server isn't set up to send notifications to browsers yet.");
+      } else {
+        const result = await disablePush();
+        setPush(false);
+        if (result === "system") setPushNote("The app will stop scheduling reminders on this phone. To stop every notification from Second Self, turn them off in the Settings app.");
+      }
+      void syncLocalReminders();
     } catch {
-      setNotice("This phone couldn't be registered. Check your connection and try again.");
+      setNotice(`This ${Platform.OS === "web" ? "browser" : "phone"} couldn't be registered. Check your connection and try again.`);
     }
   }
 
@@ -73,6 +86,7 @@ export function Settings() {
 
   return (
     <Screen>
+      {!wide && <LinkText variant="small" soft label="Back to capture" onPress={() => router.navigate("/")} style={{ alignSelf: "flex-start", marginBottom: 24 }} />}
       <ScreenTitle>Settings</ScreenTitle>
 
       {outbox.length > 0 && (
@@ -106,6 +120,9 @@ export function Settings() {
           <Facts>
             <Fact name="Entries" value={String(status.counts.entries)} />
             <Fact name="Moments" value={String(status.counts.moments)} />
+            {status.counts.people != null && <Fact name="People" value={String(status.counts.people)} />}
+            {status.counts.interests != null && <Fact name="Interests" value={String(status.counts.interests)} />}
+            {status.counts.open_tasks != null && <Fact name="Open tasks" value={String(status.counts.open_tasks)} />}
             {status.counts.waiting > 0 && <Fact name="Being read" value={String(status.counts.waiting)} />}
             {status.counts.failed > 0 && <Fact name="Need another try" value={String(status.counts.failed)} />}
             {status.counts.archived > 0 && <Fact name="Archived" value={String(status.counts.archived)} />}
@@ -136,14 +153,17 @@ export function Settings() {
       {pushAvailable && (
         <Section title="Notifications">
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
-            <T style={{ flex: 1 }}>Allow notifications on this phone</T>
-            <Switch accessibilityLabel="Allow notifications on this phone" value={push} disabled={push} onValueChange={(on) => {
-                if (on) void turnOnPush();
-              }} trackColor={{ true: colors.ink, false: colors.line }} />
+            <T style={{ flex: 1 }}>{pushLabel}</T>
+            <Switch accessibilityLabel={pushLabel} value={push} onValueChange={(on) => void switchPush(on)} trackColor={{ true: colors.ink, false: colors.line }} />
           </View>
           <T variant="small" soft style={{ marginTop: 10 }}>
-            Nothing is sent yet. This registers the phone so reminders you approve can reach it later.
+            Reminders you have accepted or set yourself are the only thing that notifies you.
           </T>
+          {pushNote && (
+            <T variant="small" testID="push-note" style={{ marginTop: 8 }}>
+              {pushNote}
+            </T>
+          )}
         </Section>
       )}
 

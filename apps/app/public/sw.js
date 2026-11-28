@@ -1,8 +1,9 @@
-// Service worker for the installed web app. It does three things:
+// Service worker for the installed web app. It does four things:
 //   1. keeps the app shell available with no connection, so capture always opens;
 //   2. serves the built, fingerprinted scripts, fonts and images from cache;
 //   3. receives files shared into the app (for example a recording made with the
-//      phone's own voice recorder) and puts them in the capture outbox.
+//      phone's own voice recorder) and puts them in the capture outbox;
+//   4. shows the reminders the journal pushes, and opens Today when one is clicked.
 // It never caches anything under /api or /rails: journal content stays private
 // to the signed-in session.
 
@@ -65,6 +66,44 @@ self.addEventListener("fetch", (event) => {
       }),
     );
   }
+});
+
+// --- reminders ------------------------------------------------------------------
+
+// A reminder the journal pushes to this browser. The payload is JSON:
+// { reminder_id, title }, the title being your own words for the reminder.
+// Reminders are the only thing that notifies.
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data ? event.data.json() : {};
+  } catch (error) {
+    message = { title: event.data ? event.data.text() : "" };
+  }
+  const title = typeof message.title === "string" && message.title ? message.title : "A reminder from Second Self";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: typeof message.body === "string" ? message.body : undefined,
+      // A second nudge for the same reminder replaces the first instead of piling up.
+      tag: message.reminder_id != null ? `reminder-${message.reminder_id}` : undefined,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      data: { url: typeof message.url === "string" && message.url.startsWith("/") ? message.url : "/today" },
+    }),
+  );
+});
+
+// Clicking a reminder opens Today, in the app's window if it has one.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || "/today";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
+      if (!open) return self.clients.openWindow(url);
+      return open.focus().then((client) => (client && "navigate" in client ? client.navigate(url) : undefined));
+    }),
+  );
 });
 
 // --- shared files -------------------------------------------------------------
