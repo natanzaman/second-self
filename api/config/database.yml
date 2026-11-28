@@ -1,0 +1,17 @@
+default: &default
+  adapter: postgresql
+  encoding: unicode
+  max_connections: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 }.to_i + ENV.fetch("JOB_THREADS") { 3 }.to_i + 2 %>
+
+development:
+  <<: *default
+  database: second_self_development
+
+test:
+  <<: *default
+  database: second_self_test
+
+# One Postgres database holds records, embeddings and the job queue.
+production:
+  <<: *default
+  url: <%= ENV["DATABASE_URL"] %>

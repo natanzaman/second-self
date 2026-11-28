@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Builds the web app into api/public, so the Rails process serves everything.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+npm --prefix web ci
+npm --prefix web run build
+echo "Built into api/public. Start the API with RAILS_ENV=production to serve it."

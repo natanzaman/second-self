@@ -1,0 +1,22 @@
+# dependencies
+node_modules/
+/api/vendor/bundle/
+
+# the built web app (bin/build recreates it)
+/api/public/*
+
+# local data: uploaded media, logs, temp files
+/api/storage/*
+/api/log/*
+/api/tmp/*
+!/api/storage/.keep
+!/api/log/.keep
+!/api/tmp/.keep
+
+# secrets
+.env
+.env.*
+/api/config/master.key
+/api/config/credentials/*.key
+
+.DS_Store
