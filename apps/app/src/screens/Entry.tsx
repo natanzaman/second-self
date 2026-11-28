@@ -1,0 +1,580 @@
+import type { Entry, EntryInput, EntryResponse, InputKind, Moment, PipelineRun, RunList, Transcript, TranscriptList, Uncertain } from "@second-self/shared";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
+import { Image, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
+import { api, ApiError } from "../lib/api";
+import { clockTime, dayAndMonth, duration, fileSize, toISODate, weekday } from "../lib/dates";
+import { openOriginal, useMediaUrl } from "../lib/media";
+import { enqueue, newId, onEntrySaved } from "../lib/outbox";
+import { useOutbox } from "../lib/outbox/useOutbox";
+import { kindOf, pickAddition } from "../lib/pick";
+import { canRecord, startRecording, type Recording } from "../lib/recorder";
+import { fonts, size, useTheme } from "../theme";
+import { confirm } from "../ui/confirm";
+import { Button, Disclosure, LinkText, Notice, Row } from "../ui/controls";
+import { DateField } from "../ui/DateField";
+import { AudioPlayer, VideoPlayer, type PlayerHandle } from "../ui/players";
+import { Screen, Section, type ScrollHandle } from "../ui/Shell";
+import { Mark, T } from "../ui/Text";
+import { entryStatus } from "./Timeline";
+import { Working } from "./Working";
+
+const INPUT_NAMES: Record<InputKind, string> = { text: "Written", audio: "Recording", image: "Page", video: "Film" };
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+export function EntryScreen() {
+  const router = useRouter();
+  const { colors } = useTheme();
+  const params = useLocalSearchParams<{ id: string; moment?: string }>();
+  const id = Number(params.id);
+  const target = params.moment ? Number(params.moment) : null;
+
+  const [entry, setEntry] = useState<Entry | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
+  const players = useRef(new Map<number, PlayerHandle>());
+  const scroll = useRef<ScrollHandle>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setEntry((await api<EntryResponse>(`/api/entries/${id}`)).entry);
+      setProblem(null);
+    } catch (error) {
+      setProblem(error instanceof ApiError && error.status === 404 ? "This entry doesn't exist." : "This entry couldn't be loaded. Check your connection.");
+    }
+  }, [id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      void load();
+      return () => setFocused(false);
+    }, [load]),
+  );
+  useEffect(() => onEntrySaved((saved) => void (saved.id === id && setEntry(saved))), [id]);
+
+  const working = entry?.status === "saved" || entry?.status === "processing";
+  useEffect(() => {
+    if (!working || !focused) return;
+    const timer = setInterval(() => void load(), 2500);
+    return () => clearInterval(timer);
+  }, [working, focused, load]);
+
+  async function act(path: string, options: { method?: string; body?: unknown } = { method: "POST" }) {
+    try {
+      setEntry((await api<EntryResponse>(path, options)).entry);
+      setProblem(null);
+    } catch (error) {
+      setProblem(error instanceof ApiError ? error.message : "That didn't go through. Check your connection and try again.");
+    }
+  }
+
+  if (!entry) {
+    return (
+      <Screen>
+        {problem && (
+          <Notice>
+            <T>{problem}</T>
+          </Notice>
+        )}
+      </Screen>
+    );
+  }
+
+  const status = entryStatus(entry);
+  const capturedThatDay = !!entry.occurred_at && toISODate(new Date(entry.occurred_at)) === entry.occurred_on;
+
+  return (
+    <Screen scrollRef={scroll}>
+      <LinkText variant="small" soft label="Back to the timeline" onPress={() => router.navigate("/timeline")} style={{ alignSelf: "flex-start", marginBottom: 24 }} />
+
+      <T variant="lead" soft>
+        {weekday(entry.occurred_on)}
+      </T>
+      <T accessibilityRole="header" testID="entry-date" style={{ fontFamily: fonts.bold, fontSize: size.display, lineHeight: size.display + 2, letterSpacing: -1.3 }}>
+        {dayAndMonth(entry.occurred_on)}
+      </T>
+      <Row style={{ marginTop: 10 }}>
+        {capturedThatDay && (
+          <T variant="small" soft>
+            {clockTime(entry.occurred_at)}
+          </T>
+        )}
+        <T variant="small" soft>
+          {entry.origin === "imported" ? "Imported" : "Captured"} {shortDate(entry.uploaded_at)}
+        </T>
+        <DateField inline value={entry.occurred_on} label="Change the date this entry is about" onChange={(date) => void act(`/api/entries/${entry.id}`, { method: "PATCH", body: { occurred_on: date } })}>
+          <T variant="small" weight="medium" style={{ textDecorationLine: "underline", textDecorationColor: colors.line }}>
+            Change date
+          </T>
+        </DateField>
+      </Row>
+
+      {entry.archived && (
+        <Notice style={{ marginTop: 16 }}>
+          <T>
+            This entry is archived. It is kept, but left out of the timeline and search. <LinkText label="Bring it back" onPress={() => void act(`/api/entries/${entry.id}/unarchive`)} />
+          </T>
+        </Notice>
+      )}
+      {status?.tone === "working" && (
+        <Notice style={{ marginTop: 16 }}>
+          <Working text={`Saved. ${status.text}`} />
+        </Notice>
+      )}
+      {entry.status === "failed" && (
+        <Notice problem style={{ marginTop: 16 }}>
+          <T>
+            {entry.status_detail ?? "Something went wrong while reading this entry."} The original is safely stored.{" "}
+            <LinkText label="Try again" onPress={() => void act(`/api/entries/${entry.id}/reprocess`, { method: "POST", body: {} })} />
+          </T>
+        </Notice>
+      )}
+      {problem && (
+        <Notice problem style={{ marginTop: 16 }}>
+          <T>{problem}</T>
+        </Notice>
+      )}
+
+      <View style={{ marginTop: 8 }}>
+        {entry.inputs.map((input, index) => (
+          <InputBlock
+            key={input.id}
+            input={input}
+            first={index === 0}
+            target={target}
+            scroll={scroll}
+            registerPlayer={(handle) => void (handle ? players.current.set(input.id, handle) : players.current.delete(input.id))}
+            seek={(ms) => players.current.get(input.id)?.seek(ms)}
+            onCorrect={(text) => act(`/api/inputs/${input.id}/transcript`, { method: "PATCH", body: { text } })}
+            onConfirm={() => act(`/api/inputs/${input.id}/transcript/confirm`)}
+          />
+        ))}
+      </View>
+
+      <AddToSession entry={entry} active={focused} />
+
+      <Runs entryId={entry.id} refreshKey={entry.status} />
+
+      <Section>
+        <Row>
+          {!entry.archived && (
+            <Button
+              quiet
+              label="Archive entry"
+              onPress={async () => {
+                if (!(await confirm("Archive this entry? It is kept and can be brought back, but leaves the timeline and search.", "Archive"))) return;
+                await act(`/api/entries/${entry.id}/archive`);
+                router.navigate("/timeline");
+              }}
+            />
+          )}
+          <Button quiet label="Split into moments again" onPress={() => void act(`/api/entries/${entry.id}/reprocess`, { method: "POST", body: { passes: ["segment", "connect"] } })} />
+        </Row>
+      </Section>
+    </Screen>
+  );
+}
+
+interface InputBlockProps {
+  input: EntryInput;
+  first: boolean;
+  target: number | null;
+  scroll: RefObject<ScrollHandle | null>;
+  registerPlayer(handle: PlayerHandle | null): void;
+  seek(ms: number): void;
+  onCorrect(text: string): Promise<void>;
+  onConfirm(): Promise<void>;
+}
+
+function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorrect, onConfirm }: InputBlockProps) {
+  const { colors } = useTheme();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const transcript = input.transcript ?? null;
+  const flagged = transcript?.uncertain ?? [];
+  const playable = input.kind === "audio" || input.kind === "video";
+  const waiting = input.kind === "image" ? "Reading the page" : input.kind === "text" ? "Reading" : "Transcribing";
+
+  async function save() {
+    setSaving(true);
+    await onCorrect(draft);
+    setSaving(false);
+    setEditing(false);
+  }
+
+  const startEditing = () => {
+    setDraft(transcript?.text ?? "");
+    setEditing(true);
+  };
+
+  return (
+    <View accessibilityLabel={INPUT_NAMES[input.kind]} testID="entry-input" style={{ paddingVertical: 24, borderTopWidth: first ? 0 : 1, borderColor: colors.line }}>
+      <Row style={{ marginBottom: 12 }}>
+        <T variant="small" weight="bold">
+          {input.role === "addition" ? `Added ${INPUT_NAMES[input.kind].toLowerCase()}` : INPUT_NAMES[input.kind]}
+        </T>
+        {input.duration_ms ? (
+          <T variant="small" soft>
+            {duration(input.duration_ms)}
+          </T>
+        ) : null}
+        {input.role === "addition" && (
+          <T variant="small" soft>
+            {shortDate(input.added_at)}
+          </T>
+        )}
+        {input.media_url && <LinkText variant="small" label={`Original file${input.byte_size ? `, ${fileSize(input.byte_size)}` : ""}`} onPress={() => void openOriginal(input.id).catch(() => undefined)} />}
+      </Row>
+
+      {input.media_url && <InputMedia input={input} registerPlayer={registerPlayer} />}
+
+      {input.status === "failed" && (
+        <T variant="small" weight="semibold" color={colors.record}>
+          {input.status_detail}
+        </T>
+      )}
+
+      {flagged.length > 0 && !editing && (
+        <Notice style={{ marginBottom: 12 }}>
+          <T variant="small">
+            <Mark>
+              {flagged.length} {flagged.length === 1 ? "word or phrase" : "words or phrases"}
+            </Mark>{" "}
+            {input.kind === "image" ? "were hard to read" : "were hard to hear"}. Fix what's wrong, or confirm it's right, so nothing is learned from a mistake.{" "}
+            <LinkText variant="small" label="Correct the text" onPress={startEditing} /> <LinkText variant="small" label="It's all right" onPress={() => void onConfirm()} />
+          </T>
+        </Notice>
+      )}
+
+      {editing ? (
+        <View style={{ gap: 16 }}>
+          <TextInput accessibilityLabel="Corrected text" multiline autoFocus textAlignVertical="top" value={draft} onChangeText={setDraft} style={[textArea(colors), { minHeight: 224 }]} />
+          <T variant="small" soft>
+            The original stays on record. Saving also marks the flagged words as checked.
+          </T>
+          <Row>
+            <Button label="Save correction" disabled={saving || !draft.trim()} onPress={() => void save()} />
+            <Button quiet label="Cancel" onPress={() => setEditing(false)} />
+          </Row>
+        </View>
+      ) : transcript ? (
+        <>
+          {input.moments && input.moments.length > 0 ? (
+            input.moments.map((moment) => (
+              <MomentBlock key={moment.id} moment={moment} flagged={flagged} isTarget={moment.id === target} scroll={scroll} onSeek={playable && moment.start_ms != null ? () => seek(moment.start_ms!) : undefined} />
+            ))
+          ) : (
+            <T variant="reading" selectable>
+              {markUncertain(transcript.text, 0, flagged)}
+            </T>
+          )}
+          {flagged.length === 0 && <LinkText variant="small" label={input.kind === "text" ? "Edit the text" : "Correct the text"} onPress={startEditing} style={{ marginTop: 12, alignSelf: "flex-start" }} />}
+          {(transcript.versions ?? 1) > 1 && <Versions inputId={input.id} current={transcript} />}
+        </>
+      ) : (
+        input.status !== "failed" && <Working text={waiting} />
+      )}
+    </View>
+  );
+}
+
+function textArea(colors: ReturnType<typeof useTheme>["colors"]) {
+  return {
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderWidth: 1.5,
+    borderColor: colors.ink,
+    borderRadius: 10,
+    backgroundColor: colors.paperRaised,
+    color: colors.ink,
+    fontFamily: fonts.reading,
+    fontSize: size.lead,
+    lineHeight: Math.round(size.lead * 1.62),
+  } as const;
+}
+
+function InputMedia({ input, registerPlayer }: { input: EntryInput; registerPlayer(handle: PlayerHandle | null): void }) {
+  // Audio plays from the seekable copy when there is one.
+  const url = useMediaUrl(input.id, input.kind === "audio" && input.playback_url ? "audio" : undefined);
+  if (!url) return null;
+  if (input.kind === "audio") return <AudioPlayer url={url} ref={registerPlayer} />;
+  if (input.kind === "video") return <VideoPlayer url={url} ref={registerPlayer} />;
+  if (input.kind === "image") return <PageImage url={url} />;
+  return null;
+}
+
+function PageImage({ url }: { url: string }) {
+  const { colors } = useTheme();
+  const [ratio, setRatio] = useState(3 / 4);
+
+  useEffect(() => {
+    let alive = true;
+    Image.getSize(
+      url,
+      (width, height) => alive && width > 0 && height > 0 && setRatio(width / height),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [url]);
+
+  return (
+    <Image
+      testID="page-image"
+      source={{ uri: url }}
+      accessibilityLabel="The photographed page"
+      resizeMode="contain"
+      style={{ width: "100%", aspectRatio: ratio, maxHeight: 520, marginBottom: 16, borderRadius: 8, backgroundColor: colors.paperRaised }}
+    />
+  );
+}
+
+interface MomentProps {
+  moment: Moment;
+  flagged: Uncertain[];
+  isTarget: boolean;
+  scroll: RefObject<ScrollHandle | null>;
+  onSeek?: () => void;
+}
+
+function MomentBlock({ moment, flagged, isTarget, scroll, onSeek }: MomentProps) {
+  const { colors } = useTheme();
+  const block = useRef<ComponentRef<typeof View>>(null);
+
+  // Arriving from search: bring the moment into view.
+  useEffect(() => {
+    if (!isTarget) return;
+    const timer = setTimeout(() => {
+      const scroller = scroll.current as unknown as ComponentRef<typeof View> | null;
+      block.current?.measureInWindow((_x: number, y: number) => {
+        scroller?.measureInWindow((_sx: number, top: number, _w: number, height: number) => scroll.current?.scrollTo({ y: Math.max(0, y - top - height / 3), animated: false }));
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [isTarget, scroll]);
+
+  return (
+    <View ref={block} testID={isTarget ? "moment-target" : "moment"} style={{ flexDirection: "row", gap: 16, paddingVertical: 10 }}>
+      <View style={{ width: 56, paddingTop: 5 }}>
+        {onSeek ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Play from ${duration(moment.start_ms)}`} testID="moment-time" hitSlop={8} onPress={onSeek}>
+            <T variant="small" soft style={{ textDecorationLine: "underline", textDecorationColor: colors.line }}>
+              {duration(moment.start_ms)}
+            </T>
+          </Pressable>
+        ) : (
+          <T variant="small" soft accessibilityElementsHidden importantForAccessibility="no">
+            {moment.start_ms != null ? duration(moment.start_ms) : ""}
+          </T>
+        )}
+      </View>
+      <View style={{ flex: 1, paddingLeft: isTarget ? 12 : 0, borderLeftWidth: isTarget ? 3 : 0, borderColor: colors.ink }}>
+        {moment.label && (
+          <T variant="small" weight="semibold" soft testID="moment-label" style={{ marginBottom: 2 }}>
+            {moment.label}
+          </T>
+        )}
+        <T variant="reading" selectable testID="moment-text">
+          {markUncertain(moment.text, moment.start_char, flagged)}
+        </T>
+      </View>
+    </View>
+  );
+}
+
+/** Wraps the flagged spans that fall inside this stretch of text in highlighter. */
+function markUncertain(text: string, offset: number, flagged: Uncertain[]): ReactNode {
+  const inside = flagged
+    .map((span) => ({ start: Math.max(0, span.start_char - offset), end: Math.min(text.length, span.end_char - offset), reason: span.reason }))
+    .filter((span) => span.end > span.start)
+    .sort((a, b) => a.start - b.start);
+  if (inside.length === 0) return text;
+
+  const pieces: ReactNode[] = [];
+  let cursor = 0;
+  inside.forEach((span, index) => {
+    if (span.start < cursor) return;
+    pieces.push(text.slice(cursor, span.start));
+    pieces.push(
+      <Mark key={index} accessibilityLabel={`${text.slice(span.start, span.end)}, to check: ${span.reason}`}>
+        {text.slice(span.start, span.end)}
+      </Mark>,
+    );
+    cursor = span.end;
+  });
+  pieces.push(text.slice(cursor));
+  return pieces;
+}
+
+function Versions({ inputId, current }: { inputId: number; current: Transcript }) {
+  const { colors } = useTheme();
+  const [versions, setVersions] = useState<Transcript[] | null>(null);
+  const names = { typed: "As you typed it", machine: "Machine reading", user: "Your correction" };
+
+  useEffect(() => setVersions(null), [current.id]);
+
+  return (
+    <View style={{ marginTop: 16 }}>
+      <Disclosure
+        title="Earlier versions of this text"
+        onOpen={() => {
+          if (!versions) void api<TranscriptList>(`/api/inputs/${inputId}/transcripts`).then((data) => setVersions(data.transcripts));
+        }}
+      >
+        {versions
+          ?.filter((version) => version.id !== current.id)
+          .reverse()
+          .map((version) => (
+            <View key={version.id} testID="version" style={{ paddingVertical: 12, marginTop: 12, borderTopWidth: 1, borderStyle: "dashed", borderColor: colors.line }}>
+              <T variant="small" soft>
+                {names[version.source]}, {new Date(version.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+              </T>
+              <T variant="readingSmall" selectable style={{ fontSize: 16, lineHeight: 26 }}>
+                {version.text}
+              </T>
+            </View>
+          ))}
+      </Disclosure>
+    </View>
+  );
+}
+
+function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
+  const { colors } = useTheme();
+  const [mode, setMode] = useState<"closed" | "note">("closed");
+  const [note, setNote] = useState("");
+  const [recording, setRecording] = useState<Recording | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [problem, setProblem] = useState<string | null>(null);
+  const pending = useOutbox().filter((item) => item.entryId === entry.id && item.state !== "recording");
+  const recordable = useMemo(canRecord, []);
+  const base = { kind: entry.kind, origin: entry.origin, occurredOn: entry.occurred_on, entryId: entry.id };
+
+  useEffect(() => {
+    if (!recording) return;
+    const timer = setInterval(() => setElapsed(Date.now() - recording.startedAt), 250);
+    void recording.interrupted.then(() => setRecording((current) => (current === recording ? null : current)));
+    return () => {
+      clearInterval(timer);
+      // Stopping here also covers leaving the screen: the note is saved, not lost.
+      void recording.stop();
+    };
+  }, [recording]);
+
+  useEffect(() => {
+    if (!active) setRecording(null);
+  }, [active]);
+
+  async function addNote() {
+    if (!note.trim()) return;
+    await enqueue({ ...base, id: newId() }, [{ kind: "text", text: note.trim() }]);
+    setNote("");
+    setMode("closed");
+  }
+
+  async function addFile() {
+    const [file] = await pickAddition();
+    if (!file) return;
+    const kind = kindOf(file);
+    if (!kind || kind === "text") return setProblem("Only recordings, videos and photos can be added.");
+    setProblem(null);
+    await enqueue({ ...base, id: newId() }, [{ kind, mime: file.mime, name: file.name, blob: file.blob, uri: file.uri, durationMs: file.durationMs }]);
+  }
+
+  async function toggleRecording() {
+    if (recording) return setRecording(null); // the effect cleanup stops and sends it
+    try {
+      setProblem(null);
+      setElapsed(0);
+      setRecording(await startRecording({ video: false, entryId: entry.id, occurredOn: entry.occurred_on }));
+    } catch {
+      setProblem("Couldn't start the microphone. Check that Second Self is allowed to use it.");
+    }
+  }
+
+  return (
+    <Section title="Add to this session">
+      <T variant="small" soft style={{ marginBottom: 14 }}>
+        Anything you add is read together with the original, as context.
+      </T>
+      {mode === "note" ? (
+        <View style={{ gap: 16 }}>
+          <TextInput accessibilityLabel="Note" placeholder="Add a note" placeholderTextColor={colors.inkSoft} multiline autoFocus textAlignVertical="top" value={note} onChangeText={setNote} style={[textArea(colors), { minHeight: 128 }]} />
+          <Row>
+            <Button label="Add note" disabled={!note.trim()} onPress={() => void addNote()} />
+            <Button quiet label="Cancel" onPress={() => setMode("closed")} />
+          </Row>
+        </View>
+      ) : (
+        <Row>
+          <Button quiet label="Write a note" disabled={!!recording} onPress={() => setMode("note")} />
+          {recordable && <Button quiet label={recording ? `Stop and add, ${duration(elapsed)}` : "Record a voice note"} onPress={() => void toggleRecording()} />}
+          <Button quiet label="Add a file" disabled={!!recording} onPress={() => void addFile()} />
+        </Row>
+      )}
+      {pending.map((item) => (
+        <T key={item.id} variant="small" soft style={{ marginTop: 12 }}>
+          {item.state === "failed" ? `Not added: ${item.error}` : item.state === "sending" ? "Adding" : "Waiting on this device. It will be added when the journal can be reached."}
+        </T>
+      ))}
+      {problem && (
+        <Notice problem style={{ marginTop: 12 }}>
+          <T variant="small">{problem}</T>
+        </Notice>
+      )}
+    </Section>
+  );
+}
+
+function Runs({ entryId, refreshKey }: { entryId: number; refreshKey: string }) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  const [runs, setRuns] = useState<PipelineRun[] | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    void api<RunList>(`/api/entries/${entryId}/runs`)
+      .then((data) => setRuns(data.runs))
+      .catch(() => undefined);
+  }, [open, entryId, refreshKey]);
+
+  const names: Record<string, string> = { normalize: "Turn into text", segment: "Split into moments", connect: "Prepare for search" };
+  const outcomes: Record<PipelineRun["status"], string> = { succeeded: "Done", skipped: "Skipped", failed: "Failed", running: "Running" };
+
+  return (
+    <Disclosure title="What the AI did with this entry" onOpen={() => setOpen(true)}>
+      {runs?.map((run) => (
+        <View key={run.id} testID="run" style={{ paddingVertical: 12, marginTop: 12, borderTopWidth: 1, borderStyle: "dashed", borderColor: colors.line }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 16 }}>
+            <T weight="bold">{names[run.pass] ?? run.pass}</T>
+            <T variant="small" soft={run.status !== "failed"} color={run.status === "failed" ? colors.record : undefined}>
+              {outcomes[run.status]}
+            </T>
+          </View>
+          <T variant="small" soft testID="run-detail">
+            Rules {run.rule_version}
+            {run.model ? `, model ${run.model}` : ", no model used"}
+            {run.duration_ms != null ? `, ${(run.duration_ms / 1000).toFixed(1)}s` : ""}
+            {run.cost_usd != null ? `, $${run.cost_usd.toFixed(4)}` : ""}
+            {run.trigger !== "upload" ? `, after a ${run.trigger === "rerun" ? "re-run" : run.trigger}` : ""}
+          </T>
+          {run.error && (
+            <T variant="small" weight="semibold" color={colors.record}>
+              {run.error}
+            </T>
+          )}
+          <Disclosure small title="Full input and output">
+            <ScrollView nestedScrollEnabled style={{ maxHeight: 288, marginTop: 8, borderRadius: 8, backgroundColor: colors.paperRaised }} contentContainerStyle={{ padding: 12 }}>
+              <T selectable style={{ fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }), fontSize: 12, lineHeight: 18 }}>
+                {JSON.stringify({ input: run.input, output: run.output, usage: run.usage }, null, 2)}
+              </T>
+            </ScrollView>
+          </Disclosure>
+        </View>
+      ))}
+    </Disclosure>
+  );
+}
