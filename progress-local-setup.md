@@ -260,3 +260,4 @@ Natan asked the cloud session to try three things it had listed as not verified 
 - Cleanup: server stopped, database second_self_plandates dropped. The check script was a one-off in the session scratchpad, not committed.
 - Setup notes: this checkout had no node_modules (npm ci done); the 5432 server is still Postgres 14 without pgvector, so use PGHOST=/tmp PGPORT=5433.
 - Not verified: other models; one run only (model output varies between runs); a handwritten page through vision with these dates.
+- Saved the check as apps/app/e2e/plan-dates-live.cjs (header has the commands; reads plan-dates.json beside it, honours SETUP_TOKEN). node --check ok; the fixture test still passes ("Tests 1 passed | 46 skipped"). Not rerun live after the move (it would be another paid call).

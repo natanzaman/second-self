@@ -1,7 +1,7 @@
 {
   "_comment": [
-    "For a manual live check of extract@2 and propose@2 with a real model; no script reads it except",
-    "apps/api/test/extraction.test.ts, which runs it through the pipeline with the fake model.",
+    "For a manual live check of extract@2 and propose@2 with a real model (plan-dates-live.cjs runs it; see its header);",
+    "apps/api/test/extraction.test.ts also runs it through the pipeline with the fake model.",
     "Two plans whose dates went wrong on a back-dated handwritten page under extract@1 / propose@1.",
     "Steps: 1. Start the API with a real language model (AI_LLM=claude:claude-opus-5-5) and sign in.",
     "2. Fill {birthday} in the second line with the entry date plus birthday_days_after_entry days, written like '12 December'.",
