@@ -83,7 +83,7 @@ export function rulebookLabel(rulebook: Pick<Rulebook, "pass" | "version">): str
   return `${rulebook.pass}@${rulebook.version}`;
 }
 
-export function param<T>(rulebook: Rulebook, key: string, fallback: T): T {
+export function param<T>(rulebook: Pick<Rulebook, "params">, key: string, fallback: T): T {
   const value = rulebook.params[key];
   return value === undefined || value === null ? fallback : (value as T);
 }

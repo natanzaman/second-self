@@ -9,6 +9,7 @@ export default defineConfig({
     migrate: "src/cli/migrate.ts",
     "rulebooks-sync": "src/cli/rulebooks-sync.ts",
     "pipeline-rerun": "src/cli/pipeline-rerun.ts",
+    "speech-compare": "src/cli/speech-compare.ts",
   },
   format: "esm",
   target: "node22",

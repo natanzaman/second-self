@@ -107,13 +107,13 @@ export function pipelineHandlers(): Record<string, JobHandler> {
 
 const contextOf = (job: ChainJob): PassContext => ({ trigger: job.trigger, versions: job.versions });
 
-async function normalizeJob(job: ChainJob): Promise<void> {
+async function normalizeJob(job: ChainJob, meta: JobMeta): Promise<void> {
   if (job.index === 0) await setStatus(job.entryId, "processing");
 
   const asset = await db().selectFrom("assets").selectAll().where("id", "=", job.assetIds[job.index]!).executeTakeFirst();
   if (asset && (await needsNormalize(asset, job.force))) {
     try {
-      await normalize(asset, contextOf(job));
+      await normalize(asset, { ...contextOf(job), signal: meta.signal });
     } catch (error) {
       // This input could not be read. The others still can; the entry reports it at the end.
       if (!isInputFailure(error)) throw error;

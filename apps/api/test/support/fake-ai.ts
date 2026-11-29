@@ -1,4 +1,6 @@
-import { TransientError, type Completion, type Embeddings, type Reading, type SpeechSegment, type Transcription } from "../../src/ai";
+import { TransientError, type Completion, type Embeddings, type Reading, type SpeechSegment, type SpokenWord, type TranscribeOptions, type Transcription } from "../../src/ai";
+import { paragraphSegments } from "../../src/ai/providers/speech";
+import { durationMs } from "../../src/media";
 
 // Deterministic stand-ins for hosted models.
 
@@ -19,6 +21,51 @@ export class FakeSpeech {
       provider: this.provider,
       model: this.model,
       usage: { audio_seconds: 4.0 },
+      cost_usd: 0.0004,
+      raw: { ok: true },
+    };
+  }
+}
+
+/**
+ * A speech service of the dedicated kind: one request per recording, every
+ * word with its own times and confidence, and paragraph breaks. It records the
+ * files it was handed (and how long each was), so a test can see whether a
+ * recording arrived whole or in chunks. Its segments are built the way the
+ * real providers build them (one per paragraph, rated by its weakest word),
+ * unless a test hands it others.
+ */
+export class FakeWordSpeech {
+  readonly model = "fake-words";
+  files: { path: string; duration_ms: number | null }[] = [];
+  options: TranscribeOptions[] = [];
+
+  constructor(
+    private words: SpokenWord[],
+    private paragraphStarts: number[] = [0],
+    readonly provider = "fake",
+    readonly wholeFiles = true,
+    private segments?: SpeechSegment[],
+  ) {}
+
+  get calls(): number {
+    return this.files.length;
+  }
+
+  async transcribe(file: string, options: TranscribeOptions = {}): Promise<Transcription> {
+    this.files.push({ path: file, duration_ms: await durationMs(file) });
+    this.options.push(options);
+    const text = this.words.map((word) => word.text).join(" ");
+    return {
+      text,
+      words: structuredClone(this.words),
+      paragraph_starts: [...this.paragraphStarts],
+      segments: structuredClone(this.segments ?? paragraphSegments(this.words, this.paragraphStarts)),
+      language: "en",
+      duration_ms: this.words.at(-1)?.end_ms ?? 0,
+      provider: this.provider,
+      model: this.model,
+      usage: { audio_seconds: 7 },
       cost_usd: 0.0004,
       raw: { ok: true },
     };

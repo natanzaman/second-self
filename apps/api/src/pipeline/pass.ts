@@ -10,6 +10,8 @@ export interface PassContext {
   trigger: RunTrigger;
   /** Rulebook versions to use instead of the active ones, per pass. */
   versions: Partial<Record<PassName, number>>;
+  /** The job's stop signal: aborted when the queue has given up on this attempt. */
+  signal?: AbortSignal;
 }
 
 export interface Outcome {
