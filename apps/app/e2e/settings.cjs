@@ -78,6 +78,8 @@ function check(what, ok, detail = "") {
   const facts = await live('[data-testid="fact"]').allInnerTexts();
   const line = facts.find((fact) => fact.startsWith("Finding people and plans"));
   check("a pass with its own model has its own line, in plain words", !!line && /gpt-5\.4-mini \(openai\)/.test(line), JSON.stringify(line));
+  const main = facts.find((fact) => fact.startsWith("Splitting into moments, finding people and plans")) ?? "";
+  check("the main line speaks only of passes with no model of their own", /None\. Moments are split by simple rules\./.test(main) && !/Nothing is read out of entries/.test(main) && !/nothing is suggested/i.test(main), JSON.stringify(main));
   check("passes on the main model are not listed again", !facts.some((fact) => /^(Splitting into moments|Writing summary sheets)\n/.test(fact)), JSON.stringify(facts.filter((f) => !/^(Entries|Moments|People|Interests|Open tasks)/.test(f))));
 
   // --- reminders: the defaults ---
@@ -93,6 +95,13 @@ function check(what, ok, detail = "") {
   await page.getByRole("button", { name: "Nudge again after: sooner" }).click();
   check("one step sooner is 45 minutes", (await value("Nudge again after")) === "45 minutes");
   await saved({ nudge_minutes: 45, max_nudges: 3 }).then(() => check("saved without a save button", true), () => check("saved without a save button", false, JSON.stringify(reminders())));
+  // Stepping away and back to the default stores "use the default", not a copy of it.
+  await page.getByRole("button", { name: "Nudge again after: later" }).click();
+  await saved({ nudge_minutes: 60, max_nudges: 3 });
+  const back60 = await reminders();
+  check("away and back to the default is the default again, not the owner's own 60", back60.nudge_minutes_set === false, JSON.stringify(back60));
+  check("and says so, with no way back offered", (await page.getByText("These are the journal's defaults.").isVisible()) && (await page.getByRole("button", { name: /^Back to the default/ }).count()) === 0);
+  await page.getByRole("button", { name: "Nudge again after: sooner" }).click();
   for (let i = 0; i < 4; i += 1) await page.getByRole("button", { name: "Nudge again after: later" }).click();
   check("hours are shown as hours", (await value("Nudge again after")) === "3 hours", await value("Nudge again after"));
   await page.getByRole("button", { name: "Nudge again after: sooner" }).click();
@@ -111,7 +120,7 @@ function check(what, ok, detail = "") {
   await shot("settings-02-changed-phone");
 
   // --- back to the default ---
-  const back = page.getByRole("link", { name: "Back to the default: 1 hour, 3 notifications" });
+  const back = page.getByRole("button", { name: "Back to the default: 1 hour, 3 notifications" });
   check("a way back to the default is offered", await back.isVisible());
   await back.click();
   await saved({ nudge_minutes: 60, max_nudges: 3 }).then(() => check("back to the default is saved", true), () => check("back to the default is saved", false));
@@ -130,6 +139,23 @@ function check(what, ok, detail = "") {
   await page.getByRole("button", { name: "Stop after: more" }).click();
   await saved({ nudge_minutes: 60, max_nudges: 4 }).then(() => check("works again once the server answers, and the notice goes", true), () => check("works again once the server answers", false));
   check("the notice is gone", (await live('[data-testid="reminder-notice"]').count()) === 0);
+
+  // --- a reload that answers after a change does not undo it on screen ---
+  await page.route("**/api/session", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    // Answered by the server now, handed to the page late: the answer is from before the change.
+    const response = await route.fetch();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  await page.getByRole("link", { name: "Back to capture" }).click();
+  await page.getByRole("link", { name: "Settings" }).click(); // coming back reloads the settings, slowly
+  await page.getByRole("button", { name: "Stop after: more" }).click();
+  check("the change shows at once", (await value("Stop after")) === "5 notifications", await value("Stop after"));
+  await page.waitForTimeout(2500);
+  check("and the slow reload that started before it does not put the old value back", (await value("Stop after")) === "5 notifications", await value("Stop after"));
+  await page.unroute("**/api/session");
+  await saved({ nudge_minutes: 60, max_nudges: 5 }).then(() => check("and it is saved", true), () => check("and it is saved", false));
 
   // --- wide screen ---
   await page.setViewportSize({ width: 1280, height: 900 });

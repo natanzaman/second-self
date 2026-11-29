@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { readFileSync } from "node:fs";
 import { cost } from "../prices";
-import { AiError, Refused, TransientError, type Accounting, type Completion, type Reading } from "../types";
+import { AiError, NotConfigured, Refused, TransientError, type Accounting, type Completion, type Reading } from "../types";
 import { READING_SCHEMA } from "../schemas";
 
 // Claude through the official Anthropic SDK: reads handwriting and returns
@@ -21,12 +21,40 @@ export function claudeKey(): string | undefined {
   return process.env.SECOND_SELF_ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY || undefined;
 }
 
+/** Anthropic's API, unless the app's own SECOND_SELF_ANTHROPIC_BASE_URL says otherwise (the tests' stand-in). */
+export function claudeBaseUrl(): string {
+  return process.env.SECOND_SELF_ANTHROPIC_BASE_URL || "https://api.anthropic.com";
+}
+
+const silent = { error() {}, warn() {}, info() {}, debug() {} };
+
 export class ClaudeProvider {
   readonly provider = "claude";
   private client: Anthropic;
 
+  /**
+   * Everything the client needs is given here, so nothing from a surrounding
+   * Claude Code shell takes effect: not its base URL, auth token, profile or
+   * custom headers, and no SDK logging or tracing (request bodies are journal text).
+   */
   constructor(readonly model: string) {
-    this.client = new Anthropic({ apiKey: claudeKey() ?? null });
+    const key = claudeKey();
+    if (!key) throw new NotConfigured("No Claude key is set. Set SECOND_SELF_ANTHROPIC_API_KEY (or ANTHROPIC_API_KEY).");
+    // The SDK merges ANTHROPIC_CUSTOM_HEADERS into whatever headers it is given,
+    // after the key: each name found there is removed again, and the key restated.
+    const shellHeaders: Record<string, string | null> = {};
+    for (const line of (process.env.ANTHROPIC_CUSTOM_HEADERS ?? "").split("\n")) {
+      const name = line.slice(0, Math.max(line.indexOf(":"), 0)).trim();
+      if (name) shellHeaders[name] = null;
+    }
+    this.client = new Anthropic({
+      apiKey: key, // a key given in code means the SDK reads no other credential, token or profile
+      baseURL: claudeBaseUrl(),
+      defaultHeaders: { ...shellHeaders, "X-Api-Key": key },
+      logLevel: "off",
+      logger: silent,
+      openTelemetry: false,
+    });
   }
 
   async readHandwriting(file: string, options: { instructions: string; contentType?: string }): Promise<Reading> {

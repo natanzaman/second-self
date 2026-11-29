@@ -1,16 +1,27 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { NotConfigured, ai } from "../src/ai";
 import { resetConfig } from "../src/config";
 import { addDays, dayIn } from "../src/domain/when";
-import { RoutedLlm, extracting, item, mention } from "./support/fake-extraction";
+import { db } from "../src/db";
+import { RoutedLlm, deciding, extracting, item, matching, mention } from "./support/fake-extraction";
 import { client, createOwner, process as processEntry, runsOf, textEntry } from "./support/helpers";
 
 // One language model serves every pass unless a pass is given its own:
 // AI_LLM_SEGMENT, AI_LLM_EXTRACT, AI_LLM_RESOLVE, AI_LLM_SUMMARY, AI_LLM_PROPOSE.
 
 const TODAY = dayIn("UTC");
-const KEYS = ["AI_LLM", "AI_LLM_SEGMENT", "AI_LLM_EXTRACT", "AI_LLM_RESOLVE", "AI_LLM_SUMMARY", "AI_LLM_PROPOSE", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "NODE_ENV"];
+const MODEL_KEYS = [
+  "AI_LLM", "AI_LLM_SEGMENT", "AI_LLM_EXTRACT", "AI_LLM_RESOLVE", "AI_LLM_SUMMARY", "AI_LLM_PROPOSE",
+  "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "SECOND_SELF_ANTHROPIC_API_KEY", "GEMINI_API_KEY",
+];
+const KEYS = [...MODEL_KEYS, "NODE_ENV"];
 const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
+
+// Whatever the shell holds (the owner's own key included), each test starts from none of it.
+beforeEach(() => {
+  for (const key of MODEL_KEYS) delete process.env[key];
+  resetConfig();
+});
 
 afterEach(() => {
   for (const key of KEYS) {
@@ -113,6 +124,31 @@ describe("the pipeline asks each pass's own model", () => {
     expect((await runsOf(entry, "extract")).map((run) => [run.status, run.provider, run.model])).toEqual([["succeeded", "fake", "fake-reader"]]);
     const sheets = (await runsOf(entry, "connect")).filter((run) => (run.input as { step: string }).step === "summaries");
     expect(sheets.map((run) => [run.status, run.model])).toEqual([["succeeded", "fake-writer"]]);
+  });
+
+  test("resolve and propose answer from their own models, and the runs record which", async () => {
+    const main = new RoutedLlm();
+    main.handlers.extraction = extracting({
+      Coffee: { mentions: [mention("Dana Levi", "person", { name: "Dana Levi" })] },
+      "was late": { mentions: [mention("Dana", "person", { name: "Dana", quote: "Dana was late again." })] },
+      "Sent the landlord": { items: [item("accomplishment", "Sent the landlord the email", "Sent the landlord that email", { tense: "past" })] },
+    });
+    const matcher = new RoutedLlm({}, "fake-matcher");
+    const judge = new RoutedLlm({ resolution: deciding({ decision: "same" }) }, "fake-judge");
+    const closer = new RoutedLlm({ done_match: matching({ "": [{ target: (input) => input.match(/^(task:\d+)/m)![1]! }] }) }, "fake-closer");
+    const fakes = { llm: main, llm_by_pass: { resolve: judge, propose: closer, summary: matcher } };
+
+    await ai.with(fakes, async () => processEntry(await textEntry("Coffee with Dana Levi.", addDays(TODAY, -1))));
+    const second = await ai.with(fakes, async () => processEntry(await textEntry("Dana was late again.", TODAY)));
+    expect(judge.count("resolution")).toBe(1);
+    expect((await runsOf(second, "resolve")).map((run) => [run.status, run.model])).toEqual([["succeeded", "fake-judge"]]);
+
+    await db().insertInto("tasks").values({ title: "Email the landlord", due_on: TODAY }).execute();
+    const evening = await ai.with(fakes, async () => processEntry(await textEntry("Sent the landlord that email.", TODAY)));
+    expect(closer.count("done_match")).toBe(1);
+    expect((await runsOf(evening, "propose")).map((run) => [run.status, run.model])).toEqual([["succeeded", "fake-closer"]]);
+    expect((await db().selectFrom("tasks").select("status").executeTakeFirstOrThrow()).status).toBe("done");
+    expect([main.count("resolution"), main.count("done_match"), main.count("summaries")]).toEqual([0, 0, 0]);
   });
 
   test("none for one pass is no model for that pass only: segment falls back to the rules, extract is skipped", async () => {

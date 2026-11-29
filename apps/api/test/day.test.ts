@@ -215,7 +215,8 @@ describe("the day", () => {
 
     const unreal = await api.patch("/api/account", { time_zone: "Mars/Olympus_Mons" });
     expect([unreal.status, unreal.json.message]).toEqual([422, "That is not a time zone."]);
-    expect((await api.patch("/api/account", {})).json.message).toBe("That is not a time zone.");
+    expect((await api.patch("/api/account", {})).json.message).toBe("Nothing to change.");
+    expect((await api.patch("/api/account", { time_zone: "" })).json.message).toBe("That is not a time zone.");
     expect((await api.get("/api/session")).json.user.time_zone).toBe("Asia/Jerusalem");
   });
 

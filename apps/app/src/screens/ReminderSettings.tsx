@@ -1,16 +1,20 @@
 import type { SessionState, UpdateAccountRequest } from "@second-self/shared";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View, type AccessibilityActionEvent } from "react-native";
 import { api, ApiError, loadSession } from "../lib/api";
 import { useTheme } from "../theme";
-import { LinkText } from "../ui/controls";
+import { Button } from "../ui/controls";
 import { Section } from "../ui/Shell";
 import { T } from "../ui/Text";
 
 // How an unanswered reminder nudges: how long it waits before notifying again,
 // and after how many notifications it stops and becomes a check-in. Saved as
 // soon as it changes; the rest of Settings never waits on it.
+//
+// A value the owner sets is theirs, kept even if the server's default changes
+// later. Stepping onto the default value stores "use the default" (null), so
+// a later change of the default reaches it again.
 
 type Reminders = NonNullable<NonNullable<SessionState["user"]>["reminders"]>;
 
@@ -41,6 +45,10 @@ function stepMinutes(current: number, direction: 1 | -1): number {
   return [...MINUTE_STEPS].reverse().find((step) => step < current) ?? current;
 }
 
+/** Whether a value is the owner's own. An older server without the flags: whether it differs from the default. */
+const ownMinutes = (r: Reminders) => r.nudge_minutes_set ?? r.nudge_minutes !== r.nudge_minutes_default;
+const ownCount = (r: Reminders) => r.max_nudges_set ?? r.max_nudges !== r.max_nudges_default;
+
 export function ReminderSettings() {
   const { colors } = useTheme();
   const [shown, setShown] = useState<Reminders | null>(null);
@@ -51,12 +59,15 @@ export function ReminderSettings() {
   /** Changes made while a save is on its way, sent together as soon as it answers. */
   const pending = useRef<UpdateAccountRequest | null>(null);
   const sending = useRef(false);
+  /** Counts changes, so a reload that started before one never overwrites it when it answers late. */
+  const changes = useRef(0);
 
   useFocusEffect(
     useCallback(() => {
+      const startedAt = changes.current;
       void loadSession()
         .then((session) => {
-          if (sending.current) return; // a save is on its way; its answer will say
+          if (sending.current || changes.current !== startedAt) return; // a change was made since; its own answer says
           const reminders = session.user?.reminders ?? null;
           confirmed.current = reminders;
           setShown(reminders);
@@ -69,6 +80,7 @@ export function ReminderSettings() {
   // Each change is sent at once. Saves go one at a time, so the last change
   // made is always the last one the journal stores.
   function save(change: UpdateAccountRequest, next: Reminders) {
+    changes.current += 1;
     setShown(next);
     setNotice(null);
     pending.current = { ...pending.current, ...change };
@@ -102,7 +114,16 @@ export function ReminderSettings() {
     ) : null;
   }
 
-  const atDefault = shown.nudge_minutes === shown.nudge_minutes_default && shown.max_nudges === shown.max_nudges_default;
+  // Landing on the default stores "use the default", not a copy of it.
+  const setMinutes = (minutes: number) => {
+    const isDefault = minutes === shown.nudge_minutes_default;
+    save({ reminder_nudge_minutes: isDefault ? null : minutes }, { ...shown, nudge_minutes: minutes, nudge_minutes_set: !isDefault });
+  };
+  const setCount = (count: number) => {
+    const isDefault = count === shown.max_nudges_default;
+    save({ reminder_max_nudges: isDefault ? null : count }, { ...shown, max_nudges: count, max_nudges_set: !isDefault });
+  };
+  const anyOwn = ownMinutes(shown) || ownCount(shown);
 
   return (
     <Section title="Reminders">
@@ -113,16 +134,16 @@ export function ReminderSettings() {
         <Stepper
           name="Nudge again after"
           value={minutesLabel(shown.nudge_minutes)}
-          less={shown.nudge_minutes > MINUTE_STEPS[0]! ? () => save({ reminder_nudge_minutes: stepMinutes(shown.nudge_minutes, -1) }, { ...shown, nudge_minutes: stepMinutes(shown.nudge_minutes, -1) }) : null}
-          more={shown.nudge_minutes < MINUTE_STEPS[MINUTE_STEPS.length - 1]! ? () => save({ reminder_nudge_minutes: stepMinutes(shown.nudge_minutes, 1) }, { ...shown, nudge_minutes: stepMinutes(shown.nudge_minutes, 1) }) : null}
+          less={shown.nudge_minutes > MINUTE_STEPS[0]! ? () => setMinutes(stepMinutes(shown.nudge_minutes, -1)) : null}
+          more={shown.nudge_minutes < MINUTE_STEPS[MINUTE_STEPS.length - 1]! ? () => setMinutes(stepMinutes(shown.nudge_minutes, 1)) : null}
           lessLabel="Sooner"
           moreLabel="Later"
         />
         <Stepper
           name="Stop after"
           value={countLabel(shown.max_nudges)}
-          less={shown.max_nudges > MIN_NUDGES ? () => save({ reminder_max_nudges: shown.max_nudges - 1 }, { ...shown, max_nudges: shown.max_nudges - 1 }) : null}
-          more={shown.max_nudges < MAX_NUDGES ? () => save({ reminder_max_nudges: shown.max_nudges + 1 }, { ...shown, max_nudges: shown.max_nudges + 1 }) : null}
+          less={shown.max_nudges > MIN_NUDGES ? () => setCount(shown.max_nudges - 1) : null}
+          more={shown.max_nudges < MAX_NUDGES ? () => setCount(shown.max_nudges + 1) : null}
           lessLabel="Fewer"
           moreLabel="More"
         />
@@ -132,19 +153,22 @@ export function ReminderSettings() {
           ? "If the first notification goes unanswered, the reminder stops and becomes a check-in in your inbox."
           : `If the ${ordinal(shown.max_nudges)} notification goes unanswered too, the reminder stops and becomes a check-in in your inbox.`}
       </T>
-      {atDefault ? (
+      {anyOwn ? (
+        <Button
+          quiet
+          label={`Back to the default: ${minutesLabel(shown.nudge_minutes_default)}, ${countLabel(shown.max_nudges_default)}`}
+          onPress={() =>
+            save(
+              { reminder_nudge_minutes: null, reminder_max_nudges: null },
+              { ...shown, nudge_minutes: shown.nudge_minutes_default, max_nudges: shown.max_nudges_default, nudge_minutes_set: false, max_nudges_set: false },
+            )
+          }
+          style={{ marginTop: 12 }}
+        />
+      ) : (
         <T variant="small" soft style={{ marginTop: 8 }}>
           These are the journal's defaults.
         </T>
-      ) : (
-        <LinkText
-          variant="small"
-          label={`Back to the default: ${minutesLabel(shown.nudge_minutes_default)}, ${countLabel(shown.max_nudges_default)}`}
-          onPress={() =>
-            save({ reminder_nudge_minutes: null, reminder_max_nudges: null }, { ...shown, nudge_minutes: shown.nudge_minutes_default, max_nudges: shown.max_nudges_default })
-          }
-          style={{ marginTop: 8, alignSelf: "flex-start" }}
-        />
       )}
       {notice && (
         <T variant="small" weight="semibold" color={colors.record} accessibilityRole="alert" testID="reminder-notice" style={{ marginTop: 8 }}>
@@ -155,11 +179,30 @@ export function ReminderSettings() {
   );
 }
 
-/** A value with a smaller and a bigger step either side, in the same row as the facts above it. */
+/**
+ * A value with a smaller and a bigger step either side, in the same row as the
+ * facts above it. On the phone it is one adjustable control for VoiceOver
+ * (swipe up or down), reading its value in words; in a browser the two buttons
+ * stay separate controls, since a slider may not hold buttons.
+ */
 function Stepper({ name, value, less, more, lessLabel, moreLabel }: { name: string; value: string; less: (() => void) | null; more: (() => void) | null; lessLabel: string; moreLabel: string }) {
+  const native = Platform.OS !== "web";
+  const adjustable = native
+    ? {
+        accessible: true,
+        accessibilityRole: "adjustable" as const,
+        accessibilityLabel: name,
+        accessibilityValue: { text: value },
+        accessibilityActions: [{ name: "increment" as const }, { name: "decrement" as const }],
+        onAccessibilityAction: (event: AccessibilityActionEvent) => {
+          if (event.nativeEvent.actionName === "increment") more?.();
+          if (event.nativeEvent.actionName === "decrement") less?.();
+        },
+      }
+    : {};
   return (
     // Side by side like the facts above where there is room; on a narrow phone the steps wrap under the name.
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 20, rowGap: 6 }}>
+    <View {...adjustable} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 20, rowGap: 6 }}>
       <T soft style={{ width: 150 }}>
         {name}
       </T>

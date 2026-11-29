@@ -65,7 +65,7 @@ const PASS_WHAT: Record<LlmPass, string> = {
   extract: "finding people and plans",
   resolve: "matching names",
   summary: "summary sheets",
-  propose: "suggestions",
+  propose: "marking things done from what you wrote",
 };
 
 let overrides: Overrides = {};

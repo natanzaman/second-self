@@ -39,7 +39,8 @@ recovery codes it shows you.
 
 Without any API keys, typed entries work fully. Voice, film and photographed
 pages are stored safely and wait, marked "Needs another try", until a model is
-configured (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` for search
+configured (`OPENAI_API_KEY`, `SECOND_SELF_ANTHROPIC_API_KEY` for Claude, or
+`ANTHROPIC_API_KEY` where no Claude Code shell uses that name, `GEMINI_API_KEY` for search
 by meaning, or the `AI_*` settings in
 the API's README).
 

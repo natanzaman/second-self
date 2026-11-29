@@ -87,9 +87,13 @@ export function localDatabaseUrl(
   return `${match[1]}://${user}@/${match[2]}?host=${socketFolder}`;
 }
 
-function positive(value: string | undefined, fallback: number): number {
+
+/** Unset (or empty) is the fallback; anything else must be a whole number in range, or the server refuses to start. */
+function wholeInRange(name: string, value: string | undefined, fallback: number, min: number, max: number): number {
+  if (value === undefined || value.trim() === "") return fallback;
   const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : fallback;
+  if (!Number.isInteger(number) || number < min || number > max) throw new Error(`${name} must be a whole number from ${min} to ${max}.`);
+  return number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -135,8 +139,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     sessionDays: 30,
     reminders: {
-      nudgeAfterMinutes: positive(env.REMINDER_NUDGE_MINUTES, 60),
-      maxNudges: positive(env.REMINDER_MAX_NUDGES, 3),
+      // The same ranges the owner can choose from in the app, so the app never steps from a value the server would refuse.
+      nudgeAfterMinutes: wholeInRange("REMINDER_NUDGE_MINUTES", env.REMINDER_NUDGE_MINUTES, 60, 5, 1440),
+      maxNudges: wholeInRange("REMINDER_MAX_NUDGES", env.REMINDER_MAX_NUDGES, 3, 1, 10),
     },
     push: {
       web:

@@ -364,8 +364,10 @@ export const updateAccountRequest = z
     reminder_nudge_minutes: z.number().int().min(5).max(1440).nullable().optional(),
     reminder_max_nudges: z.number().int().min(1).max(10).nullable().optional(),
   })
-  // An empty request is read as a missing time zone, which is what it was before the other fields existed.
-  .refine((body) => body.time_zone !== undefined || body.reminder_nudge_minutes !== undefined || body.reminder_max_nudges !== undefined, { path: ["time_zone"] });
+  .refine((body) => body.time_zone !== undefined || body.reminder_nudge_minutes !== undefined || body.reminder_max_nudges !== undefined, {
+    path: ["account"],
+    message: "Nothing to change.",
+  });
 export type UpdateAccountRequest = z.input<typeof updateAccountRequest>;
 
 /**

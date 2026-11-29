@@ -147,6 +147,8 @@ function reminderSettings(user: User): NonNullable<NonNullable<SessionState["use
     max_nudges: effective.maxNudges,
     nudge_minutes_default: defaults.nudgeAfterMinutes,
     max_nudges_default: defaults.maxNudges,
+    nudge_minutes_set: user.reminder_nudge_minutes !== null,
+    max_nudges_set: user.reminder_max_nudges !== null,
   };
 }
 

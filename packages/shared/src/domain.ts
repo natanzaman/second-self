@@ -45,7 +45,7 @@ export type AiCapability = (typeof AI_CAPABILITIES)[number];
 /**
  * The passes that ask a language model, each of which may have its own
  * (AI_LLM_SEGMENT, ...). "summary" is connect's summary sheets; "propose"
- * covers both of propose's uses.
+ * is propose's one model call, the evening done-match (proposing itself is rules).
  */
 export const LLM_PASSES = ["segment", "extract", "resolve", "summary", "propose"] as const;
 export type LlmPass = (typeof LLM_PASSES)[number];
@@ -212,8 +212,19 @@ export interface SessionState {
     email: string;
     recovery_codes_left: number;
     time_zone?: string;
-    /** How unanswered reminders nudge: the values in effect, and the server's defaults they fall back to. */
-    reminders?: { nudge_minutes: number; max_nudges: number; nudge_minutes_default: number; max_nudges_default: number };
+    /**
+     * How unanswered reminders nudge: the values in effect, the server's
+     * defaults, and whether each is the owner's own (`_set`) rather than the
+     * default, even when equal to it. `_set` is optional so an older server still satisfies the type.
+     */
+    reminders?: {
+      nudge_minutes: number;
+      max_nudges: number;
+      nudge_minutes_default: number;
+      max_nudges_default: number;
+      nudge_minutes_set?: boolean;
+      max_nudges_set?: boolean;
+    };
   } | null;
   /** Required in the X-CSRF-Token header on changes made with the session cookie. */
   csrf_token: string;
