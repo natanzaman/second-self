@@ -1,4 +1,5 @@
-import { TransientError, type Completion, type Embeddings, type Reading, type SpeechSegment, type Transcription } from "../../src/ai";
+import { TransientError, type Completion, type Embeddings, type Reading, type SpeechSegment, type SpokenWord, type Transcription } from "../../src/ai";
+import { durationMs } from "../../src/media";
 
 // Deterministic stand-ins for hosted models.
 
@@ -19,6 +20,47 @@ export class FakeSpeech {
       provider: this.provider,
       model: this.model,
       usage: { audio_seconds: 4.0 },
+      cost_usd: 0.0004,
+      raw: { ok: true },
+    };
+  }
+}
+
+/**
+ * A speech service of the dedicated kind: one request per recording, every
+ * word with its own times and confidence, and paragraph breaks. It records the
+ * files it was handed (and how long each was), so a test can see whether a
+ * recording arrived whole or in chunks.
+ */
+export class FakeWordSpeech {
+  readonly model = "fake-words";
+  files: { path: string; duration_ms: number | null }[] = [];
+
+  constructor(
+    private words: SpokenWord[],
+    private paragraphStarts: number[] = [0],
+    readonly provider = "fake",
+    readonly wholeFiles = true,
+    private segments?: SpeechSegment[],
+  ) {}
+
+  get calls(): number {
+    return this.files.length;
+  }
+
+  async transcribe(file: string): Promise<Transcription> {
+    this.files.push({ path: file, duration_ms: await durationMs(file) });
+    const text = this.words.map((word) => word.text).join(" ");
+    return {
+      text,
+      words: structuredClone(this.words),
+      paragraph_starts: [...this.paragraphStarts],
+      segments: structuredClone(this.segments ?? [{ text, start_ms: this.words[0]?.start_ms, end_ms: this.words.at(-1)?.end_ms, words: this.words }]),
+      language: "en",
+      duration_ms: this.words.at(-1)?.end_ms ?? 0,
+      provider: this.provider,
+      model: this.model,
+      usage: { audio_seconds: 7 },
       cost_usd: 0.0004,
       raw: { ok: true },
     };

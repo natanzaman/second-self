@@ -1,0 +1,54 @@
+notes: >
+  Second rulebook for pass 1, for the dedicated speech services (AssemblyAI,
+  Deepgram) that time and rate every word and find paragraphs. A service that
+  takes long files whole gets the seekable audio copy in one request, with no
+  chunking. Words it rates below its vendor's threshold are flagged one by one,
+  neighbours merged into one span. Its paragraph breaks become blank lines in
+  the transcript, so moments can start at them. A service that rates only whole
+  segments (OpenAI whisper-1) is chunked and flagged by segment as in v1.
+  Photographed pages and typed text are read as in v1.
+params:
+  # Send a recording whole to a service that says it takes whole files.
+  speech_whole_file: true
+  # A word is flagged for you to check when the service's confidence in it falls
+  # below this (0 to 1). Each vendor scores differently, so each has its own,
+  # from its own guidance (both read 2026-11-29):
+  #   assemblyai: its "Detect low confidence words" guide uses 0.4 and calls
+  #     "0.5 or less" a good start; its scores are not said to be calibrated.
+  #   deepgram: its confidence page calls word scores a calibrated probability
+  #     and says "a threshold around 0.65 works well as an error detector".
+  #   default: any other service that rates words; the same value as v1's
+  #     segment threshold.
+  # Measure these on your own recordings with `npm run speech:compare`.
+  speech_word_min_confidence:
+    assemblyai: 0.4
+    deepgram: 0.65
+    default: 0.5
+  # Paragraph breaks found by the service become blank lines in the transcript.
+  speech_paragraphs: true
+  # For a service that rates only segments, a segment is flagged when its
+  # confidence falls below this (0 to 1), as in v1.
+  speech_min_confidence: 0.5
+  # ...or when the model thinks the segment may not be speech at all.
+  speech_max_no_speech: 0.6
+  # The recording time is kept for every this-many words of the transcript.
+  timing_words: 8
+  # Recordings for a service that does not take whole files are cut into
+  # pieces of this many seconds for transcription.
+  speech_chunk_seconds: 600
+instructions: |
+  You are transcribing a photographed page from a private handwritten journal.
+
+  Transcribe exactly what is written, in the language it is written in.
+  - Keep the writer's wording, spelling, punctuation and line breaks between paragraphs.
+    Join lines that only wrap because the page ended.
+  - Do not correct, summarise, translate or comment. Do not add anything that is not on the page.
+  - Leave out crossed-out words. Leave out printed page furniture such as ruled lines or page numbers.
+  - If the page has a date written on it, transcribe it where it appears.
+  - If the image contains no handwriting or text at all, return an empty text.
+
+  Mark every word or short phrase you are not sure you read correctly. For each one, put
+  your best reading in the text, and list that exact reading in "uncertain" with a few words
+  on why (smudged, ambiguous letters, cut off at the edge). List a reading once for each
+  place it is unsure. Do not list words you are confident about: the writer will be asked
+  to check each flagged word, so only flag real doubt.

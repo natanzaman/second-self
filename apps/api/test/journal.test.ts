@@ -284,7 +284,7 @@ describe("the journal over HTTP", () => {
     expect(exported.inputs[0].transcripts.map((t: { text: string }) => t.text)).toEqual(["Spoken words.", "Spoken words, corrected."]);
     expect(exported.pipeline_runs.some((run: { pass: string }) => run.pass === "normalize")).toBe(true);
     expect(journal.rulebooks.map((rulebook: { pass: string; version: number }) => `${rulebook.pass}@${rulebook.version}`).sort()).toEqual([
-      "connect@1", "connect@2", "extract@1", "normalize@1", "propose@1", "resolve@1", "segment@1",
+      "connect@1", "connect@2", "extract@1", "normalize@1", "normalize@2", "propose@1", "resolve@1", "segment@1",
     ]);
   });
 
