@@ -46,7 +46,7 @@ beforeEach(async () => {
     incoming.on("end", () => {
       requests.push({ url: incoming.url!, headers: incoming.headers });
       const { status = 200, body } = respond();
-      outgoing.writeHead(status, { "content-type": "application/json", "x-should-retry": "false" }).end(JSON.stringify(body));
+      outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -108,6 +108,21 @@ describe("Claude workspace", () => {
     expect(JSON.stringify(requests.map((request) => request.headers))).not.toMatch(/from_the_shell|custom_header|custom_lower/);
   });
 
+  test("the app's workspace and key survive shell header lines in any order and letter case", async () => {
+    process.env.SECOND_SELF_ANTHROPIC_WORKSPACE_ID = "wrkspc_the_app";
+    for (const lines of [
+      "anthropic-workspace-id: a\nAnthropic-Workspace-Id: b",
+      "anthropic-workspace-id: a\nANTHROPIC-WORKSPACE-ID: b",
+      "x-api-key: shell-key\nX-API-KEY: shell-key-2",
+    ]) {
+      requests = [];
+      process.env.ANTHROPIC_CUSTOM_HEADERS = lines;
+      await askLanguage();
+      expect(requests[0]!.headers["anthropic-workspace-id"], lines).toBe("wrkspc_the_app");
+      expect(requests[0]!.headers["x-api-key"], lines).toBe("test-key");
+    }
+  });
+
   test("a value that cannot be a header is a configuration error naming the variable, and nothing is sent", async () => {
     for (const bad of ["wrkspc one", "wrkspc_\u0001", "wrkspc_é", "w".repeat(201), "wrkspc\tx"]) {
       process.env.SECOND_SELF_ANTHROPIC_WORKSPACE_ID = bad;
@@ -128,6 +143,19 @@ describe("Claude workspace", () => {
     expect(error.message).toMatch(/SECOND_SELF_ANTHROPIC_WORKSPACE_ID/);
     expect(error.message).toMatch(/workspace/i);
     expect(error.message).not.toContain("test-key");
+    expect(requests).toHaveLength(1); // the stand-in sends no x-should-retry here: a 400 is never retried
+
+    // A workspace id Anthropic refuses is a different problem: say so, with Anthropic's reason.
+    process.env.SECOND_SELF_ANTHROPIC_WORKSPACE_ID = "wrkspc_unknown";
+    respond = () => ({
+      status: 400,
+      body: { type: "error", error: { type: "invalid_request_error", message: "The anthropic-workspace-id header must be a valid workspace ID." } },
+    });
+    const refused = await askLanguage().then(() => new Error("expected a failure"), (caught: unknown) => caught as Error);
+    expect(refused).toBeInstanceOf(AiError);
+    expect(refused.message).not.toMatch(/Set SECOND_SELF_ANTHROPIC_WORKSPACE_ID/);
+    expect(refused.message).toMatch(/must be a valid workspace ID/);
+    delete process.env.SECOND_SELF_ANTHROPIC_WORKSPACE_ID;
 
     // Any other 400 keeps the usual wording.
     respond = () => ({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "bad schema" } } });
