@@ -224,3 +224,13 @@ Natan asked the cloud session to try three things it had listed as not verified 
 - Cost of the page, from pipeline_runs: normalize (handwriting) $0.0138, 2,693 tokens in, 152 out, 3.2 s; segment $0.0065; extract $0.0409; summary $0.0082; embedding $0.00002. Total about $0.069 per page with every pass on Opus; the reading alone is about 1.4 cents.
 - Not verified: real handwriting (cursive, crossings-out, poor light, Hebrew); a photo from the phone's camera; speech on Claude settings (no voice entry in this run). The gpt-image-2 price was not looked up, so the image's cost is not given.
 - Worth a look: "tomorrow morning" on a back-dated page gave an undated task; the scarf is planned on the birthday rather than before it.
+
+## Cloud session: first live speech calls (2026-11-29 ~05:50Z, main at 4d4b8a9)
+- Keys: Deepgram saved as a network secret (Authorization: Token, through the key form); AssemblyAI saved by Natan as a network secret (Authorization, no prefix). Natan created both accounts, turned on AssemblyAI's training opt-out on a paid plan, and set its data retention to 1 day as a backstop.
+- npm run speech:compare on the 17.5 s synthetic test clip (walk.wav), with NODE_USE_ENV_PROXY=1 and placeholder keys:
+  - assemblyai-stt-3-7: 59 words, 0 flagged, 5.2 s, $0.00105; full sentences and a paragraph break.
+  - deepgram nova-3 (multilingual, mip_opt_out=true): 59 words, 0 flagged, 0.9 s, $0.00152.
+  - whisper-1: 59 words, 0 flagged, 1.8 s, $0.00175; mostly commas instead of sentences.
+  - The three transcripts are identical word for word; they differ only in punctuation.
+- AssemblyAI clean-up checked live: the only transcript the account lists afterwards reads "Deleted by user." with its audio link removed.
+- Not verified: real speech (the clip is a synthetic voice), Hebrew, noisy or long recordings, Deepgram's dashboard showing the opt-out (Natan to check Usage, Logs), a voice entry through the full app pipeline on AssemblyAI.
