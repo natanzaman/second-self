@@ -181,7 +181,18 @@ export function planFor(item: ExtractedItemRow, entry: Pick<EntryRow, "occurred_
   if (STRENGTHS.indexOf(details.strength || "normal") < STRENGTHS.indexOf(param(rulebook, "min_strength", "normal"))) return { reason: "said in passing" };
 
   const past = when.date !== null && when.date < clock.today;
-  const task = (dueOn: ISODate | null): Planned => ({ item, kind: "task", title, proposal: { title, due_on: dueOn, notes: null } });
+  // From propose@2: a part of the day said for a task is kept in its notes, since a task has no time.
+  const partNotes = param<Record<string, string> | null>(rulebook, "task_part_of_day_notes", null);
+  const notes = (partNotes && when.part_of_day && partNotes[when.part_of_day]) || null;
+  const task = (dueOn: ISODate | null): Planned => ({ item, kind: "task", title, proposal: { title, due_on: dueOn, notes: dueOn ? notes : null } });
+
+  // From propose@2: a day that has passed by the time the entry is read (a page written days
+  // ago) is still the day that was meant. Too late for a reminder or the schedule, so it becomes
+  // a task due that day, rather than losing the date.
+  if (past && param<boolean>(rulebook, "past_day_keeps_date", false) === true && commitment !== "promise") return task(when.date);
+  // From propose@2: a deadline ("by Friday", "before her birthday") is a task due by then,
+  // never something planned on that day.
+  if (when.deadline && when.date && param<boolean>(rulebook, "deadline_becomes_task", false) === true && (commitment === "plan" || commitment === "need")) return task(when.date);
 
   // A reminder needs an instant: the day, and the time said or the default hour for that part of the day.
   const hours = param<Record<string, string>>(rulebook, "part_of_day_times", { morning: "09:00", afternoon: "14:00", evening: "18:00" });

@@ -1,6 +1,6 @@
 import { ENTITY_KINDS, ITEM_KINDS, type EntityKind, type ItemKind } from "@second-self/shared";
 import { ai } from "../ai";
-import { EXTRACTION_SCHEMA } from "../ai/extraction-schemas";
+import { EXTRACTION_SCHEMA, EXTRACTION_SCHEMA_WITH_BEFORE } from "../ai/extraction-schemas";
 import { db, json } from "../db";
 import type { MomentRow, PipelineRunRow, Rulebook } from "../db/schema";
 import { findEntry } from "../domain/entries";
@@ -109,8 +109,10 @@ export async function extract(entryId: number, context: PassContext, options: { 
     const output: ExtractOutput = { moment_ids: pending.map((moment) => moment.id), mentions: [], items: [], dropped: [] };
     const found: { moment: MomentRow; kind: ItemKind; text: string; quote: string; details: Record<string, unknown> }[] = [];
 
+    // From extract@2 the date words can say "before" (due before the day named, not on it).
+    const schema = param<boolean>(rulebook, "when_before", false) === true ? EXTRACTION_SCHEMA_WITH_BEFORE : EXTRACTION_SCHEMA;
     for (const window of windows(pending, rulebook)) {
-      const result = await llm.json({ instructions: rulebook.instructions, input: prompt(window, entry.occurred_on), schema: EXTRACTION_SCHEMA, name: "extraction" });
+      const result = await llm.json({ instructions: rulebook.instructions, input: prompt(window, entry.occurred_on), schema, name: "extraction" });
       provider = result.provider;
       model = result.model;
       for (const [key, value] of Object.entries(result.usage)) usage[key] = (usage[key] ?? 0) + Math.trunc(Number(value) || 0);
@@ -258,7 +260,7 @@ function read(
 
 function whenWords(value: unknown): WhenWords {
   const raw = (value && typeof value === "object" ? value : {}) as Raw;
-  return {
+  const when: WhenWords = {
     words: asText(raw.words),
     day: asText(raw.day).toLowerCase(),
     week: asText(raw.week).toLowerCase(),
@@ -267,6 +269,9 @@ function whenWords(value: unknown): WhenWords {
     part_of_day: asText(raw.part_of_day).toLowerCase(),
     deadline: raw.deadline === true,
   };
+  // Only asked for from extract@2 on, so extract@1's records keep their shape.
+  if (raw.before === true) when.before = true;
+  return when;
 }
 
 // --- finding the model's words in the moment's own text -------------------------------

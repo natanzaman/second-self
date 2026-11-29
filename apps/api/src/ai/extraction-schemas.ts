@@ -23,8 +23,15 @@ const WHEN = {
   additionalProperties: false,
 } as const;
 
-/** Pass 3: what each moment holds. */
-export const EXTRACTION_SCHEMA = {
+/** From extract@2: the same, and whether it must be done before the day named rather than on it. */
+const WHEN_WITH_BEFORE = {
+  ...WHEN,
+  properties: { ...WHEN.properties, before: { type: "boolean" } },
+  required: [...WHEN.required, "before"],
+} as const;
+
+/** Pass 3: what each moment holds, with the date words in the shape given. */
+const extraction = <When extends object>(when: When) => ({
   type: "object",
   properties: {
     extractions: {
@@ -62,7 +69,7 @@ export const EXTRACTION_SCHEMA = {
                 person: text,
                 tense: { type: "string", enum: ["", "past", "present", "future"] },
                 first_step: text,
-                when: WHEN,
+                when,
               },
               required: ["kind", "text", "quote", "action", "commitment", "strength", "person", "tense", "first_step", "when"],
               additionalProperties: false,
@@ -76,7 +83,12 @@ export const EXTRACTION_SCHEMA = {
   },
   required: ["extractions"],
   additionalProperties: false,
-} as const;
+}) as const;
+
+/** Pass 3 under extract@1. */
+export const EXTRACTION_SCHEMA = extraction(WHEN);
+/** Pass 3 from extract@2 on: the date words can also say "before". */
+export const EXTRACTION_SCHEMA_WITH_BEFORE = extraction(WHEN_WITH_BEFORE);
 
 /** Pass 4: whether an unclear mention is someone or something already known. */
 export const RESOLUTION_SCHEMA = {
