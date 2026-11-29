@@ -81,6 +81,7 @@ function Gate({ fontsReady }: { fontsReady: boolean }) {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="entries/[id]" />
         <Stack.Screen name="people/[id]" />
+        <Stack.Screen name="memories/[id]" />
       </Stack>
     </Shell>
   );

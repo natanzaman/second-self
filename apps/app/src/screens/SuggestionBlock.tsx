@@ -147,6 +147,9 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
           <T variant="small" weight="semibold" color={suggestion.status === "accepted" ? colors.ok : colors.inkSoft} testID="suggestion-outcome">
             {outcomeText(suggestion)}
           </T>
+          {suggestion.kind === "goal" && suggestion.status === "accepted" && suggestion.result?.core_memory_id != null && (
+            <LinkText variant="small" label="Open the core memory" onPress={() => router.navigate(`/memories/${suggestion.result!.core_memory_id}`)} />
+          )}
           {/* An answer has already been acted on (names merged, a reminder set again), so it cannot be taken back here. */}
           {suggestion.status !== "withdrawn" && !(asksSomething && suggestion.status === "accepted") && (
             <LinkText variant="small" label="Undo" accessibilityLabel={`Undo the decision on: ${suggestion.title}`} onPress={() => void decide("reopen")} />

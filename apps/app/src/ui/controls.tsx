@@ -141,6 +141,8 @@ export function Choices<V extends string>({ label, options, value, onChange, sma
             accessibilityRole="radio"
             accessibilityLabel={option.label}
             accessibilityState={{ checked: selected }}
+            // The browser reads the chosen one from aria-checked; accessibilityState alone does not reach it.
+            aria-checked={selected}
             onPress={() => onChange(option.value)}
             style={{ paddingTop: 7, paddingBottom: 6, paddingHorizontal: small ? 10 : 12, borderBottomWidth: 3, borderColor: selected ? colors.ink : "transparent" }}
           >

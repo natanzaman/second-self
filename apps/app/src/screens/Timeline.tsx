@@ -6,7 +6,7 @@ import { api, OfflineError } from "../lib/api";
 import { clockTime, duration, fromISODate, toISODate } from "../lib/dates";
 import { fonts, size, useTheme } from "../theme";
 import { Button, LinkText, Notice } from "../ui/controls";
-import { Screen, ScreenTitle } from "../ui/Shell";
+import { Screen, ScreenTitle, useGo, useWide } from "../ui/Shell";
 import { Mark, T } from "../ui/Text";
 import { KIND_NAMES } from "./Capture";
 import { Working } from "./Working";
@@ -23,6 +23,8 @@ export function entryStatus(entry: Pick<Entry, "status" | "kind" | "uncertain_co
 
 export function Timeline() {
   const router = useRouter();
+  const go = useGo();
+  const wide = useWide();
   const { colors } = useTheme();
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -107,6 +109,12 @@ export function Timeline() {
 
   return (
     <Screen>
+      {/* A wide screen has this in its rail; a phone reaches it from here and from Today. */}
+      {!wide && (
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", marginBottom: 6 }}>
+          <LinkText variant="small" label="Core memories" onPress={() => go("/memories")} />
+        </View>
+      )}
       <ScreenTitle>Timeline</ScreenTitle>
       {problem && (
         <Notice style={{ marginTop: 16 }}>

@@ -10,7 +10,7 @@ import { clockText, dayText, entryPhrase, lowerFirst, momentText, slotText } fro
 import { fonts, size, useTheme } from "../theme";
 import { Button, LinkText, Notice, Row } from "../ui/controls";
 import { DateField } from "../ui/DateField";
-import { Screen, useWide } from "../ui/Shell";
+import { Screen, useGo, useWide } from "../ui/Shell";
 import { T } from "../ui/Text";
 import { failureText, SuggestionBlock } from "./SuggestionBlock";
 import { EventForm, ReminderForm, TaskForm } from "./today/forms";
@@ -26,6 +26,7 @@ const PART_ORDER: PartOfDay[] = ["morning", "afternoon", "evening"];
  */
 export function Today() {
   const router = useRouter();
+  const go = useGo();
   const wide = useWide();
   const { colors } = useTheme();
   const inbox = useInboxCount();
@@ -104,6 +105,7 @@ export function Today() {
       {!wide && (
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 18, marginBottom: 6 }}>
           <LinkText variant="small" label={inbox > 0 ? `Inbox, ${inbox} waiting` : "Inbox"} onPress={() => router.navigate("/inbox")} />
+          <LinkText variant="small" label="Core memories" onPress={() => go("/memories")} />
           <LinkText variant="small" label="Settings" onPress={() => router.navigate("/settings")} />
         </View>
       )}

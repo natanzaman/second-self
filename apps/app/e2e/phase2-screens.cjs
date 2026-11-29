@@ -274,7 +274,7 @@ function check(what, ok, detail = "") {
   await page.goto(`${BASE}/today`);
   await tid("today-date").waitFor();
   const rail = await page.getByRole("navigation").getByRole("link").allInnerTexts();
-  check("the wide rail lists Capture, Today, Inbox, Timeline, People, Search, Settings", rail.map((t) => t.replace(/\s*\d+$/, "").trim()).join(", ") === "Capture, Today, Inbox, Timeline, People, Search, Settings", JSON.stringify(rail));
+  check("the wide rail lists Capture, Today, Inbox, Timeline, People, Core memories, Search, Settings", rail.map((t) => t.replace(/\s*\d+$/, "").trim()).join(", ") === "Capture, Today, Inbox, Timeline, People, Core memories, Search, Settings", JSON.stringify(rail));
   check("on a wide screen the count sits on Inbox, and the top links are not repeated", /\d/.test(rail[2]) && (await liveLink("Settings").count()) === 1, rail[2]);
   await shot("p2-11-wide-today");
   await page.goto(`${BASE}/inbox`);
