@@ -124,3 +124,37 @@ Asked for by Natan in the cloud session ("ok go for phase 2 pls", then "and plea
 2. Reminder nudging: 60 minutes apart, three notifications, then a check-in. Recommended: keep; both are settings (REMINDER_NUDGE_MINUTES, REMINDER_MAX_NUDGES).
 3. Accepting a goal writes a core_memories row now, ahead of phase 3. Recommended: keep; it is what the spec says a goal becomes.
 4. Existing entries on the Mac get the new passes with: npm run pipeline:rerun -- --passes extract,resolve,connect,propose (costs about $0.08 per entry on gpt-5.5).
+
+## Cloud chat 1: Natan's answers on phase 2, built and merged (2026-11-29 03:00Z)
+Natan's answers to the phase 2 decisions: (1) "which is best to impl? changing doesnt matter"; (2) nudging "keep & configurable"; (3) goals should become core memories, and "even things that arent or wouldnt be considered goals should also be able to be core memoried and points to remember"; (4) no existing entries. Then: "i think we'll just use claude please. unless openai has an edge in certain areas".
+
+### What is on main
+- A language model per pass (branch second-self-model-and-reminder-settings): AI_LLM stays the default for every pass; AI_LLM_SEGMENT, AI_LLM_EXTRACT, AI_LLM_RESOLVE, AI_LLM_SUMMARY and AI_LLM_PROPOSE override one pass each (provider:model, or none). Settings shows any pass that differs.
+- Reminder nudging set in the app (same branch): a Reminders section in Settings, "Nudge again after" (5 minutes to 24 hours) and "Stop after" (1 to 10 notifications), saved per owner; the two REMINDER_* variables remain the server defaults. Migration 005. A reminder already waiting keeps its next nudge time; the settings in effect when it comes decide what happens. An out-of-range REMINDER_* value now stops the server at startup with a clear error.
+- The app's own Claude key (same branch): the backend reads SECOND_SELF_ANTHROPIC_API_KEY first, then ANTHROPIC_API_KEY. The Claude client now takes nothing from the surrounding shell: it sends only to https://api.anthropic.com (or SECOND_SELF_ANTHROPIC_BASE_URL), ignores ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_CUSTOM_HEADERS and ANTHROPIC_LOG, and refuses to start a Claude call without its own key. On the Mac, export SECOND_SELF_ANTHROPIC_API_KEY, not ANTHROPIC_API_KEY, so it cannot collide with Claude Code.
+- "Remember this" (branch second-self-remember-this): any moment, and any plan, thing done or self-description found in one, can be made a core memory by hand: the owner writes the sentence and the passage is its evidence. A Core memories list and a page per memory (passages that open the entry, level Defining / Active / Background in one tap with every change in level_changes, notes, archive, add or remove a passage; the last supporting passage cannot be removed). Accepted goals appear in the same list. Routes under /api/memories; contract in packages/shared/src/memories.ts. Nothing automatic: the memory core of phase 3 is not started.
+
+### How it was done
+- Two implementation agents on Opus (medium), each in its own worktree and branch, tests first. Each diff then reviewed on Opus (high) in a fresh context with only a written brief and the diff. Neither review found anything serious; every finding was fixed with a regression test first. Notable ones: the Claude client could pick up a gateway address or debug logging from the shell; two tests failed when SECOND_SELF_ANTHROPIC_API_KEY was set; re-accepting a goal overwrote the owner's wording; a memory could be left with only an opposing passage; a double tap made two memories.
+
+### Checks run by the cloud session on merged main (Node 22.23.5, Postgres 16.15)
+- npm run typecheck exit 0; npm test "Test Files 19 passed (19) / Tests 287 passed (287)", and the same 287 with SECOND_SELF_ANTHROPIC_API_KEY set in the shell; npm run build ok.
+- Browser runs against the built server, all passing: core-memories.cjs (49 checks), settings.cjs (33), phase2-screens.cjs (46, after fixing a timing flaw in the test itself), phase2-journey.cjs and journey.cjs with real models (gpt-5.4-mini for language to keep spend to a few cents, whisper-1, gemini-embedding-2@1536).
+
+### Keys in the cloud environment "second-self"
+- OpenAI and Gemini keys are saved as network secrets: the session proxy adds them to requests, so no variable holds them. To run the server there: NODE_USE_ENV_PROXY=1 OPENAI_API_KEY=proxy-injected GEMINI_API_KEY=proxy-injected (placeholders; Node's fetch ignores the proxy without the first one).
+- The Claude key is saved as the variable SECOND_SELF_ANTHROPIC_API_KEY (the name ANTHROPIC_API_KEY is reserved there). It reaches a machine only after a restart, so it has not been usable in this session.
+
+### Not verified
+- Claude, at all: no live call has ever been made by this app. The first session that has the key should run one entry through the pipeline on Claude before anything else.
+- Which tier the Gemini key is on (free-tier content is used by Google to improve its products).
+- Anything on a real phone: the Remember form, the Core memories screens, the reminder steppers and their VoiceOver behaviour.
+- gpt-5.5 or Claude on the new code paths; the real-model runs here used gpt-5.4-mini.
+
+### Commits and merges on main (all pushed)
+- 5b29eb4 merge of second-self-remember-this; f43175f merge of second-self-model-and-reminder-settings; then the wrap-up merge that carries this entry and the test fix.
+
+### Decisions for Natan
+1. Speech service, still open. Recommended: AssemblyAI, with Deepgram to compare; whisper-1 ends 2027-02-26, and with Claude for everything else it is the only thing OpenAI still does here.
+2. Confirm the Gemini key is on a paid project (Google AI Studio, API keys page). Recommended: check before journaling real entries.
+3. Record in the spec's Decision log: Claude for handwriting and language, Gemini embeddings, core memories can be made by hand. Recommended: yes; not done from the cloud.
