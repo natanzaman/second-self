@@ -23,6 +23,7 @@ npm run worker         # the job worker alone, when the server runs with JOBS_IN
 npm run migrate        # apply migrations/, then sync the rulebooks
 npm run rulebooks:sync # mirror rulebooks/ into the database
 npm run pipeline:rerun -- --passes segment,connect --from 2026-11-01 --to 2026-11-30 --segment-version 2
+npm run speech:compare -- --file walk.m4a [--providers assemblyai,deepgram,openai] [--reference walk.txt]
 ```
 
 In development and test the server migrates on boot. In production it does not:
@@ -54,7 +55,8 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | `SECOND_SELF_ANTHROPIC_API_KEY` | The Claude key, read before `ANTHROPIC_API_KEY` (an empty value counts as unset). A shell that runs Claude Code reads `ANTHROPIC_API_KEY` for itself, so this app-specific name keeps the two from colliding; `ANTHROPIC_API_KEY` still works when it is not set. The key goes only to `https://api.anthropic.com` (or `SECOND_SELF_ANTHROPIC_BASE_URL`, used by the tests' stand-in); a shell's `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, profile, `ANTHROPIC_CUSTOM_HEADERS` and `ANTHROPIC_LOG` are ignored, and with no key Claude is not configured. |
 | `SECOND_SELF_ANTHROPIC_WORKSPACE_ID` | Optional. Needed only when the Claude key works for every workspace: Anthropic then refuses each request that does not name one, and this id is sent with every Claude request as the `anthropic-workspace-id` header. Find it on the workspace's page in the Claude Console; it starts with `wrkspc_`. A shell's `ANTHROPIC_WORKSPACE_ID` is ignored. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | Provider keys. Gemini is used for embeddings only. Use a Gemini key from a project with billing on: on the free tier Google uses what you send to improve its products. |
-| `AI_SPEECH_TO_TEXT`, `AI_VISION`, `AI_LLM`, `AI_EMBEDDING` | `provider:model`, or `none`. Defaults follow from the keys present: speech `openai:whisper-1`; handwriting and language `claude:claude-opus-5-5`, else `openai:gpt-5.5`; embedding `gemini:gemini-embedding-2@1536`, else `openai:text-embedding-3-small`. A Gemini model may end in `@size` (128 to 3072, default 1536); the size is part of the name stored with each vector, so after a change of model or size, search by meaning ignores older entries until they are re-embedded with `npm run pipeline:rerun -- --passes connect` (it queues the work; the server or `npm run worker` does it). With an OpenAI key already set, adding `GEMINI_API_KEY` is such a change: it switches the default to Gemini, and search by meaning ignores every older entry until that command is run. Each embedding model sets its own cut-off for how close a meaning must be. |
+| `ASSEMBLYAI_API_KEY`, `DEEPGRAM_API_KEY` | The two speech services (see [Speech-to-text](#speech-to-text)). An empty value counts as unset. Each key goes only to the vendor's API (`https://api.assemblyai.com`, `https://api.deepgram.com`) or to `SECOND_SELF_ASSEMBLYAI_BASE_URL` / `SECOND_SELF_DEEPGRAM_BASE_URL` (the tests' stand-ins, or AssemblyAI's EU servers at `https://api.eu.assemblyai.com`). No other variable changes where they go. |
+| `AI_SPEECH_TO_TEXT`, `AI_VISION`, `AI_LLM`, `AI_EMBEDDING` | `provider:model`, or `none`. Defaults follow from the keys present: speech `assemblyai:assemblyai-stt-3-7`, else `deepgram:nova-3`, else `openai:whisper-1`; handwriting and language `claude:claude-opus-5-5`, else `openai:gpt-5.5`; embedding `gemini:gemini-embedding-2@1536`, else `openai:text-embedding-3-small`. A Gemini model may end in `@size` (128 to 3072, default 1536); the size is part of the name stored with each vector, so after a change of model or size, search by meaning ignores older entries until they are re-embedded with `npm run pipeline:rerun -- --passes connect` (it queues the work; the server or `npm run worker` does it). With an OpenAI key already set, adding `GEMINI_API_KEY` is such a change: it switches the default to Gemini, and search by meaning ignores every older entry until that command is run. Each embedding model sets its own cut-off for how close a meaning must be. |
 | `AI_LLM_SEGMENT`, `AI_LLM_EXTRACT`, `AI_LLM_RESOLVE`, `AI_LLM_SUMMARY`, `AI_LLM_PROPOSE` | A language model for one pass only, `provider:model` or `none`: splitting into moments (segment), reading people and plans (extract), matching unclear names (resolve), connect's summary sheets (summary), and propose's done-match (propose). Unset, the pass uses `AI_LLM` and its defaults. `none` is "no language model" for that pass alone: segment falls back to the rules, extract records a skipped run, resolve leaves unclear names to you, no summary sheets are written, and nothing is marked done from the evening entry. Each pipeline run records the model that answered; the settings screen lists the passes whose model differs from `AI_LLM`. |
 | `REMINDER_NUDGE_MINUTES`, `REMINDER_MAX_NUDGES` | The server's defaults for how long an unanswered reminder waits before nudging again (default 60), and how many notifications in a row go unanswered before it becomes a check-in (default 3). The owner's own settings, made in the app, take their place when set. Each must be a whole number in the range the app offers (5 to 1440 minutes, 1 to 10 notifications), or the server refuses to start. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push. Make a key pair once with `npx web-push generate-vapid-keys`. The subject is a `mailto:` or `https:` address the push service can contact; it defaults to `PUBLIC_URL`. |
@@ -115,6 +117,104 @@ To read entries captured before these passes existed:
 ```sh
 npm run pipeline:rerun -- --passes extract,resolve,connect,propose --from 2026-11-01 --to 2026-11-30
 ```
+
+## Speech-to-text
+
+Three services can transcribe recordings. With `AI_SPEECH_TO_TEXT` unset, the
+first whose key is present is used: **AssemblyAI** (`assemblyai-stt-3-7`),
+then **Deepgram** (`nova-3`), then OpenAI **`whisper-1`** (deprecated; OpenAI
+shuts it down on 2027-02-26). `AI_SPEECH_TO_TEXT=deepgram:nova-3` (or any
+`provider:model`) overrides that. Status and Settings show the one in use. Why
+these two: `docs/research/report-speech-to-text.md`.
+
+| | AssemblyAI | Deepgram | whisper-1 |
+| --- | --- | --- | --- |
+| Request | Upload the file, submit, poll (3 s, growing to 15 s, at most an hour in all), read words and paragraphs, then delete the transcript | One `POST /v1/listen` with the file as the body | One request per 10-minute chunk |
+| Long files | Whole (up to 2.2 GB uploaded, 10 hours) | Whole (up to 2 GB; Deepgram stops a request after 10 minutes of processing) | Cut into chunks with ffmpeg |
+| Each word | Times in ms, confidence 0 to 1 | Times (seconds, kept as ms), confidence 0 to 1, "a calibrated probability" | Times only; confidence per segment |
+| Options sent | `speech_models: [model]`, `language_code: "en"`, `punctuate`, `format_text`, `disfluencies: false` | `model`, `language=en`, `smart_format`, `punctuate`, `paragraphs`, `mip_opt_out=true` | `verbose_json`, word and segment times |
+| Price (pay as you go) | $0.21 an hour | $0.0043 a minute ($0.258 an hour) | $0.006 a minute |
+
+Filler words, stutters and false starts are left out (`disfluencies: false`;
+Deepgram's `filler_words` is off by default), as whisper-1 does.
+
+**Privacy, always on.** These are not settings:
+
+- Every Deepgram request carries `mip_opt_out=true`. It is built into the one
+  URL the provider makes; there is no way to send audio without it.
+- Every AssemblyAI transcript is deleted (`DELETE /v2/transcript/{id}`) once
+  it has been read, and also when it failed or took too long. AssemblyAI's docs
+  say that deletes the uploaded audio "immediately" too. If the delete itself
+  fails, the entry is still transcribed and the log says only
+  `AssemblyAI transcript was not deleted (<status>)`. (An upload whose submit
+  then fails cannot be deleted through the API; AssemblyAI deletes uploads
+  after 24 to 48 hours.)
+- Neither provider logs anything, and errors name only an HTTP status, never
+  what was said.
+
+**How normalize uses them** (rulebook `normalize@2`; entries processed under
+`normalize@1` are read exactly as before):
+
+- A service that takes whole files gets the seekable audio copy in one request.
+  whisper-1 is still cut into chunks.
+- The transcript is built from the service's own words, joined by spaces, with a
+  blank line wherever the service starts a paragraph, so moments can split there.
+  Recording times are kept every eight words, never across a paragraph, from the
+  words' exact times.
+- A word whose confidence is below its vendor's threshold is flagged for you to
+  check; flagged neighbours in one paragraph become one span, with its exact
+  characters, "hard to hear" and the lowest confidence in it. Thresholds
+  (`speech_word_min_confidence` in `rulebooks/normalize/v2.yml`): AssemblyAI
+  0.4 (its low-confidence guide's value; "0.5 or less is a good start"),
+  Deepgram 0.65 (its confidence page: "a threshold around 0.65 works well as an
+  error detector"), anything else 0.5. Vendors score differently, so one
+  number for both would be wrong for one of them. whisper-1 still flags whole
+  segments below 0.5.
+
+**Comparing them on your own recordings.** `npm run speech:compare` sends one
+recording through each service (`--providers`, default
+`assemblyai,deepgram,openai`; a service without its key is listed as not
+configured) and changes no entry:
+
+```sh
+npm run speech:compare -- --file ~/walks/2026-11-20.m4a
+npm run speech:compare -- --file walk.m4a --reference walk-corrected.txt   # plain text you corrected by hand
+npm run speech:compare -- --input 42                                       # a stored recording (needs the database)
+```
+
+It writes `compare.json` and `compare.txt` to a new folder under
+`apps/api/tmp/speech-compare/` (ignored by git; `--out` for elsewhere): per
+service the text, word count, flagged words and their confidence, time taken,
+audio seconds and cost, and every place where two services heard different
+words. With `--reference` it adds each service's word error rate (case and
+punctuation aside) and how many flagged words were in fact wrong, and how many
+wrong words were flagged. The reference must cover the same audio; to correct
+only a few minutes, cut the recording first (`ffmpeg -i walk.m4a -t 300 -c copy
+walk-5min.m4a`). Each run costs what the services charge for that audio.
+
+**Before sending real recordings.** What the vendors' docs said on 2026-11-29:
+
+- **AssemblyAI** may use files for model training (after automated redaction)
+  unless the account has opted out, has signed a BAA, or uses its EU servers.
+  The opt-out is an account setting, not a request option: on a **paid** plan,
+  an Owner or Admin turns on *Opt Out of Data Sharing for Model Improvement
+  Program* on the dashboard's **Data Controls** page, at no cost. "Free users do
+  not have the ability to opt out." It applies only to requests made after it
+  is switched on. Without a time-to-live, uploads are kept 24 to 48 hours and
+  transcripts 30 days; this app deletes each transcript (and its upload) as soon
+  as it is read. The same Data Controls page can set a time-to-live (1 hour at
+  the least) as a backstop. Zero data retention is offered for AssemblyAI's
+  streaming and sync products, not for the asynchronous API used here. For EU
+  processing set `SECOND_SELF_ASSEMBLYAI_BASE_URL=https://api.eu.assemblyai.com`
+  (with a key made there; not tried).
+- **Deepgram** by default keeps request audio and transcripts "to improve our
+  models". With `mip_opt_out=true`, which this app always sends, they are
+  "retained only for the duration needed to process the request"; request
+  metadata and usage logs (no audio or text) stay for 90 days. You can check a
+  request in the Deepgram Console under Usage > Logs, where an opted-out request
+  shows `mip_opt_out` as true. The global endpoint promises no region. The API
+  reference says to check "pricing impacts" of the opt-out; the pricing page
+  says nothing about it, so look at your first invoice.
 
 ## The inbox, and what comes of it
 
