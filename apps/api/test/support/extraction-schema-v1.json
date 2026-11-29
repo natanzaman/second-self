@@ -1,0 +1,206 @@
+{
+  "type": "object",
+  "properties": {
+    "extractions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "moment": {
+            "type": "integer"
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "surface": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "person",
+                    "place",
+                    "project",
+                    "interest"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "relation": {
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "surface",
+                "kind",
+                "name",
+                "relation",
+                "quote"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "event",
+                    "accomplishment",
+                    "intention",
+                    "self_description"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "commitment": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "plan",
+                    "need",
+                    "wish",
+                    "promise",
+                    "reminder_request"
+                  ]
+                },
+                "strength": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "strong",
+                    "normal",
+                    "weak"
+                  ]
+                },
+                "person": {
+                  "type": "string"
+                },
+                "tense": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "past",
+                    "present",
+                    "future"
+                  ]
+                },
+                "first_step": {
+                  "type": "string"
+                },
+                "when": {
+                  "type": "object",
+                  "properties": {
+                    "words": {
+                      "type": "string"
+                    },
+                    "day": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "today",
+                        "tonight",
+                        "tomorrow",
+                        "day_after_tomorrow",
+                        "yesterday",
+                        "monday",
+                        "tuesday",
+                        "wednesday",
+                        "thursday",
+                        "friday",
+                        "saturday",
+                        "sunday",
+                        "weekend",
+                        "this_week",
+                        "next_week",
+                        "this_month",
+                        "next_month",
+                        "date"
+                      ]
+                    },
+                    "week": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "this",
+                        "next"
+                      ]
+                    },
+                    "date_text": {
+                      "type": "string"
+                    },
+                    "time": {
+                      "type": "string"
+                    },
+                    "part_of_day": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "morning",
+                        "afternoon",
+                        "evening",
+                        "night"
+                      ]
+                    },
+                    "deadline": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "words",
+                    "day",
+                    "week",
+                    "date_text",
+                    "time",
+                    "part_of_day",
+                    "deadline"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "kind",
+                "text",
+                "quote",
+                "action",
+                "commitment",
+                "strength",
+                "person",
+                "tense",
+                "first_step",
+                "when"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "moment",
+          "mentions",
+          "items"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "extractions"
+  ],
+  "additionalProperties": false
+}

@@ -42,6 +42,12 @@ export interface WhenWords {
   part_of_day: "" | "morning" | "afternoon" | "evening" | "night" | string;
   /** True for "by Friday", "before the end of the month". */
   deadline: boolean;
+  /**
+   * True when it must be done before the day named, not on it: "before her
+   * birthday on the 12th" names the 12th and is due by the 11th. Asked for
+   * from extract@2 on; earlier extractions do not have it.
+   */
+  before?: boolean;
 }
 
 export interface ResolvedWhen {
@@ -137,7 +143,8 @@ export function resolveWhen(when: Partial<WhenWords> | null | undefined, base: I
   const time = cleanTime(String(when?.time ?? ""));
   const said = String(when?.part_of_day ?? "").toLowerCase();
   let partOfDay: PartOfDay | null = said === "night" ? "evening" : said === "morning" || said === "afternoon" || said === "evening" ? said : null;
-  const deadline = when?.deadline === true;
+  const before = when?.before === true;
+  const deadline = when?.deadline === true || before;
   const nextWeek = String(when?.week ?? "").toLowerCase() === "next";
 
   let date: ISODate | null = null;
@@ -208,6 +215,20 @@ export function resolveWhen(when: Partial<WhenWords> | null | undefined, base: I
   }
 
   if (!date) return { date: null, time: null, part_of_day: null, deadline, precision: "none" };
+  // "Before" a day moves the date to the day before it, with these exceptions. A time or a part
+  // of the day names a moment on the day itself ("before 6 on Friday", "before Friday
+  // afternoon"), so it stays on that day. The entry's own day ("before tonight", "before
+  // lunch") stays that day. "Before the end of the week or month" is its end. "Before next
+  // week or month" is the end of this one. And it is never earlier than the entry's own day.
+  const ownDay = day === "today" || day === "tonight" || day === "";
+  if (before && !time && !partOfDay && !ownDay && day !== "this_week" && day !== "this_month") {
+    const [year, month] = base.split("-").map(Number) as [number, number];
+    if (day === "next_week") date = addDays(mondayOf(base), 6);
+    else if (day === "next_month") date = format(new Date(Date.UTC(year, month, 0)));
+    else date = addDays(date, -1);
+    if (date < base) date = base;
+    return { date, time: null, part_of_day: null, deadline, precision: "day" };
+  }
   return { date, time, part_of_day: time ? null : partOfDay, deadline, precision };
 }
 

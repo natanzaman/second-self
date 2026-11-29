@@ -3,9 +3,10 @@ import { sql } from "kysely";
 import { db, type Db } from "../db";
 import type { AssetRow, EntryRow, FileRow } from "../db/schema";
 import { HttpError, invalid, notFound } from "../errors";
-import { refreshEntitiesForEntry } from "./extraction";
+import { ownerTimeZone, refreshEntitiesForEntry } from "./extraction";
 import { confirmUpload } from "./files";
 import { preview } from "./text";
+import { dayIn } from "./when";
 
 // One journal entry. Every entry is a session: started live in the app or
 // imported from a file, and able to take more inputs afterwards.
@@ -81,8 +82,9 @@ function isUniqueViolation(error: unknown): boolean {
   return (error as { code?: string }).code === "23505";
 }
 
-export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+/** The calendar day it is now where the owner lives. */
+export async function today(conn: Db = db()): Promise<string> {
+  return dayIn(await ownerTimeZone(conn));
 }
 
 export async function findEntry(id: number, conn: Db = db()): Promise<EntryRow> {
@@ -123,7 +125,7 @@ export async function createEntry(params: EntryParams): Promise<{ entry: EntryRo
           .values({
             kind: params.kind ?? ENTRY_KIND_FOR_INPUT[inputs[0]!.kind],
             origin: params.origin ?? "live",
-            occurred_on: params.occurred_on ?? today(),
+            occurred_on: params.occurred_on ?? (await today(tx)),
             occurred_at: params.occurred_at ? new Date(params.occurred_at) : null,
             client_uid: params.client_uid || null,
             // Typed text is readable the instant it is saved, before any processing.

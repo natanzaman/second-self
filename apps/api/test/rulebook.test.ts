@@ -20,6 +20,11 @@ describe("rulebooks", () => {
     // Connect was completed in phase 2 under a new version; the first stays on record.
     expect(rulebookLabel(await currentRulebook("connect"))).toBe("connect@2");
     expect((await fetchRulebook("connect", 1)).active).toBe(false);
+    // Dates: extract and propose moved to a second version; the first stays on record.
+    expect(rulebookLabel(await currentRulebook("extract"))).toBe("extract@2");
+    expect(rulebookLabel(await currentRulebook("propose"))).toBe("propose@2");
+    expect((await fetchRulebook("extract", 1)).active).toBe(false);
+    expect((await fetchRulebook("propose", 1)).active).toBe(false);
   });
 
   test("a new version file takes over and the old one stays on record", async () => {

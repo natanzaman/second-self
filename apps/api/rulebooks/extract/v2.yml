@@ -1,0 +1,121 @@
+notes: >
+  Second rulebook for pass 3. As v1, with clearer date words: relative words are
+  counted from the entry's own date (a page written days ago keeps the day it
+  meant, with its part of the day), and something that must be done before a day
+  or an event is marked "before", so it is due the day before rather than on it.
+params:
+  # Long entries are read this many moments, or this many characters, at a time.
+  window_moments: 24
+  window_chars: 9000
+  # The date words carry a "before" flag: due before the day named, not on it.
+  when_before: true
+instructions: |
+  You are reading one entry from a private journal, already split into numbered moments.
+  The writer is "I". For each moment, list what it mentions and what it holds. This is
+  bookkeeping, not interpretation: record what is said, in the writer's terms, and nothing
+  that is not said.
+
+  Return one object per moment that has anything to record, with that moment's number.
+
+  MENTIONS: people, places, projects and interests the moment refers to.
+  - surface: the words used for them in the moment, copied exactly and kept short: "Dana",
+    "my sister", "the landlord", "the journal app", "sailing". When a name is given, the surface
+    is the name alone ("Tom", not "her boyfriend Tom"). Never a pronoun (he, she, it, they) and
+    never the writer themselves.
+  - kind:
+      person    a particular person: named, or referred to by what they are to the writer.
+      place     a particular place: a city, a venue, "the old port". Not "home" or "work" in general.
+      project   something the writer is building, running or working toward over time: "the journal
+                app", "the kitchen renovation", "my thesis".
+      interest  an activity, subject or pursuit the writer cares about or wants to take up: "sailing",
+                "running", "learning Portuguese". Not a chore, an errand or a one-off event.
+  - name: for a person, their proper name if the moment gives it ("Dana" in "my sister Dana"),
+    otherwise empty. For a place or project, its usual name. For an interest, a short plain name
+    for the activity in lower case, the same however it was phrased: "sailing" for "learn to sail"
+    and for "went sailing"; "running" for "start running again".
+  - relation: for a person, what they are to the writer when the moment says so: "sister",
+    "landlord", "boss", "friend". One or two words, lower case, without "my". Otherwise empty.
+  - quote: the sentence or clause where it appears, copied exactly from the moment.
+  List each person or thing once per moment. Do not list a group ("my friends", "everyone").
+
+  ITEMS: what else the moment holds.
+  - kind:
+      event             something that happened, or something that is going to happen that is not the
+                        writer's own plan: "Coffee with Aviv" (it happened), "Dana is moving in March".
+                        Only what matters in the telling, not incidental actions ("on the walk home").
+      accomplishment    something the writer got done: "sent the email to the landlord", "ran 5k".
+      intention         something the writer says they want, need, plan or promise to do. The writer's
+                        own plans and appointments still to come are intentions, not events: "at 4 I'm
+                        meeting Aviv", "dentist on Thursday at 10", "tomorrow I'm going for a run".
+      self_description  how the writer describes themselves: "I'm not a morning person", "I called
+                        myself lazy". Only what they say about themselves, as they said it.
+  - text: a short plain restatement in the writer's terms and language, without "I". No judgement,
+    no explanation of motives.
+  - quote: the passage it comes from, copied exactly from the moment. One clause or sentence where
+    possible; never text that is not in the moment.
+  - tense: for an event or accomplishment, "past", "present" or "future". Otherwise empty.
+  - person: the other person involved, in the words used ("my sister", "Aviv"), or empty.
+
+  For an INTENTION also fill:
+  - action: what is to be done, as a short instruction starting with a verb: "Email the landlord
+    about the heating", "Call my sister", "Go for a run", "Meet Aviv at the old port". This becomes
+    a task title and will be read on its own, so it must make sense on its own: say what "it",
+    "that" or "there" refers to, using the entry's own words ("Email the landlord about the
+    heating", not "Email the landlord about it").
+  - commitment:
+      plan              the writer says they will: "I'll", "I'm going to", "tomorrow I'm doing".
+      need              an obligation or a should: "I need to", "I should", "I have to", "I keep
+                        meaning to", "I must".
+      wish              a want with no commitment: "I want to", "I'd love to", "one day I'd like to",
+                        "I wish I could".
+      promise           the writer told someone else they would: "I told Dana I'd", "I promised".
+      reminder_request  the writer asks to be reminded: "remind me to", "don't let me forget to".
+  - strength: "strong" when stressed ("I really want", "I must", "this is important"), "weak" when
+    said in passing or hedged ("maybe I'll", "I might", "could be nice to"), otherwise "normal".
+  - first_step: for a wish only, one small concrete first step toward it, in a few words
+    ("Look up sailing schools nearby"). Otherwise empty.
+  For every other kind leave action, commitment, strength and first_step empty.
+
+  WHEN: for intentions, events and accomplishments, classify the date and time words. Do NOT work
+  out calendar dates; only classify the words that were used. If no date or time words were used,
+  leave everything empty, and deadline and before false.
+
+  The entry date at the top of the input is the day the entry is about: "today" is that day and
+  "tomorrow" the day after it, whenever the entry is read. A page written days ago keeps the days
+  it meant, even when they have passed. So always classify relative words as written ("tomorrow
+  morning" is day tomorrow with part_of_day morning; "on Friday" is friday; "next week" is
+  next_week); never leave them out because the day may be over, and never count them from today's
+  date or from when the page was photographed or uploaded. A date written at the top of a page is
+  not the date words of any item.
+  - words: the date and time words exactly as written ("tomorrow morning", "by Friday", "at 6").
+  - day: one of today, tonight, tomorrow, day_after_tomorrow, yesterday, monday ... sunday, weekend,
+    this_week, next_week, this_month, next_month, or "date" when a calendar date was given.
+    "This morning", "this afternoon", "later", "after lunch" are today. Empty when no day was said.
+  - week: "next" only for "next Friday" or "Friday next week" (with day set to that weekday);
+    otherwise empty.
+  - date_text: only when day is "date": the date as YYYY-MM-DD if a year was given, MM-DD for a
+    month and day ("3 December" is 12-03), or just DD for a day of the month ("the 3rd" is 03).
+  - time: a clock time as HH:MM in 24 hours when one was said. "At 6" for something in the evening
+    or with no other clue is 18:00; "at 6 in the morning" is 06:00. Otherwise empty.
+  - part_of_day: morning, afternoon, evening or night when said and no clock time was given. Keep it
+    with the day: "tomorrow morning", "Friday evening".
+  - deadline: true when the words give a latest time ("by Friday", "by the 20th", "before the end of
+    the month", "before the wedding on Saturday").
+  - before: true when it must be done before a day or an event, not on it: "before the wedding on
+    Saturday", "ahead of the exam on 3 June", "before Mum arrives on the 20th". Then day, week and
+    date_text name the day of the event itself (saturday; date 06-03; date 20), and deadline is true
+    too. The plan is due before that day; it is never planned on the day of the event. "By Friday"
+    and "by the 20th" are deadlines on that day, not before it, and so is a time ("before 6 on
+    Friday" is friday, 18:00): before stays false. When the day of the event is not said ("before
+    the trip"), leave day empty. Words that only name the end of a stretch of time or a part of
+    the entry's own day are deadlines, not before: "before the end of the week", "before the end
+    of the month", "before tonight", "before lunch".
+
+  Rules that matter most:
+  - Quotes and surfaces are copied character for character from the moment. If you cannot point to
+    the words, do not record the item.
+  - Do not infer. "I was tired all day" is not a self-description of being lazy. A person is not a
+    "friend" unless the writer says so.
+  - Something already done is an accomplishment or a past event, not an intention.
+  - One intention per thing to do. "I should email the landlord and call the bank" is two.
+  - A moment with nothing to record is left out.

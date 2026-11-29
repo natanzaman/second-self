@@ -17,7 +17,7 @@ export interface Handlers {
 export class RoutedLlm {
   readonly provider = "fake";
   /** Every request, by the name it was asked under. */
-  calls: { name: string; input: string }[] = [];
+  calls: { name: string; input: string; instructions?: string; schema?: unknown }[] = [];
 
   /** `model` names it, so a test that gives one pass its own fake can tell them apart in the pipeline runs. */
   constructor(
@@ -25,9 +25,9 @@ export class RoutedLlm {
     readonly model = "fake-llm",
   ) {}
 
-  async json(request: { input: string; name?: string }): Promise<Completion> {
+  async json(request: { input: string; name?: string; instructions?: string; schema?: unknown }): Promise<Completion> {
     const name = (request.name ?? "segment") as keyof Handlers;
-    this.calls.push({ name, input: request.input });
+    this.calls.push({ name, input: request.input, instructions: request.instructions, schema: request.schema });
     const handler = this.handlers[name] ?? DEFAULTS[name];
     if (!handler) throw new AiError(`The fake model has no answer for ${name}`);
     return { data: handler(request.input), provider: this.provider, model: this.model, usage: { input_tokens: 30, output_tokens: 12 }, cost_usd: 0.003 };

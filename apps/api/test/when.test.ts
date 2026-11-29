@@ -59,6 +59,40 @@ describe("resolving the date words in an entry", () => {
     expect(resolveWhen({ day: "tomorrow", time: "25:00" }, FRIDAY).time).toBeNull();
   });
 
+  test("something to be done before a day is due the day before it, and is a deadline", () => {
+    const THURSDAY = "2026-11-26";
+    // "Before her birthday on 12 December": the event is on the 12th, the plan is due by the 11th.
+    expect(resolveWhen({ day: "date", date_text: "12-12", deadline: true, before: true }, THURSDAY)).toEqual({ date: "2026-12-11", time: null, part_of_day: null, deadline: true, precision: "day" });
+    // "Before Friday", across a month end; "before" alone makes it a deadline.
+    expect(resolveWhen({ day: "friday", before: true }, "2026-11-30")).toMatchObject({ date: "2026-12-03", deadline: true });
+    // "Before the 1st", said in November, is due on the last day of November.
+    expect(resolveWhen({ day: "date", date_text: "1", before: true }, THURSDAY).date).toBe("2026-11-30");
+    // "Before next week" is the end of this week; "before next month", the end of this one.
+    expect(resolveWhen({ day: "next_week", before: true }, FRIDAY)).toMatchObject({ date: "2026-11-29", deadline: true });
+    expect(resolveWhen({ day: "next_month", before: true }, FRIDAY)).toMatchObject({ date: "2026-11-30", deadline: true });
+    // "By the 12th" is a deadline on the 12th itself.
+    expect(resolveWhen({ day: "date", date_text: "12", deadline: true }, THURSDAY)).toMatchObject({ date: "2026-12-12", deadline: true });
+    // "Before 6 on Friday" is a time on the day itself.
+    expect(resolveWhen({ day: "friday", time: "18:00", before: true }, FRIDAY)).toMatchObject({ date: "2026-12-04", time: "18:00", deadline: true });
+    // Never earlier than the entry's own day: the named day is that day, or "before" it would be over already.
+    expect(resolveWhen({ day: "tonight", before: true }, THURSDAY)).toEqual({ date: THURSDAY, time: null, part_of_day: "evening", deadline: true, precision: "day" });
+    expect(resolveWhen({ day: "today", before: true }, THURSDAY)).toMatchObject({ date: THURSDAY, deadline: true });
+    expect(resolveWhen({ day: "today", part_of_day: "afternoon", before: true }, THURSDAY)).toMatchObject({ date: THURSDAY, part_of_day: "afternoon", deadline: true }); // "before lunch"
+    expect(resolveWhen({ day: "", part_of_day: "afternoon", before: true }, THURSDAY)).toMatchObject({ date: THURSDAY, part_of_day: "afternoon", deadline: true });
+    expect(resolveWhen({ day: "date", date_text: "26", before: true }, THURSDAY)).toMatchObject({ date: THURSDAY, deadline: true });
+    expect(resolveWhen({ day: "tomorrow", before: true }, THURSDAY)).toMatchObject({ date: THURSDAY, deadline: true });
+    // A part of the day said keeps the day and the part: "before Friday afternoon".
+    expect(resolveWhen({ day: "friday", part_of_day: "afternoon", before: true }, THURSDAY)).toEqual({ date: "2026-11-27", time: null, part_of_day: "afternoon", deadline: true, precision: "day" });
+    // "Before the end of the week / month" is the end of this week / month.
+    expect(resolveWhen({ day: "this_week", before: true }, FRIDAY)).toMatchObject({ date: "2026-11-29", deadline: true });
+    expect(resolveWhen({ day: "this_month", before: true }, FRIDAY)).toMatchObject({ date: "2026-11-30", deadline: true });
+    // "Before the weekend": the Friday before it; said during the weekend, that day itself.
+    expect(resolveWhen({ day: "weekend", before: true }, "2026-11-25")).toMatchObject({ date: "2026-11-27", deadline: true });
+    expect(resolveWhen({ day: "weekend", before: true }, "2026-11-28")).toMatchObject({ date: "2026-11-28", deadline: true });
+    // No day, nothing to be before.
+    expect(resolveWhen({ day: "", before: true }, THURSDAY)).toMatchObject({ date: null, precision: "none" });
+  });
+
   test("no date words means no date", () => {
     expect(resolveWhen({ day: "", time: "", part_of_day: "" }, FRIDAY)).toEqual({ date: null, time: null, part_of_day: null, deadline: false, precision: "none" });
     expect(resolveWhen(null, FRIDAY).date).toBeNull();

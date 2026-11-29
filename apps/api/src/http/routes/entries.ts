@@ -53,7 +53,13 @@ export function entryRoutes(app: FastifyInstance): void {
     const parsed = updateEntryRequest.safeParse(body);
     if (!parsed.success || Number.isNaN(Date.parse(parsed.data.occurred_on))) throw invalid("That is not a date.");
 
+    if (parsed.data.occurred_on === entry.occurred_on) return respond(entry.id);
     await db().updateTable("entries").set({ occurred_on: parsed.data.occurred_on, updated_at: new Date() }).where("id", "=", entry.id).execute();
+    // Dates in the entry ("tomorrow", "on Friday") are counted from the day it is about, so they
+    // are read again: extraction and suggestions run afresh. What was still waiting is withdrawn
+    // and proposed for the new day; what you accepted or dismissed stands.
+    await setStatus(entry.id, "processing");
+    await enqueueProcessing(entry.id, { trigger: "correction", force: ["extract", "propose"] });
     return respond(entry.id);
   });
 

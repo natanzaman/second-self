@@ -1,4 +1,8 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
+import { EXTRACTION_SCHEMA_WITH_BEFORE } from "../src/ai/extraction-schemas";
+import { apiRoot } from "../src/config";
 import { AiError, TransientError, ai } from "../src/ai";
 import { db, json } from "../src/db";
 import type { EntityRow, EntryRow } from "../src/db/schema";
@@ -13,7 +17,7 @@ import { locate } from "../src/pipeline/extract";
 import { RETRY_LIMIT } from "../src/pipeline/queue";
 import { FakeEmbedding, Unavailable } from "./support/fake-ai";
 import { RoutedLlm, deciding, extracting, intention, item, matching, mention, when, type Found } from "./support/fake-extraction";
-import { activeMoments, client, createOwner, currentTranscriptOf, firstAsset, process, reload, runsOf, textEntry } from "./support/helpers";
+import { activeMoments, client, createOwner, currentTranscriptOf, firstAsset, performJobs, process, reload, runsOf, textEntry } from "./support/helpers";
 import { queue } from "./support/setup";
 
 // Entries are dated around the real today, because suggestions are only made
@@ -87,7 +91,7 @@ describe("extract: what each moment holds", () => {
 
     const [run] = await runsOf(entry, "extract");
     const output = run!.output as { moment_ids: number[]; mentions: { surface: string }[]; dropped: { text: string; reason: string }[] };
-    expect([run!.status, run!.rule_version, run!.model, Number(run!.cost_usd)]).toEqual(["succeeded", "extract@1", "fake-llm", 0.003]);
+    expect([run!.status, run!.rule_version, run!.model, Number(run!.cost_usd)]).toEqual(["succeeded", "extract@2", "fake-llm", 0.003]);
     expect(output.moment_ids).toEqual([moment!.id]);
     expect((run!.input as { moments: { text: string }[] }).moments[0]!.text).toBe(moment!.text); // the full input is saved
     expect(output.mentions.map((found) => found.surface)).toEqual(["my sister", "the landlord", "sailing"]);
@@ -123,7 +127,7 @@ describe("extract: what each moment holds", () => {
   test("a long entry is read a window of moments at a time", async () => {
     const paragraphs = Array.from({ length: 5 }, (_, index) => `Paragraph ${index + 1} is about topic number ${index + 1} and nothing else at all, said plainly and at some length here.`);
     const llm = new RoutedLlm();
-    const rulebook = await db().selectFrom("rulebooks").selectAll().where("pass", "=", "extract").executeTakeFirstOrThrow();
+    const rulebook = await db().selectFrom("rulebooks").selectAll().where("pass", "=", "extract").where("active", "=", true).executeTakeFirstOrThrow();
     await db().updateTable("rulebooks").set({ params: json({ ...rulebook.params, window_moments: 2 }) }).where("id", "=", rulebook.id).execute();
 
     const { entry } = await read(paragraphs.join("\n\n"), { "topic number 4": { items: [item("event", "Topic four came up", "topic number 4", { tense: "past" })] } }, { llm });
@@ -414,6 +418,91 @@ describe("connect: links, counts and summary sheets", () => {
   });
 });
 
+describe("extract@2: dates said in an entry", () => {
+  const whenSchema = (schema: unknown) =>
+    (schema as { properties: { extractions: { items: { properties: { items: { items: { properties: { when: { properties: Record<string, unknown>; required: string[] } } } } } } } } }).properties.extractions.items.properties.items.items
+      .properties.when;
+
+  test("is the current rulebook: the model gets its instructions, the entry's own date, and a way to say 'before'", async () => {
+    const written = addDays(TODAY, -3);
+    const { entry, llm } = await read("I'll call the landlord tomorrow morning.", {}, { on: written });
+    const call = llm.calls.find((made) => made.name === "extraction")!;
+    const rulebook = await db().selectFrom("rulebooks").selectAll().where("pass", "=", "extract").where("active", "=", true).executeTakeFirstOrThrow();
+    expect(rulebook.version).toBe(2);
+    expect(call.instructions).toBe(rulebook.instructions);
+    expect(call.instructions).toMatch(/entry date/i);
+    expect(call.instructions).toMatch(/before/);
+    // Relative words are counted from the day the entry is about, not the day it was read.
+    expect(call.input).toContain(`Entry date: ${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(`${written}T00:00:00Z`).getUTCDay()]} ${written}`);
+    const schema = whenSchema(call.schema);
+    expect(schema.properties).toHaveProperty("before", { type: "boolean" });
+    expect(schema.required).toContain("before");
+    expect((await runsOf(entry, "extract"))[0]!.rule_version).toBe("extract@2");
+  });
+
+  test("extract@1 is asked in exactly its own shape, and extract@2 in the same with 'before' added", async () => {
+    // A copy of the extraction schema as it was before extract@2 (commit 4d4b8a9).
+    const frozen = JSON.parse(readFileSync(path.join(apiRoot(), "test/support/extraction-schema-v1.json"), "utf8"));
+    const entry = await textEntry("I'll call the landlord tomorrow morning.", TODAY);
+    const llm = new RoutedLlm();
+    await ai.with({ llm }, () => process(entry, { versions: { extract: 1 } }));
+    const call = llm.calls.find((made) => made.name === "extraction")!;
+    expect(JSON.parse(JSON.stringify(call.schema))).toEqual(frozen);
+
+    const withBefore = structuredClone(frozen);
+    const when = whenSchema(withBefore);
+    when.properties.before = { type: "boolean" };
+    when.required.push("before");
+    expect(JSON.parse(JSON.stringify(EXTRACTION_SCHEMA_WITH_BEFORE))).toEqual(withBefore);
+    expect((await runsOf(entry, "extract"))[0]!.rule_version).toBe("extract@1");
+  });
+
+  test("'before' is kept with the date words and resolved to the day before", async () => {
+    const birthday = addDays(TODAY, 16);
+    const { entry } = await read("I need to buy Dana the blue scarf before her birthday.", {
+      scarf: { items: [intention("Buy Dana the blue scarf", "I need to buy Dana the blue scarf before her birthday", "need", { when: when({ words: "before her birthday", day: "date", date_text: birthday, deadline: true, before: true }) })] },
+    });
+    const [row] = await itemsOf(entry);
+    expect((row!.details as { when: { before: boolean } }).when.before).toBe(true);
+    expect((row!.details as { resolved: unknown }).resolved).toEqual({ date: addDays(birthday, -1), time: null, part_of_day: null, deadline: true, precision: "day" });
+  });
+
+  test("the plan-dates fixture for the live check comes out right when the model classifies it as asked", async () => {
+    const fixture = JSON.parse(readFileSync(path.join(apiRoot(), "../app/e2e/plan-dates.json"), "utf8")) as {
+      entry_days_ago: number;
+      birthday_days_after_entry: number;
+      lines: string[];
+      expect: { line: number; model_when: Record<string, unknown>; suggestion: { kind: string; due_days_after_entry: number; notes?: string } }[];
+    };
+    const written = addDays(TODAY, -fixture.entry_days_ago);
+    const birthday = addDays(written, fixture.birthday_days_after_entry);
+    const monthName = new Date(`${birthday}T00:00:00Z`).toLocaleString("en-GB", { month: "long", timeZone: "UTC" });
+    const lines = fixture.lines.map((line) => line.replace("{birthday}", `${Number(birthday.slice(8))} ${monthName}`));
+    const sentences = lines.map((line) => line.split(/(?<=\.) /).find((sentence) => /tomorrow|before/.test(sentence))!.replace(/\.$/, ""));
+
+    const answers: Record<string, Found> = {};
+    fixture.expect.forEach((expected, index) => {
+      const quote = sentences[expected.line]!;
+      const extra = expected.model_when.day === "date" ? { date_text: birthday.slice(5) } : {};
+      const commitment = /^I'll/.test(quote) ? "plan" : "need";
+      answers[quote] = { items: [intention(`Item ${index}`, quote, commitment, { when: when({ words: quote, ...expected.model_when, ...extra }) })] };
+    });
+    await read(lines.join(" "), answers, { on: written });
+
+    const made = await suggestions("pending");
+    expect(made).toHaveLength(fixture.expect.length);
+    fixture.expect.forEach((expected, index) => {
+      const row = made[index]!;
+      const proposal = row.proposal as { due_on: string | null; notes: string | null };
+      expect(row.kind).toBe(expected.suggestion.kind);
+      expect(row.quote).toBe(sentences[expected.line]);
+      expect(proposal.due_on).toBe(addDays(written, expected.suggestion.due_days_after_entry));
+      expect(proposal.due_on).not.toBe(birthday);
+      if (expected.suggestion.notes) expect(proposal.notes).toBe(expected.suggestion.notes);
+    });
+  });
+});
+
 describe("propose: from what you said you intend to the inbox", () => {
   test("each kind of intention becomes the right kind of suggestion, and the morning plan is a set of schedule items for the day", async () => {
     const owner = await createOwner();
@@ -467,7 +556,7 @@ describe("propose: from what you said you intend to the inbox", () => {
       ["task", "Fix the bike", { title: "Fix the bike", due_on: null, notes: null }],
     ]);
     for (const row of made) {
-      expect([row.status, row.rule_version, row.entry_id, row.edited, row.decision]).toEqual(["pending", "propose@1", entry.id, false, null]);
+      expect([row.status, row.rule_version, row.entry_id, row.edited, row.decision]).toEqual(["pending", "propose@2", entry.id, false, null]);
       expect(plan).toContain(row.quote); // the words that triggered it
       expect(row.extracted_item_id).not.toBeNull();
     }
@@ -497,19 +586,134 @@ describe("propose: from what you said you intend to the inbox", () => {
     };
     const text = "The heating again. I should email the landlord tomorrow. Tomorrow I'll go to the market. And remind me to water the plants.";
 
-    // Written three days ago: "tomorrow" has passed.
+    // Written three days ago: "tomorrow" has passed, but it was still the day meant, so it stays on the task.
     const { entry } = await read(text, found, { on: addDays(TODAY, -3) });
+    const dayMeant = addDays(TODAY, -2);
     expect((await suggestions("pending")).map((row) => [row.kind, row.title, (row.proposal as { due_on?: string | null }).due_on ?? null])).toEqual([
-      ["task", "Email the landlord", null], // still worth doing, but the date is gone
+      ["task", "Email the landlord", dayMeant], // still worth doing, and overdue since that day
+      ["task", "Go to the market", dayMeant], // too late for the schedule: a task due that day
       ["task", "Water the plants", null], // nothing to ring a bell at
     ]);
-    expect(((await runsOf(entry, "propose"))[0]!.output as { skipped: { reason: string }[] }).skipped.map((skipped) => skipped.reason)).toEqual(["that day has passed"]);
+    expect(((await runsOf(entry, "propose"))[0]!.output as { skipped: unknown[] }).skipped).toEqual([]);
 
     // An entry from two months ago proposes nothing, so importing old entries does not flood the inbox.
     const old = await read(text.replace("heating", "heating, long ago"), found, { on: addDays(TODAY, -60) });
-    expect(await suggestions("pending")).toHaveLength(2);
+    expect(await suggestions("pending")).toHaveLength(3);
     const skipped = ((await runsOf(old.entry, "propose"))[0]!.output as { skipped: { reason: string }[] }).skipped;
     expect(skipped.map((row) => row.reason)).toEqual(Array(3).fill("the entry is more than 14 days old"));
+  });
+
+  test("a page written days ago keeps the day and part of the day it meant", async () => {
+    // A page dated three days ago, read today: "tomorrow morning" was the morning after it was written.
+    const written = addDays(TODAY, -3);
+    const text = "The heating cut out again. I'll call the landlord about the heating tomorrow morning. I need to ring the plumber tomorrow afternoon.";
+    const { entry } = await read(
+      text,
+      {
+        heating: {
+          items: [
+            intention("Call the landlord about the heating", "I'll call the landlord about the heating tomorrow morning", "plan", { when: when({ words: "tomorrow morning", day: "tomorrow", part_of_day: "morning" }) }),
+            intention("Ring the plumber", "I need to ring the plumber tomorrow afternoon", "need", { when: when({ words: "tomorrow afternoon", day: "tomorrow", part_of_day: "afternoon" }) }),
+          ],
+        },
+      },
+      { on: written },
+    );
+    expect((await suggestions("pending")).map((row) => [row.kind, row.title, row.proposal, row.rule_version])).toEqual([
+      ["task", "Call the landlord about the heating", { title: "Call the landlord about the heating", due_on: addDays(written, 1), notes: "In the morning" }, "propose@2"],
+      ["task", "Ring the plumber", { title: "Ring the plumber", due_on: addDays(written, 1), notes: "In the afternoon" }, "propose@2"],
+    ]);
+    expect((await runsOf(entry, "propose"))[0]!.rule_version).toBe("propose@2");
+  });
+
+  test("something to be done before an event is a task due before it, never planned on the event's day", async () => {
+    const birthday = addDays(TODAY, 16);
+    const friday = addDays(TODAY, ((5 - new Date(`${TODAY}T00:00:00Z`).getUTCDay() + 7) % 7) || 7);
+    const text = "Dana's birthday is coming. I'll buy Dana the blue scarf before her birthday. I'll finish the report by Friday. I need to book the venue before the party.";
+    await read(text, {
+      birthday: {
+        items: [
+          intention("Buy Dana the blue scarf", "I'll buy Dana the blue scarf before her birthday", "plan", { person: "Dana", when: when({ words: "before her birthday", day: "date", date_text: birthday, deadline: true, before: true }) }),
+          intention("Finish the report", "I'll finish the report by Friday", "plan", { when: when({ words: "by Friday", day: "friday", deadline: true }) }),
+          intention("Book the venue", "I need to book the venue before the party", "need", { when: when({ words: "before the party", day: "date", date_text: birthday, deadline: true, before: true }) }),
+        ],
+      },
+    });
+    expect((await suggestions("pending")).map((row) => [row.kind, row.title, row.proposal])).toEqual([
+      ["task", "Buy Dana the blue scarf", { title: "Buy Dana the blue scarf", due_on: addDays(birthday, -1), notes: null }],
+      ["task", "Finish the report", { title: "Finish the report", due_on: friday, notes: null }],
+      ["task", "Book the venue", { title: "Book the venue", due_on: addDays(birthday, -1), notes: null }],
+    ]);
+  });
+
+  test("a deadline with a clock time keeps its time: a schedule item for a plan, a reminder for a need", async () => {
+    const friday = addDays(TODAY, ((5 - new Date(`${TODAY}T00:00:00Z`).getUTCDay() + 7) % 7) || 7);
+    const text = "By 6pm tomorrow I'll be at the station. I need to call the bank by 3 tomorrow. I need to drop off the keys before 6 on Friday.";
+    await read(text, {
+      station: {
+        items: [
+          intention("Be at the station", "By 6pm tomorrow I'll be at the station", "plan", { when: when({ words: "By 6pm tomorrow", day: "tomorrow", time: "18:00", deadline: true }) }),
+          intention("Call the bank", "I need to call the bank by 3 tomorrow", "need", { when: when({ words: "by 3 tomorrow", day: "tomorrow", time: "15:00", deadline: true }) }),
+          intention("Drop off the keys", "I need to drop off the keys before 6 on Friday", "need", { when: when({ words: "before 6 on Friday", day: "friday", time: "18:00", deadline: true, before: true }) }),
+        ],
+      },
+    });
+    expect((await suggestions("pending")).map((row) => [row.kind, row.title, row.proposal])).toEqual([
+      ["schedule_block", "Be at the station", { title: "Be at the station", date: TOMORROW, start_time: "18:00", end_time: null, part_of_day: null }],
+      ["reminder", "Call the bank", { title: "Call the bank", remind_at: instantIn("UTC", TOMORROW, "15:00").toISOString() }],
+      ["reminder", "Drop off the keys", { title: "Drop off the keys", remind_at: instantIn("UTC", friday, "18:00").toISOString() }],
+    ]);
+  });
+
+  test("a passed day keeps its date only for a few days, and never for an appointment at a time", async () => {
+    const found = {
+      Aviv: {
+        items: [
+          intention("Meet Aviv", "Tomorrow at 9 I'm meeting Aviv", "plan", { when: when({ words: "Tomorrow at 9", day: "tomorrow", time: "09:00" }) }),
+          intention("Email the landlord", "I need to email the landlord tomorrow", "need", { when: when({ words: "tomorrow", day: "tomorrow" }) }),
+          intention("Go to the market", "tomorrow I'll go to the market", "plan", { when: when({ words: "tomorrow", day: "tomorrow" }) }),
+        ],
+      },
+    };
+    const text = "Tomorrow at 9 I'm meeting Aviv. I need to email the landlord tomorrow, and tomorrow I'll go to the market.";
+
+    // Two days ago: the appointment is over, the things to do are overdue since yesterday.
+    const recent = await read(text, found, { on: addDays(TODAY, -2) });
+    expect((await suggestions("pending")).map((row) => [row.kind, row.title, (row.proposal as { due_on?: string | null }).due_on])).toEqual([
+      ["task", "Email the landlord", YESTERDAY],
+      ["task", "Go to the market", YESTERDAY],
+    ]);
+    expect(((await runsOf(recent.entry, "propose"))[0]!.output as { skipped: { text: string; reason: string }[] }).skipped).toMatchObject([{ text: "Meet Aviv", reason: "that day has passed" }]);
+
+    // Ten days ago: beyond past_day_max_days, a passed day is dropped as in v1.
+    await db().updateTable("suggestions").set({ status: "dismissed", decided_at: new Date() }).execute();
+    const old = await read(text.replace("Aviv", "Aviv again"), {
+      "Aviv again": { items: [intention("Ring the plumber", "I need to email the landlord tomorrow", "need", { when: when({ words: "tomorrow", day: "tomorrow" }) }), intention("Walk to the harbour", "tomorrow I'll go to the market", "plan", { when: when({ words: "tomorrow", day: "tomorrow" }) })] },
+    }, { on: addDays(TODAY, -10) });
+    expect((await suggestions("pending")).map((row) => [row.kind, row.title, (row.proposal as { due_on?: string | null }).due_on])).toEqual([["task", "Ring the plumber", null]]);
+    expect(((await runsOf(old.entry, "propose"))[0]!.output as { skipped: { reason: string }[] }).skipped.map((skipped) => skipped.reason)).toEqual(["that day has passed"]);
+  });
+
+  test("entries proposed under propose@1 keep its rules: a passed day loses its date, and a deadline plan goes on the schedule", async () => {
+    const text = "I should email the landlord tomorrow. Tomorrow I'll go to the market. I'll finish the report by Friday.";
+    const entry = await textEntry(text, addDays(TODAY, -3));
+    const llm = new RoutedLlm({
+      extraction: extracting({
+        landlord: {
+          items: [
+            intention("Email the landlord", "I should email the landlord tomorrow", "need", { when: when({ words: "tomorrow", day: "tomorrow" }) }),
+            intention("Go to the market", "Tomorrow I'll go to the market", "plan", { when: when({ words: "Tomorrow", day: "tomorrow" }) }),
+            intention("Finish the report", "I'll finish the report by Friday", "plan", { when: when({ words: "by Friday", day: "date", date_text: addDays(TODAY, 4), deadline: true }) }),
+          ],
+        },
+      }),
+    });
+    await ai.with({ llm }, () => process(entry, { versions: { propose: 1 } }));
+    expect((await suggestions("pending")).map((row) => [row.kind, row.title, row.rule_version, (row.proposal as { due_on?: string | null; date?: string }).due_on ?? (row.proposal as { date?: string }).date ?? null])).toEqual([
+      ["task", "Email the landlord", "propose@1", null],
+      ["schedule_block", "Finish the report", "propose@1", addDays(TODAY, 4)],
+    ]);
+    expect(((await runsOf(entry, "propose"))[0]!.output as { skipped: { reason: string }[] }).skipped.map((skipped) => skipped.reason)).toEqual(["that day has passed"]);
   });
 
   test("nothing is proposed twice: not while it waits, not after you decided, not when it is already a task", async () => {
@@ -730,12 +934,12 @@ describe("the life of what was read", () => {
   test("re-running extraction under a new rulebook replaces what the old one read, and both runs stay", async () => {
     const llm = new RoutedLlm();
     const { entry } = await read(TEXT, found, { llm });
-    await db().insertInto("rulebooks").values({ pass: "extract", version: 2, instructions: "v2", params: json({}), checksum: "x" }).execute();
+    await db().insertInto("rulebooks").values({ pass: "extract", version: 3, instructions: "v3", params: json({}), checksum: "x" }).execute();
 
     llm.handlers.extraction = extracting({ Lunch: { mentions: [mention("Dana", "person", { name: "Dana" })], items: [intention("Email the landlord", "I should email the landlord", "need")] } });
-    await ai.with({ llm }, () => process(entry, { trigger: "rerun", force: ["extract"], versions: { extract: 2 } }));
+    await ai.with({ llm }, () => process(entry, { trigger: "rerun", force: ["extract"], versions: { extract: 3 } }));
 
-    expect((await runsOf(entry, "extract")).map((run) => [run.rule_version, run.trigger])).toEqual([["extract@1", "upload"], ["extract@2", "rerun"]]);
+    expect((await runsOf(entry, "extract")).map((run) => [run.rule_version, run.trigger])).toEqual([["extract@2", "upload"], ["extract@3", "rerun"]]);
     expect((await itemsOf(entry)).map((row) => row.text)).toEqual(["Email the landlord"]);
     expect(await itemsOf(entry, false)).toHaveLength(2);
     expect((await entities("person")).map((person) => [person.name, person.mention_count])).toEqual([["Dana", 1], ["The landlord", 0]]);
@@ -798,7 +1002,7 @@ describe("what the pipeline writes is what the inbox, the day and the people scr
     const inbox = (await api.get("/api/suggestions")).json;
     expect(inbox.pending_count).toBe(3);
     const byKind = Object.fromEntries(inbox.suggestions.map((suggestion: { kind: string }) => [suggestion.kind, suggestion]));
-    expect(byKind.task).toMatchObject({ title: "Email the landlord", quote: "I should email the landlord", entry_id: entry.id, rule_version: "propose@1" });
+    expect(byKind.task).toMatchObject({ title: "Email the landlord", quote: "I should email the landlord", entry_id: entry.id, rule_version: "propose@2" });
     expect(byKind.question).toMatchObject({ title: "Is Dana the same person as Dana Levi?", rule_version: "resolve@1" });
 
     // The plan you said this morning waits on the day, to confirm in one tap.
@@ -941,5 +1145,64 @@ describe("one job per pass, and failures that stay where they are", () => {
       ["Email the landlord", "pending"],
     ]);
     expect((await runsOf(entry, "propose")).map((run) => run.trigger)).toEqual(["upload", "rerun"]);
+  });
+});
+
+describe("putting an entry's date right", () => {
+  test("re-reads the dates in it: what was waiting is proposed again for the new day, once, and what you decided stands", async () => {
+    const owner = await createOwner();
+    const api = await client();
+    await api.signIn(owner);
+    const found = {
+      landlord: {
+        items: [
+          intention("Email the landlord", "I need to email the landlord tomorrow", "need", { when: when({ words: "tomorrow", day: "tomorrow" }) }),
+          intention("Fix the bike", "I should fix the bike tomorrow", "need", { when: when({ words: "tomorrow", day: "tomorrow" }) }),
+        ],
+      },
+    };
+    const { entry, llm } = await read("I need to email the landlord tomorrow. I should fix the bike tomorrow.", found);
+    const first = await suggestions();
+    expect(first.map((row) => [row.title, (row.proposal as { due_on: string }).due_on])).toEqual([
+      ["Email the landlord", TOMORROW],
+      ["Fix the bike", TOMORROW],
+    ]);
+    expect((await api.post(`/api/suggestions/${first[1]!.id}/accept`, {})).status).toBe(200); // you took the bike task as it was
+
+    // The page was written two days ago, not on the day it was uploaded.
+    const written = addDays(TODAY, -2);
+    const changeDate = () =>
+      ai.with({ llm }, async () => {
+        const response = await api.patch(`/api/entries/${entry.id}`, { occurred_on: written });
+        await performJobs();
+        return response;
+      });
+    expect((await changeDate()).status).toBe(200);
+    expect((await runsOf(entry)).filter((run) => run.trigger === "correction").map((run) => run.pass)).toEqual(expect.arrayContaining(["extract", "propose"]));
+
+    expect((await suggestions()).map((row) => [row.title, row.status, (row.proposal as { due_on: string }).due_on])).toEqual([
+      ["Email the landlord", "withdrawn", TOMORROW],
+      ["Fix the bike", "accepted", TOMORROW], // decided: left alone, and not proposed again
+      ["Email the landlord", "pending", YESTERDAY], // counted from the day the entry is about
+    ]);
+
+    // The same date again changes nothing and runs nothing.
+    const runs = (await runsOf(entry)).length;
+    await changeDate();
+    expect((await runsOf(entry)).length).toBe(runs);
+    expect(await suggestions("pending")).toHaveLength(1);
+  });
+
+  test("an entry saved with no date is filed under the owner's own day, not the UTC one", async () => {
+    // A zone whose calendar day differs from UTC's right now.
+    const zone = dayIn("Pacific/Kiritimati") !== dayIn("UTC") ? "Pacific/Kiritimati" : "Pacific/Pago_Pago";
+    expect(dayIn(zone)).not.toBe(dayIn("UTC"));
+    const owner = await createOwner();
+    await db().updateTable("users").set({ time_zone: zone }).where("id", "=", owner.user.id).execute();
+    const api = await client();
+    await api.signIn(owner);
+    const created = await api.post("/api/entries", { inputs: [{ text: "Just a line." }] });
+    expect(created.status).toBe(201);
+    expect(created.json.entry.occurred_on).toBe(dayIn(zone));
   });
 });

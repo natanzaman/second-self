@@ -1,0 +1,32 @@
+{
+  "_comment": [
+    "For a manual live check of extract@2 and propose@2 with a real model; no script reads it except",
+    "apps/api/test/extraction.test.ts, which runs it through the pipeline with the fake model.",
+    "Two plans whose dates went wrong on a back-dated handwritten page under extract@1 / propose@1.",
+    "Steps: 1. Start the API with a real language model (AI_LLM=claude:claude-opus-5-5) and sign in.",
+    "2. Fill {birthday} in the second line with the entry date plus birthday_days_after_entry days, written like '12 December'.",
+    "3. POST /api/entries with occurred_on = the day you run this minus entry_days_ago, and the two lines as one text input.",
+    "4. When the entry is ready, GET /api/suggestions?limit=50 and find the two suggestions by their quotes.",
+    "5. Each must have the kind, due date (entry date plus due_days_after_entry) and notes below; rule_version propose@2,",
+    "   and GET /api/entries/:id/runs shows the extract run as extract@2.",
+    "model_when is what the model should return in the date words for that line (the test's fake answers with it)."
+  ],
+  "entry_days_ago": 3,
+  "birthday_days_after_entry": 16,
+  "lines": [
+    "The heating cut out again at 3am. I'll call the landlord about the heating tomorrow morning.",
+    "I need to buy Dana the blue scarf before her birthday on {birthday}."
+  ],
+  "expect": [
+    {
+      "line": 0,
+      "model_when": { "day": "tomorrow", "part_of_day": "morning" },
+      "suggestion": { "kind": "task", "due_days_after_entry": 1, "notes": "In the morning" }
+    },
+    {
+      "line": 1,
+      "model_when": { "day": "date", "deadline": true, "before": true },
+      "suggestion": { "kind": "task", "due_days_after_entry": 15 }
+    }
+  ]
+}
