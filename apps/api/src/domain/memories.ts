@@ -71,15 +71,28 @@ interface MomentRecord {
   occurred_on: string;
 }
 
-async function momentFor(id: number, conn: Db): Promise<MomentRecord> {
-  const row = await conn
+interface MomentRecordWithEntry extends MomentRecord {
+  archived: boolean;
+}
+
+/** The moment, or undefined. With `lock`, its row is held until the transaction ends, so two writes from it take turns. */
+async function findMoment(id: number, conn: Db, lock = false): Promise<MomentRecordWithEntry | undefined> {
+  if (!Number.isSafeInteger(id)) return undefined;
+  let query = conn
     .selectFrom("moments as m")
     .innerJoin("entries as e", "e.id", "m.entry_id")
-    .select(["m.id", "m.text", "m.active", "m.entry_id", "m.asset_id", "e.occurred_on"])
-    .where("m.id", "=", id)
-    .executeTakeFirst();
+    .select(["m.id", "m.text", "m.active", "m.entry_id", "m.asset_id", "e.occurred_on", sql<boolean>`e.archived_at IS NOT NULL`.as("archived")])
+    .where("m.id", "=", id);
+  if (lock) query = query.forUpdate("m");
+  return query.executeTakeFirst();
+}
+
+/** A moment a new passage may come from: it exists, is the current reading, and its entry is not archived. */
+async function momentFor(id: number, conn: Db, lock = false): Promise<MomentRecord> {
+  const row = await findMoment(id, conn, lock);
   if (!row) throw invalid("That passage doesn't exist.");
   if (!row.active) throw invalid("That passage was replaced when the entry was read again. Open the entry and choose it there.");
+  if (row.archived) throw invalid("That entry is archived. Bring it back before remembering from it.");
   return row;
 }
 
@@ -227,23 +240,43 @@ async function setLevel(tx: Db, memory: MemoryRow, level: MemoryLevel, reason: s
     .execute();
 }
 
-/** The first and last days a passage supports it. A contradicting passage stays visible but moves neither. */
+/**
+ * The first and last days, worked out again from the passages that remain:
+ * those that support it, or, when none does (a goal kept before this rule),
+ * all of them. A memory with no passage at all keeps the day it was made on.
+ */
 async function refreshSeen(id: number, tx: Db): Promise<void> {
-  const span = await sql<{ first: string | null; last: string | null; supporting: string }>`
+  const span = await sql<{ first: string | null; last: string | null; supporting: string; total: string; any_first: string | null; any_last: string | null }>`
     SELECT min(e.occurred_on) FILTER (WHERE ev.stance = 'supports') AS first,
            max(e.occurred_on) FILTER (WHERE ev.stance = 'supports') AS last,
-           count(*) FILTER (WHERE ev.stance = 'supports') AS supporting
+           count(*) FILTER (WHERE ev.stance = 'supports') AS supporting,
+           count(*) AS total, min(e.occurred_on) AS any_first, max(e.occurred_on) AS any_last
     FROM evidence ev JOIN moments m ON m.id = ev.moment_id JOIN entries e ON e.id = m.entry_id
     WHERE ev.core_memory_id = ${id}`.execute(tx);
   const row = span.rows[0];
-  if (!row || Number(row.supporting) === 0) return;
-  await tx.updateTable("core_memories").set({ first_seen_on: row.first, last_seen_on: row.last, updated_at: new Date() }).where("id", "=", id).execute();
+  if (!row || Number(row.total) === 0) return;
+  const supported = Number(row.supporting) > 0;
+  await tx
+    .updateTable("core_memories")
+    .set({ first_seen_on: supported ? row.first : row.any_first, last_seen_on: supported ? row.last : row.any_last, updated_at: new Date() })
+    .where("id", "=", id)
+    .execute();
 }
 
-/** Adds one passage to a core memory, unless that same passage is already there. True when it was added. */
+const STANCE_WORDS: Record<string, string> = { supports: "supporting it", contradicts: "saying the opposite" };
+
+/**
+ * Adds one passage to a core memory. The same passage twice is kept once
+ * (false); the same passage with the other stance is refused, since one
+ * passage cannot say both.
+ */
 async function addPassage(tx: Db, memoryId: number, moment: Pick<MomentRecord, "id">, quote: string, note: string | null, stance: EvidenceStance = "supports"): Promise<boolean> {
-  const existing = await tx.selectFrom("evidence").select(["id", "quote"]).where("core_memory_id", "=", memoryId).where("moment_id", "=", moment.id).execute();
-  if (existing.some((row) => normalise(row.quote) === normalise(quote))) return false;
+  const existing = await tx.selectFrom("evidence").select(["id", "quote", "stance"]).where("core_memory_id", "=", memoryId).where("moment_id", "=", moment.id).execute();
+  const same = existing.find((row) => normalise(row.quote) === normalise(quote));
+  if (same) {
+    if (same.stance === stance) return false;
+    throw new HttpError(409, "already_there", `That passage is already here, as ${STANCE_WORDS[same.stance] ?? "it was"}.`);
+  }
   await tx.insertInto("evidence").values({ core_memory_id: memoryId, moment_id: moment.id, quote, note, stance }).execute();
   return true;
 }
@@ -268,19 +301,37 @@ async function insertMemory(tx: Db, values: { statement: string; kind: string; d
   return memory;
 }
 
-/** "Remember this": a core memory made from a passage, never without one. */
-export async function createMemory(body: CreateMemoryRequest): Promise<CoreMemoryDetail> {
-  const id = await db()
+/**
+ * "Remember this": a core memory made from a passage, never without one. The
+ * same statement from the same words, while that memory stands, is the one
+ * already made (created false): a second tap, or the same request sent twice
+ * at once, makes nothing new. The moment's row is locked while this runs, so
+ * two requests from one passage take turns.
+ */
+export async function createMemory(body: CreateMemoryRequest): Promise<{ detail: CoreMemoryDetail; created: boolean }> {
+  const made = await db()
     .transaction()
     .execute(async (tx) => {
       const statement = statementOf(body.statement);
-      const moment = await momentFor(body.moment_id, tx);
+      const moment = await momentFor(body.moment_id, tx, true);
       const quote = quoteFrom(moment, body.quote);
+      const standing = await tx
+        .selectFrom("core_memories as c")
+        .innerJoin("evidence as ev", "ev.core_memory_id", "c.id")
+        .select(["c.id", "ev.quote"])
+        .where("ev.moment_id", "=", moment.id)
+        .where("c.statement", "=", statement)
+        .where("c.life_cycle", "<>", "archived")
+        .orderBy("c.id")
+        .execute();
+      const already = standing.find((row) => normalise(row.quote) === normalise(quote));
+      if (already) return { id: already.id, created: false };
+
       const memory = await insertMemory(tx, { statement, kind: body.kind, day: moment.occurred_on });
       await addPassage(tx, memory.id, moment, quote, noteOf(body.note));
-      return memory.id;
+      return { id: memory.id, created: true };
     });
-  return memoryDetail(id);
+  return { detail: await memoryDetail(made.id), created: made.created };
 }
 
 export async function addEvidence(id: number, body: AddEvidenceRequest): Promise<{ detail: CoreMemoryDetail; added: boolean }> {
@@ -354,10 +405,14 @@ export async function removeEvidence(id: number, evidenceId: number): Promise<Co
   await db()
     .transaction()
     .execute(async (tx) => {
+      // The memory's row is locked first, so two removals at once take turns and cannot both pass the checks below.
       await lock(id, tx);
-      await evidenceRow(id, evidenceId, tx);
-      const left = await tx.selectFrom("evidence").select((eb) => eb.fn.countAll<string>().as("count")).where("core_memory_id", "=", id).executeTakeFirstOrThrow();
-      if (Number(left.count) <= 1) throw new HttpError(409, "last_evidence", "A core memory needs at least one passage. Add another before removing this one, or archive the memory.");
+      const removing = await evidenceRow(id, evidenceId, tx);
+      const others = await tx.selectFrom("evidence").select("stance").where("core_memory_id", "=", id).where("id", "<>", evidenceId).execute();
+      if (others.length === 0) throw new HttpError(409, "last_evidence", "A core memory needs at least one passage. Add another before removing this one, or archive the memory.");
+      if (removing.stance === "supports" && !others.some((row) => row.stance === "supports")) {
+        throw new HttpError(409, "last_evidence", "A core memory needs at least one passage that supports it. Add another before removing this one, or archive the memory.");
+      }
       await tx.deleteFrom("evidence").where("id", "=", evidenceId).execute();
       await refreshSeen(id, tx);
     });
@@ -381,16 +436,24 @@ export async function rememberGoal(
 
   let memory: MemoryRow;
   if (earlier) {
+    // The suggestion kept its link when it was reopened, so accepting again revives
+    // the same memory. Its statement and kind are yours by now: they are left alone.
     memory = earlier;
-    await tx.updateTable("core_memories").set({ statement, updated_at: new Date() }).where("id", "=", memory.id).execute();
     await restoreIn(tx, memory, REASONS.goalAccepted);
   } else {
+    // The goal's title is the statement only when the memory is first made.
     memory = await insertMemory(tx, { statement, kind: "goal", day });
   }
-  // No belief without evidence: the goal points at the passage it came from.
-  if (goal.moment_id !== null) {
-    await addPassage(tx, memory.id, { id: goal.moment_id }, goal.quote ?? statement, "You accepted this as a goal.");
-    await refreshSeen(memory.id, tx);
+  // No belief without evidence: the goal points at the passage it came from, in
+  // that passage's own words, once, and only while it is the current reading.
+  const moment = goal.moment_id !== null ? await findMoment(goal.moment_id, tx) : undefined;
+  if (moment?.active && !moment.archived) {
+    const already = await tx.selectFrom("evidence").select("id").where("core_memory_id", "=", memory.id).where("moment_id", "=", moment.id).executeTakeFirst();
+    if (!already) {
+      const quote = goal.quote && normalise(moment.text).includes(normalise(goal.quote)) ? normalise(goal.quote) : moment.text.trim();
+      await addPassage(tx, memory.id, moment, quote, "You accepted this as a goal.");
+      await refreshSeen(memory.id, tx);
+    }
   }
   return memory.id;
 }

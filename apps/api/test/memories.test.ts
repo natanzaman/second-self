@@ -371,7 +371,8 @@ describe("goals accepted from the inbox", () => {
     const again = await api.post(`/api/suggestions/${goal.id}/accept`, { changes: { title: "Read poetry every week" } });
     expect(again.json.suggestion.result.core_memory_id).toBe(id);
     const back = await api.get(`/api/memories/${id}`);
-    expect(back.json.memory).toMatchObject({ statement: "Read poetry every week", life_cycle: "active", level: 4 });
+    // Reviving leaves the statement as it was; the edited title does not overwrite it.
+    expect(back.json.memory).toMatchObject({ statement: "Read more poetry", life_cycle: "active", level: 4 });
     expect(back.json.evidence).toHaveLength(1);
     expect(back.json.level_changes.map((row: any) => [row.old_level, row.new_level])).toEqual([
       [null, 3],

@@ -50,8 +50,9 @@ export function memoryRoutes(app: FastifyInstance): void {
   app.get<WithId>("/api/memories/:id", async (request): Promise<CoreMemoryDetail> => memoryDetail(idParam(request.params.id)));
 
   app.post("/api/memories", async (request, reply): Promise<CoreMemoryDetail> => {
-    const detail = await createMemory(parse(createMemoryRequest, request.body));
-    reply.code(201);
+    // The same memory sent again (a double tap) answers with the one already made.
+    const { detail, created } = await createMemory(parse(createMemoryRequest, request.body));
+    reply.code(created ? 201 : 200);
     return detail;
   });
 
