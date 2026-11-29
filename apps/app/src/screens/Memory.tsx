@@ -10,7 +10,7 @@ import {
   type UpdateMemoryRequest,
 } from "@second-self/shared";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api, ApiError, OfflineError } from "../lib/api";
 import { dayAndMonth, weekday } from "../lib/dates";
@@ -64,23 +64,32 @@ export function Memory() {
     }
   }, [id]);
 
+  // A half-typed edit survives a visit to an entry and back: only the memory is read again.
   useFocusEffect(
     useCallback(() => {
-      setEditing(false);
       void load();
     }, [load]),
   );
 
+  // Changes go to the journal one at a time, each after the last has answered,
+  // so what the screen shows is always what the journal last stored (three quick
+  // taps on the level cannot land out of order).
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+
   /** Makes one change and shows the memory as the journal now has it. */
-  async function change(path: string, method: "PATCH" | "DELETE", body?: unknown): Promise<boolean> {
-    try {
-      setDetail(await api<CoreMemoryDetail>(path, { method, body }));
-      setProblem(null);
-      return true;
-    } catch (error) {
-      setProblem(failureText(error));
-      return false;
-    }
+  function change(path: string, method: "PATCH" | "DELETE", body?: unknown): Promise<boolean> {
+    const next = queue.current.then(async () => {
+      try {
+        setDetail(await api<CoreMemoryDetail>(path, { method, body }));
+        setProblem(null);
+        return true;
+      } catch (error) {
+        setProblem(failureText(error));
+        return false;
+      }
+    });
+    queue.current = next;
+    return next;
   }
   const update = (body: UpdateMemoryRequest) => change(`/api/memories/${id}`, "PATCH", body);
 
@@ -101,7 +110,8 @@ export function Memory() {
 
   const { memory, evidence, level_changes } = detail;
   const archived = memory.life_cycle === "archived";
-  const settable = !archived && (memory.level === 4 || memory.level === 3 || memory.level === 2);
+  // Any level can be changed while it stands; one below Background (a goal kept before levels were set by hand) shows none chosen.
+  const chosen = memory.level === 4 || memory.level === 3 || memory.level === 2 ? (`${memory.level}` as const) : "none";
 
   return (
     <Screen>
@@ -155,13 +165,13 @@ export function Memory() {
         </Row>
       )}
 
-      {settable && (
+      {!archived && (
         <Section title="Level">
           <View style={{ marginLeft: -10 }}>
-            <Choices label="Level" options={LEVEL_CHOICES} value={`${memory.level as SettableLevel}`} onChange={(level) => void update({ level: Number(level) as SettableLevel })} />
+            <Choices<`${SettableLevel}` | "none"> label="Level" options={LEVEL_CHOICES} value={chosen} onChange={(level) => level !== "none" && void update({ level: Number(level) as SettableLevel })} />
           </View>
           <T variant="small" soft testID="level-meaning" style={{ marginTop: 6 }}>
-            {LEVEL_MEANINGS[memory.level as SettableLevel]}
+            {chosen === "none" ? "Passing: mentioned once or twice. Choose a level to keep it." : LEVEL_MEANINGS[memory.level as SettableLevel]}
           </T>
         </Section>
       )}

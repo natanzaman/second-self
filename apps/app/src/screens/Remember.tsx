@@ -10,7 +10,7 @@ import {
   type ItemKind,
   type MemoryKind,
 } from "@second-self/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api } from "../lib/api";
 import { useTheme } from "../theme";
@@ -56,8 +56,12 @@ export function RememberForm({ passage, onSaved, onCancel }: Props) {
   const [problem, setProblem] = useState<string | null>(null);
 
   const quote = passage.exact ? passage.quote : undefined;
+  // State changes only after a render; two taps in one frame both see busy as false. The ref does not wait.
+  const sending = useRef(false);
 
   async function save(path: string, body: CreateMemoryRequest | AddEvidenceRequest) {
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     setProblem(null);
     try {
@@ -65,6 +69,7 @@ export function RememberForm({ passage, onSaved, onCancel }: Props) {
     } catch (error) {
       setProblem(failureText(error));
       setBusy(false);
+      sending.current = false;
     }
   }
 

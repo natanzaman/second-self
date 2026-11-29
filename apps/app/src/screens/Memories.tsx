@@ -55,11 +55,13 @@ export function Memories() {
   );
 
   async function openArchived() {
-    setShowArchived(true);
     try {
       setArchived((await api<CoreMemoryList>("/api/memories?archived=1")).memories);
-    } catch {
-      setArchived([]);
+      setShowArchived(true);
+      setProblem(null);
+    } catch (error) {
+      // One line, as for the list itself; the way to them stays where it was.
+      setProblem(error instanceof OfflineError ? "No connection. Archived core memories will load when you're back online." : "Archived core memories couldn't be loaded.");
     }
   }
 

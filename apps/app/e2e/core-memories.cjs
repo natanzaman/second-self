@@ -110,10 +110,19 @@ function check(what, ok, detail = "") {
   await statementField.fill("I keep coming back to sailing");
   await live('[role="radio"][aria-label="Interest"]').click();
   await shots("01-remember-moment");
-  await live('[role="button"]').filter({ hasText: /^Save$/ }).click();
+  // Two taps in the same instant, before the screen can redraw: one request.
+  const creates = [];
+  const countCreate = (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/memories" && creates.push(request);
+  page.on("request", countCreate);
+  await live('[role="button"]').filter({ hasText: /^Save$/ }).evaluate((button) => {
+    button.click();
+    button.click();
+  });
   await tid("moment-memories").waitFor();
   check("the moment now says it backs a core memory, as a link", /Backs a core memory: I keep coming back to sailing/.test(await tid("moment-memories").innerText()));
   check("the form has closed", (await tid("remember-form").count()) === 0);
+  page.off("request", countCreate);
+  check("a double tap on Save sends one request", creates.length === 1, `${creates.length} sent`);
   await shots("02-moment-backs");
 
   // --- an item found in a moment, with its prefill ---
@@ -239,6 +248,34 @@ function check(what, ok, detail = "") {
   await tid("memory-title").filter({ hasText: "Learn to sail properly" }).waitFor();
   check("the goal's page says where it came from and stands on its passage", (await page.getByText("Kept when you accepted it as a goal in the inbox.").count()) >= 1 && (await tid("evidence-quote").innerText()) === "I really want to learn to sail properly.");
   check("at Active, marked by you", /^Active\. Marked by you\./.test(await tid("memory-level").innerText()));
+
+  // A goal kept before levels were set by hand sits at 1, Passing: its level can still be chosen.
+  execFileSync("psql", ["-q", "-d", process.env.SEED_DB, "-c", "UPDATE core_memories SET level = 1 WHERE statement = 'Learn to sail properly'"], { stdio: ["ignore", "ignore", "inherit"] });
+  await page.reload();
+  await tid("memory-title").filter({ hasText: "Learn to sail properly" }).waitFor();
+  check("a memory at Passing offers the three levels, none of them chosen", (await live('[role="radiogroup"][aria-label="Level"] [role="radio"]').count()) === 3 && (await live('[role="radiogroup"][aria-label="Level"] [role="radio"][aria-checked="true"]').count()) === 0);
+  await live('[role="radio"][aria-label="Background"]').click();
+  await page.waitForFunction(() => /^Background\. Set by you\./.test(document.querySelector('[data-testid="memory-level"]:not([inert] *)')?.innerText ?? ""));
+  check("and one tap sets it", true);
+
+  // Quick taps on the level go one at a time: what shows is what was stored last.
+  await live('[role="radio"][aria-label="Defining"]').evaluate((defining) => {
+    defining.click();
+    document.querySelector('[role="radio"][aria-label="Active"]:not([inert] *)').click();
+  });
+  await page.waitForFunction(() => /^Active\. Set by you\./.test(document.querySelector('[data-testid="memory-level"]:not([inert] *)')?.innerText ?? ""));
+  const stored = (await api(`/api/memories/${Number(page.url().match(/memories\/(\d+)/)[1])}`)).json.memory.level_name;
+  check("two quick level taps end on the second, on screen and in the journal", stored === "Active", stored);
+
+  // A half-typed edit survives opening the passage and coming back.
+  await live('[role="link"]').filter({ hasText: /^Edit$/ }).click();
+  await live('[aria-label="What to remember"]').fill("Learn to sail, prop");
+  await tid("evidence-quote").first().click();
+  await tid("moment-target").waitFor();
+  await page.goBack();
+  await tid("memory-title").filter({ hasText: "Learn to sail properly" }).waitFor();
+  check("a half-typed edit is still there after visiting the entry", (await live('[aria-label="What to remember"]').inputValue()) === "Learn to sail, prop");
+  await live('[role="button"]').filter({ hasText: /^Cancel$/ }).click();
   await live('[role="link"]').filter({ hasText: /^Back to core memories$/ }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="memory-statement"]')].filter((node) => !node.closest("[inert]")).length === 3);
   check("and is in the list like any other", (await tid("memory-statement").allInnerTexts()).includes("Learn to sail properly"), JSON.stringify(await tid("memory-statement").allInnerTexts()));
@@ -278,6 +315,18 @@ function check(what, ok, detail = "") {
   await page.getByText(/^No connection\. Your core memories will load when you're back online\.$/).waitFor();
   check("the list with no connection is one line, not an error wall", (await live('[role="alert"]').count()) === 0);
   await shots("13-offline-list");
+  await context.setOffline(false);
+
+  // The archived ones, when they cannot load: the same one line, not an empty section.
+  const invoice = (await api("/api/memories")).json.memories.find((memory) => memory.statement === "Sent the invoice to the client");
+  await api(`/api/memories/${invoice.id}`, "PATCH", { archived: true });
+  await nav("Timeline").click();
+  await live('[role="link"]').filter({ hasText: /^Core memories$/ }).click();
+  await tid("show-archived").waitFor();
+  await context.setOffline(true);
+  await tid("show-archived").click();
+  await page.getByText(/^No connection\. Archived core memories will load when you're back online\.$/).waitFor();
+  check("the archived list with no connection says so in one line, and the way to it stays", (await tid("show-archived").count()) === 1);
   await context.setOffline(false);
 
   const unexpected = errors.filter((error) => !/ERR_INTERNET_DISCONNECTED|Failed to fetch|409 \(Conflict\)/.test(error));
