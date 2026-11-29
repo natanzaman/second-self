@@ -72,7 +72,8 @@ TestFlight build to talk to yet.
 Chromium with a fake microphone and camera (`journey.cjs`, `installed.cjs`),
 walks phase 2 with real models (`phase2-journey.cjs`) or seeded rows
 (`phase2-screens.cjs`), and makes the phone's exact requests against the API
-(`phone-contract.cjs`).
+(`phone-contract.cjs`). `apps/app/e2e/run.sh <script>` runs one of them against
+the built server and a fresh database; the test media is in `apps/app/e2e/media`.
 
 Nothing native has been run on a device yet. Recording with the phone locked,
 the camera, film, background upload, push registration and the phone's local
