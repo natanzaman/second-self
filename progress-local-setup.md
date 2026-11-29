@@ -158,3 +158,37 @@ Natan's answers to the phase 2 decisions: (1) "which is best to impl? changing d
 1. Speech service, still open. Recommended: AssemblyAI, with Deepgram to compare; whisper-1 ends 2027-02-26, and with Claude for everything else it is the only thing OpenAI still does here.
 2. Confirm the Gemini key is on a paid project (Google AI Studio, API keys page). Recommended: check before journaling real entries.
 3. Record in the spec's Decision log: Claude for handwriting and language, Gemini embeddings, core memories can be made by hand. Recommended: yes; not done from the cloud.
+
+## Cloud session: live checks Natan asked for, simulator handoff, speech work started (2026-11-29 03:16Z, main at 889ff2a)
+
+Natan asked the cloud session to try three things it had listed as not verified (a live Claude call, the Gemini key's tier, the strong models on the new code) and to have the phone side tried in a simulator, by a local session if needed. He also approved the speech recommendation ("AssemblyAI, with Deepgram to compare ... sounds good to me please. def wanna use a good speech service as muhc as possible") and the spec Decision log rows ("yes please").
+
+### Claude: the key reaches the machine, and Anthropic refuses it
+- SECOND_SELF_ANTHROPIC_API_KEY is now present in the cloud environment after a restart.
+- Every call fails before any model runs: HTTP 400 invalid_request_error, "This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace." Sending the header with the value "default" is refused too ("must be a valid workspace ID").
+- So there is still no live Claude call. Nothing in the app sends a workspace id today. Waiting on Natan: a key made inside a workspace, or the workspace id plus a small change to send it.
+- Side effect to know: with that variable set, Claude becomes the default for language and handwriting, and every such pass fails. Until the key works, set AI_LLM and AI_VISION to an OpenAI model explicitly.
+
+### Gemini key: free tier
+- How it was found, without the Google console: one call to a model that has no free quota (gemini-4-carbon) answered 429 with quota metrics named generate_content_free_tier_input_token_count and "...-FreeTier", limit 0. A key on a billed project is not counted against free-tier quotas.
+- Meaning: Google's terms for unpaid use let it use what is sent to improve its products, with human review, and say not to send personal information. Real journal text should not go through this key. Either enable billing on that Google project (the key stays the same), or set AI_EMBEDDING=openai:text-embedding-3-small until then.
+
+### Strong models on the new code: pass
+- apps/app/e2e/phase2-journey.cjs against the built server with AI_LLM=openai:gpt-5.5 and AI_VISION=openai:gpt-5.5 (whisper-1 speech, gemini-embedding-2@1536): every check passed. All three plans in the spoken entry were caught with the right times (lunch with Aviv 13:00, call Dana 19:00, budget draft in the morning).
+- Cost from pipeline_runs for the 3 entries: about $0.165 (extract $0.133, summaries $0.021, segment $0.007, propose $0.004). Extract took about 12 s an entry. The same journey on gpt-5.4-mini costs a few cents.
+
+### Spec Decision log (Claude Docs, now revision 74)
+- Four rows added to "Your own answers": Claude for handwriting and language; Gemini embeddings; a dedicated speech service, AssemblyAI with Deepgram to compare; core memories can be made by hand.
+
+### Phone: handed to a local session
+- The cloud has no Mac, and the Mac's folders are not offered to cloud sessions (list_computer_folders: "not_available" for second-self). docs/handoff-ios-simulator-check.md is the brief for a local session: a separate database, port and storage folder, expo run:ios in the simulator, twelve things to check in order, what a simulator cannot show.
+
+### Speech providers: in progress
+- Branch second-self-speech-providers, one Opus (medium) agent in its own worktree: AssemblyAI and Deepgram behind the speech interface, tested against local stand-ins, whisper-1 kept as the last fallback, a command to compare services on the same recording. Review, merge and a log entry follow. A live run needs accounts and keys for both services and their API hosts allowed in the cloud environment; none of that exists yet.
+
+### Not verified
+- Claude, still. Anything native. AssemblyAI and Deepgram against the real services.
+
+### Decisions for Natan
+1. The Claude key. Recommended: make a new key inside a workspace in the Claude Console (the Default workspace is fine) and put it in SECOND_SELF_ANTHROPIC_API_KEY; nothing else changes. Otherwise: send the workspace id and the app will be changed to pass it.
+2. The Gemini key. Recommended: enable billing on its Google project before any real entry; embeddings cost cents.
