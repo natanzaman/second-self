@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AiError, NotConfigured, Refused, TransientError, ai } from "../src/ai";
 import { MOMENTS_SCHEMA } from "../src/ai/schemas";
 import { resetConfig } from "../src/config";
@@ -23,6 +23,10 @@ let requests: Recorded[];
 /** `cut` sends the status and half the body, then drops the connection. */
 let respond: (request: Recorded) => { status?: number; body: unknown; cut?: boolean };
 const saved = { ...process.env };
+const SHELL_CLAUDE_KEYS = [
+  "SECOND_SELF_ANTHROPIC_API_KEY", "SECOND_SELF_ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_LOG", "ANTHROPIC_PROFILE",
+];
 
 beforeEach(async () => {
   requests = [];
@@ -52,8 +56,11 @@ beforeEach(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  // The owner's shell may hold the app's own Claude settings, or a Claude Code
+  // shell's; none of them may decide what these tests see.
+  for (const key of SHELL_CLAUDE_KEYS) delete process.env[key];
   process.env.ANTHROPIC_API_KEY = "test-key";
-  process.env.ANTHROPIC_BASE_URL = base;
+  process.env.SECOND_SELF_ANTHROPIC_BASE_URL = base;
   process.env.OPENAI_API_KEY = "test-key";
   process.env.OPENAI_BASE_URL = `${base}/v1`;
   process.env.GEMINI_API_KEY = "test-key";
@@ -150,6 +157,99 @@ describe("Claude", () => {
   beforeEach(() => {
     process.env.AI_LLM = "claude:claude-opus-5-5";
     process.env.AI_VISION = "claude:claude-opus-5-5";
+  });
+
+  test("the key is read from SECOND_SELF_ANTHROPIC_API_KEY first, then ANTHROPIC_API_KEY; empty counts as unset", async () => {
+    respond = () => ({ body: claudeMessage(JSON.stringify({ moments: [] })) });
+    const ask = async () => {
+      requests = [];
+      await ai.for("llm").json({ instructions: "x", input: "y", schema: MOMENTS_SCHEMA });
+      return [requests[0]!.headers["x-api-key"], requests[0]!.headers.authorization].join(" ");
+    };
+
+    process.env.SECOND_SELF_ANTHROPIC_API_KEY = "app-specific-key";
+    process.env.ANTHROPIC_API_KEY = "shell-key";
+    expect(await ask()).toContain("app-specific-key");
+    expect(await ask()).not.toContain("shell-key");
+
+    process.env.SECOND_SELF_ANTHROPIC_API_KEY = "";
+    expect(await ask()).toContain("shell-key");
+    delete process.env.SECOND_SELF_ANTHROPIC_API_KEY;
+    expect(await ask()).toContain("shell-key");
+
+    // Either name makes Claude the default language model and handwriting reader.
+    process.env.NODE_ENV = "development";
+    resetConfig();
+    delete process.env.AI_LLM;
+    delete process.env.AI_VISION;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    expect(ai.configuration().llm).toBeNull();
+    process.env.SECOND_SELF_ANTHROPIC_API_KEY = "app-specific-key";
+    expect(ai.configuration().llm).toEqual({ provider: "claude", model: "claude-opus-5-5" });
+    expect(ai.configuration().vision).toEqual({ provider: "claude", model: "claude-opus-5-5" });
+    process.env.SECOND_SELF_ANTHROPIC_API_KEY = "";
+    expect(ai.configuration().llm).toBeNull();
+  });
+
+  test("the app's key goes only where the app's settings say: a Claude Code shell's base URL and headers do not apply", async () => {
+    respond = () => ({ body: claudeMessage(JSON.stringify({ moments: [] })) });
+    const elsewhere: Recorded[] = [];
+    const other = createServer((incoming, outgoing) => {
+      elsewhere.push({ method: incoming.method!, url: incoming.url!, headers: incoming.headers, body: null });
+      outgoing.writeHead(500, { "x-should-retry": "false" }).end("{}");
+    });
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    try {
+      process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+      process.env.ANTHROPIC_CUSTOM_HEADERS = "X-Shell-Header: from-the-shell\nAuthorization: Bearer shell-token";
+      process.env.ANTHROPIC_AUTH_TOKEN = "shell-token";
+      await ai.for("llm").json({ instructions: "x", input: "y", schema: MOMENTS_SCHEMA });
+      expect(elsewhere).toEqual([]);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.headers["x-shell-header"]).toBeUndefined();
+      expect(JSON.stringify(requests[0]!.headers)).not.toContain("shell-token");
+      expect(requests[0]!.headers["x-api-key"]).toBe("test-key");
+
+      // Without the app's own base URL, it is Anthropic's API, whatever the shell says.
+      delete process.env.SECOND_SELF_ANTHROPIC_BASE_URL;
+      expect((ai.for("llm") as unknown as { client: { baseURL: string } }).client.baseURL).toBe("https://api.anthropic.com");
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+
+  test("with no key of its own, Claude is not configured, whatever token the shell holds, and no client is built", async () => {
+    delete process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_AUTH_TOKEN = "shell-token";
+    expect(() => ai.for("llm")).toThrow(NotConfigured);
+    expect(() => ai.for("llm")).toThrow("SECOND_SELF_ANTHROPIC_API_KEY");
+    expect(requests).toEqual([]);
+
+    process.env.NODE_ENV = "development";
+    resetConfig();
+    delete process.env.AI_LLM;
+    delete process.env.OPENAI_API_KEY;
+    expect(ai.configuration().llm).toBeNull();
+  });
+
+  test("ANTHROPIC_LOG=debug does not make the client write what was sent", async () => {
+    process.env.ANTHROPIC_LOG = "debug";
+    respond = () => ({ body: claudeMessage(JSON.stringify({ moments: [] })) });
+    const written: string[] = [];
+    const spies = [
+      vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => (written.push(String(chunk)), true)),
+      vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => (written.push(String(chunk)), true)),
+      ...(["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void written.push(args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" ")))),
+    ];
+    try {
+      await ai.for("llm").json({ instructions: "x", input: "private-journal-words", schema: MOMENTS_SCHEMA });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(requests).toHaveLength(1);
+    expect(written.filter((line) => line.includes("private-journal-words"))).toEqual([]);
+    expect(written.filter((line) => /anthropic/i.test(line))).toEqual([]);
   });
 
   test("asks for schema-shaped JSON with the refusal fallback switched on, and records what it cost", async () => {

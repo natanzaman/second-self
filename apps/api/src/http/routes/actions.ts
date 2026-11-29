@@ -160,12 +160,19 @@ export function actionRoutes(app: FastifyInstance): void {
   // --- account and notifications -----------------------------------------------------
 
   // The client reports its time zone, so "tomorrow at nine" means your nine.
+  // The owner's reminder settings are set here too; null goes back to the
+  // server's default, and only the fields sent are changed.
   app.patch("/api/account", async (request, reply) => {
     const body = parseBody(updateAccountRequest, request.body);
-    if (!isTimeZone(body.time_zone)) throw invalid("That is not a time zone.");
+    if (body.time_zone !== undefined && !isTimeZone(body.time_zone)) throw invalid("That is not a time zone.");
     const user = await db()
       .updateTable("users")
-      .set({ time_zone: body.time_zone, updated_at: new Date() })
+      .set({
+        ...(body.time_zone !== undefined ? { time_zone: body.time_zone } : {}),
+        ...(body.reminder_nudge_minutes !== undefined ? { reminder_nudge_minutes: body.reminder_nudge_minutes } : {}),
+        ...(body.reminder_max_nudges !== undefined ? { reminder_max_nudges: body.reminder_max_nudges } : {}),
+        updated_at: new Date(),
+      })
       .where("id", "=", request.auth.user!.id)
       .returningAll()
       .executeTakeFirstOrThrow();

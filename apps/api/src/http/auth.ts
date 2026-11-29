@@ -5,6 +5,7 @@ import { findOwner, secondFactorConfirmed } from "../auth/users";
 import { config } from "../config";
 import { randomToken, safeEqual } from "../crypto";
 import type { Session, User } from "../db/schema";
+import { reminderPolicy } from "../domain/reminder-engine";
 import { HttpError } from "../errors";
 
 // Who is asking, and whether a request that changes something may proceed.
@@ -130,11 +131,25 @@ export async function sessionState(request: FastifyRequest, reply: FastifyReply,
   const state: SessionState = {
     state: owner === null ? "setup_required" : user ? "signed_in" : "signed_out",
     setup_token_required: owner === null && !!config().setupToken,
-    user: user ? { email: user.email, recovery_codes_left: user.recovery_code_digests.length, time_zone: user.time_zone } : null,
+    user: user ? { email: user.email, recovery_codes_left: user.recovery_code_digests.length, time_zone: user.time_zone, reminders: reminderSettings(user) } : null,
     csrf_token: csrf,
   };
   if (token) state.token = token;
   return state;
+}
+
+/** The reminder settings in effect, beside the server's defaults, so the app can offer a way back to them. */
+function reminderSettings(user: User): NonNullable<NonNullable<SessionState["user"]>["reminders"]> {
+  const effective = reminderPolicy(user);
+  const defaults = config().reminders;
+  return {
+    nudge_minutes: effective.nudgeAfterMinutes,
+    max_nudges: effective.maxNudges,
+    nudge_minutes_default: defaults.nudgeAfterMinutes,
+    max_nudges_default: defaults.maxNudges,
+    nudge_minutes_set: user.reminder_nudge_minutes !== null,
+    max_nudges_set: user.reminder_max_nudges !== null,
+  };
 }
 
 /** Starts a fresh session for the user. Returns the bearer token when one was asked for. */

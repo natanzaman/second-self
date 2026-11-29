@@ -9,6 +9,7 @@ import { disablePush, enablePush, exportEverything, pushAvailable, pushEnabled, 
 import { flush, remove } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { useSession } from "../session";
+import { ReminderSettings } from "./ReminderSettings";
 import { useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
 import { Button, LinkText } from "../ui/controls";
@@ -18,9 +19,29 @@ import { T } from "../ui/Text";
 const JOBS: [keyof Status["models"], string, string][] = [
   ["speech_to_text", "Speech to text", "Voice and film can't be transcribed until one is set."],
   ["vision", "Reading handwriting", "Photographed pages can't be read until one is set."],
-  ["llm", "Splitting into moments, finding people and plans", "Moments are split by simple rules, and nothing is suggested."],
+  ["llm", "Splitting into moments, finding people and plans", ""], // said by withoutMainModel
   ["embedding", "Search by meaning", "Search matches words only."],
 ];
+
+/** Passes given a language model of their own, shown under the main one. */
+const PASSES: [keyof NonNullable<Status["llm_by_pass"]>, string, string][] = [
+  ["segment", "Splitting into moments", "Moments are split by simple rules."],
+  ["extract", "Finding people and plans", "Nothing is read out of entries, so nothing is suggested."],
+  ["resolve", "Matching names to people you know", "Unclear names are asked about in the inbox."],
+  ["summary", "Writing summary sheets", "Sheets are not kept up to date."],
+  ["propose", "Marking done what you say you did", "Nothing is marked done from what you write."],
+];
+
+/**
+ * What having no main language model means, said only of the passes that have
+ * no model of their own either (with none listed, they all follow the main one).
+ */
+function withoutMainModel(status: Status): string {
+  const own = status.llm_by_pass ?? {};
+  const without = PASSES.filter(([key]) => !own[key]);
+  if (without.length === 0) return "Every pass below has its own.";
+  return without.map(([, , missing]) => missing).join(" ");
+}
 
 export function Settings() {
   const session = useSession();
@@ -142,6 +163,10 @@ export function Settings() {
           <Facts>
             {JOBS.map(([key, name, missing]) => {
               const choice = status.models[key];
+              return <Fact key={key} name={name} value={choice ? `${choice.model} (${choice.provider})` : `None. ${key === "llm" ? withoutMainModel(status) : missing}`} />;
+            })}
+            {PASSES.filter(([key]) => status.llm_by_pass && key in status.llm_by_pass).map(([key, name, missing]) => {
+              const choice = status.llm_by_pass![key];
               return <Fact key={key} name={name} value={choice ? `${choice.model} (${choice.provider})` : `None. ${missing}`} />;
             })}
             <Fact name="Spent so far" value={`$${status.spend_usd.toFixed(2)}, where the model's price is known`} />
@@ -166,6 +191,8 @@ export function Settings() {
           )}
         </Section>
       )}
+
+      <ReminderSettings />
 
       <Section title="Account">
         <Facts>

@@ -1,10 +1,10 @@
-import type { AiCapability, ModelChoice } from "@second-self/shared";
+import { LLM_PASSES, type AiCapability, type LlmPass, type ModelChoice } from "@second-self/shared";
 import { config } from "../config";
-import { ClaudeProvider } from "./providers/claude";
+import { ClaudeProvider, claudeKey } from "./providers/claude";
 import { GeminiProvider, geminiModelName } from "./providers/gemini";
 import { OpenAiProvider } from "./providers/openai";
 import { cost } from "./prices";
-import { NotConfigured, type Adapters } from "./types";
+import { NotConfigured, type Adapters, type Llm } from "./types";
 
 // The one internal interface to hosted models. The pipeline asks for a
 // capability; which provider and model answers is configuration, so a model can
@@ -12,22 +12,45 @@ import { NotConfigured, type Adapters } from "./types";
 //
 //   ai.for("speech_to_text").transcribe(path)
 //   ai.for("vision").readHandwriting(path, { instructions })
-//   ai.for("llm").json({ instructions, input, schema })
+//   ai.for("llm", { use: "extract" }).json({ instructions, input, schema })
 //   ai.for("embedding").embed(texts, { purpose: "document" | "query" })
 //
 // Configure with AI_SPEECH_TO_TEXT, AI_VISION, AI_LLM and AI_EMBEDDING, each as
 // "provider:model" (for example "claude:claude-opus-5-5" or "openai:whisper-1"),
 // or "none". With none set, defaults follow from whichever API keys are present.
+//
+// Each pass that uses a language model may have its own: AI_LLM_SEGMENT,
+// AI_LLM_EXTRACT, AI_LLM_RESOLVE, AI_LLM_SUMMARY (connect's summary sheets) and
+// AI_LLM_PROPOSE, each "provider:model" or "none". Unset, the pass uses AI_LLM
+// exactly as before, defaults included. A pass names itself with `{ use }` both
+// in `for` and in `available`, so "is there a language model?" is always asked
+// about the pass that wants one.
 
 export * from "./types";
 
-type Overrides = { [K in AiCapability]?: Adapters[K] | null };
+type Overrides = { [K in AiCapability]?: Adapters[K] | null } & {
+  /** One pass's own language model, in a test; null means that pass has none. */
+  llm_by_pass?: Partial<Record<LlmPass, Llm | null>>;
+};
+
+/** Which pass is asking. Only the language model is chosen per pass. */
+export interface Use {
+  use?: LlmPass;
+}
 
 const ENV_KEYS: Record<AiCapability, string> = {
   speech_to_text: "AI_SPEECH_TO_TEXT",
   vision: "AI_VISION",
   llm: "AI_LLM",
   embedding: "AI_EMBEDDING",
+};
+
+const PASS_ENV_KEYS: Record<LlmPass, string> = {
+  segment: "AI_LLM_SEGMENT",
+  extract: "AI_LLM_EXTRACT",
+  resolve: "AI_LLM_RESOLVE",
+  summary: "AI_LLM_SUMMARY",
+  propose: "AI_LLM_PROPOSE",
 };
 
 const WHAT: Record<AiCapability, string> = {
@@ -37,23 +60,58 @@ const WHAT: Record<AiCapability, string> = {
   embedding: "embedding",
 };
 
+const PASS_WHAT: Record<LlmPass, string> = {
+  segment: "splitting into moments",
+  extract: "finding people and plans",
+  resolve: "matching names",
+  summary: "summary sheets",
+  propose: "marking things done from what you wrote",
+};
+
 let overrides: Overrides = {};
 
-function setting(capability: AiCapability): [string, string] | null {
+function parse(explicit: string): [string, string] {
+  const [provider = "", ...model] = explicit.split(":");
+  // A Gemini model's name carries its vector size, so connect and search compare like with like.
+  return [provider, provider === "gemini" ? geminiModelName(model.join(":")) : model.join(":")];
+}
+
+/** What the environment chooses: the pass's own setting first, then the capability's, then the keys' defaults. */
+function setting(capability: AiCapability, use?: LlmPass): [string, string] | null {
+  if (capability === "llm" && use) {
+    const own = process.env[PASS_ENV_KEYS[use]];
+    if (own === "none") return null;
+    if (own) return parse(own);
+  }
   const explicit = process.env[ENV_KEYS[capability]];
   if (explicit === "none") return null;
-  if (explicit) {
-    const [provider = "", ...model] = explicit.split(":");
-    // A Gemini model's name carries its vector size, so connect and search compare like with like.
-    return [provider, provider === "gemini" ? geminiModelName(model.join(":")) : model.join(":")];
-  }
+  if (explicit) return parse(explicit);
   return defaultFor(capability);
+}
+
+/**
+ * What a test swapped in: undefined when nothing was, so the environment
+ * decides. A pass's own fake comes first, then the fake for the whole
+ * capability; either wins over every setting in the environment.
+ */
+function overridden<K extends AiCapability>(capability: K, use?: LlmPass): Adapters[K] | null | undefined {
+  const byPass = overrides.llm_by_pass;
+  if (capability === "llm" && use && byPass && use in byPass) return (byPass[use] ?? null) as Adapters[K] | null;
+  if (capability in overrides) return (overrides[capability] ?? null) as Adapters[K] | null;
+  return undefined;
+}
+
+function choice(capability: AiCapability, use?: LlmPass): ModelChoice | null {
+  const adapter = overridden(capability, use);
+  if (adapter !== undefined) return adapter ? { provider: adapter.provider, model: adapter.model } : null;
+  const chosen = setting(capability, use);
+  return chosen ? { provider: chosen[0], model: chosen[1] } : null;
 }
 
 function defaultFor(capability: AiCapability): [string, string] | null {
   if (config().env === "test") return null;
 
-  const claude = !!process.env.ANTHROPIC_API_KEY;
+  const claude = !!claudeKey();
   const openai = !!process.env.OPENAI_API_KEY;
   const gemini = !!process.env.GEMINI_API_KEY;
   switch (capability) {
@@ -85,32 +143,36 @@ function build<K extends AiCapability>(capability: K, provider: string, model: s
 }
 
 export const ai = {
-  for<K extends AiCapability>(capability: K): Adapters[K] {
-    if (capability in overrides) {
-      const adapter = overrides[capability];
-      if (!adapter) throw new NotConfigured(notConfigured(capability));
-      return adapter as Adapters[K];
+  /** The adapter for a capability. A pass that uses the language model says which pass it is with `use`. */
+  for<K extends AiCapability>(capability: K, options: Use = {}): Adapters[K] {
+    const adapter = overridden(capability, options.use);
+    if (adapter !== undefined) {
+      if (!adapter) throw new NotConfigured(notConfigured(capability, options.use));
+      return adapter;
     }
-    const chosen = setting(capability);
-    if (!chosen) throw new NotConfigured(notConfigured(capability));
+    const chosen = setting(capability, options.use);
+    if (!chosen) throw new NotConfigured(notConfigured(capability, options.use));
     return build(capability, chosen[0], chosen[1]);
   },
 
-  available(capability: AiCapability): boolean {
-    return capability in overrides ? !!overrides[capability] : setting(capability) !== null;
+  available(capability: AiCapability, options: Use = {}): boolean {
+    return choice(capability, options.use) !== null;
   },
 
-  /** What the settings screen shows: which model answers for each capability. */
+  /** What the settings screen shows: which model answers for each capability ("llm" is the main language model). */
   configuration(): Record<AiCapability, ModelChoice | null> {
-    const one = (capability: AiCapability): ModelChoice | null => {
-      if (capability in overrides) {
-        const adapter = overrides[capability];
-        return adapter ? { provider: adapter.provider, model: adapter.model } : null;
-      }
-      const chosen = setting(capability);
-      return chosen ? { provider: chosen[0], model: chosen[1] } : null;
-    };
-    return { speech_to_text: one("speech_to_text"), vision: one("vision"), llm: one("llm"), embedding: one("embedding") };
+    return { speech_to_text: choice("speech_to_text"), vision: choice("vision"), llm: choice("llm"), embedding: choice("embedding") };
+  },
+
+  /** Only the passes whose language model differs from the main one: their own, or null for none. */
+  llmByPass(): Partial<Record<LlmPass, ModelChoice | null>> {
+    const main = choice("llm");
+    const differing: Partial<Record<LlmPass, ModelChoice | null>> = {};
+    for (const use of LLM_PASSES) {
+      const own = choice("llm", use);
+      if (own?.provider !== main?.provider || own?.model !== main?.model) differing[use] = own;
+    }
+    return differing;
   },
 
   cost,
@@ -118,7 +180,7 @@ export const ai = {
   /** Tests (and benchmarks) swap in their own adapters for the length of a call. */
   async with<T>(adapters: Overrides, work: () => Promise<T>): Promise<T> {
     const previous = overrides;
-    overrides = { ...overrides, ...adapters };
+    overrides = merge(overrides, adapters);
     try {
       return await work();
     } finally {
@@ -128,7 +190,7 @@ export const ai = {
 
   /** Swaps adapters until `reset` is called. */
   override(adapters: Overrides): void {
-    overrides = { ...overrides, ...adapters };
+    overrides = merge(overrides, adapters);
   },
 
   reset(): void {
@@ -136,6 +198,17 @@ export const ai = {
   },
 };
 
-function notConfigured(capability: AiCapability): string {
+/** A pass's own fakes add to those already in place rather than replacing them all. */
+function merge(current: Overrides, adapters: Overrides): Overrides {
+  const merged: Overrides = { ...current, ...adapters };
+  if (current.llm_by_pass || adapters.llm_by_pass) merged.llm_by_pass = { ...current.llm_by_pass, ...adapters.llm_by_pass };
+  return merged;
+}
+
+function notConfigured(capability: AiCapability, use?: LlmPass): string {
+  if (capability === "llm" && use) {
+    if (process.env[PASS_ENV_KEYS[use]] === "none") return `No language model is configured for ${PASS_WHAT[use]}: ${PASS_ENV_KEYS[use]} is none.`;
+    return `No language model is configured for ${PASS_WHAT[use]}. Set ${PASS_ENV_KEYS[use]} or AI_LLM, or add an API key.`;
+  }
   return `No ${WHAT[capability]} model is configured. Set ${ENV_KEYS[capability]} or add an API key.`;
 }

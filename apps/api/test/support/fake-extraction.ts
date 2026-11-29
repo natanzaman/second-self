@@ -16,11 +16,14 @@ export interface Handlers {
 
 export class RoutedLlm {
   readonly provider = "fake";
-  readonly model = "fake-llm";
   /** Every request, by the name it was asked under. */
   calls: { name: string; input: string }[] = [];
 
-  constructor(public handlers: Handlers = {}) {}
+  /** `model` names it, so a test that gives one pass its own fake can tell them apart in the pipeline runs. */
+  constructor(
+    public handlers: Handlers = {},
+    readonly model = "fake-llm",
+  ) {}
 
   async json(request: { input: string; name?: string }): Promise<Completion> {
     const name = (request.name ?? "segment") as keyof Handlers;

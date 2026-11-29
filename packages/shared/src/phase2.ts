@@ -351,8 +351,23 @@ export interface Today {
 
 // --- account and notifications ---------------------------------------------------
 
-/** PATCH /api/account -> SessionState. The client reports its IANA time zone so "tomorrow at nine" means your nine. */
-export const updateAccountRequest = z.object({ time_zone: z.string().min(1) });
+/**
+ * PATCH /api/account -> SessionState. The client reports its IANA time zone so
+ * "tomorrow at nine" means your nine. The owner may also set how an unanswered
+ * reminder nudges: minutes before notifying again (5 to 1440), and how many
+ * notifications before it becomes a check-in (1 to 10); null for either goes
+ * back to the server's default. Send at least one field.
+ */
+export const updateAccountRequest = z
+  .object({
+    time_zone: z.string().min(1).optional(),
+    reminder_nudge_minutes: z.number().int().min(5).max(1440).nullable().optional(),
+    reminder_max_nudges: z.number().int().min(1).max(10).nullable().optional(),
+  })
+  .refine((body) => body.time_zone !== undefined || body.reminder_nudge_minutes !== undefined || body.reminder_max_nudges !== undefined, {
+    path: ["account"],
+    message: "Nothing to change.",
+  });
 export type UpdateAccountRequest = z.input<typeof updateAccountRequest>;
 
 /**

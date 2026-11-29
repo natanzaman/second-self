@@ -42,6 +42,14 @@ export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 export const AI_CAPABILITIES = ["speech_to_text", "vision", "llm", "embedding"] as const;
 export type AiCapability = (typeof AI_CAPABILITIES)[number];
 
+/**
+ * The passes that ask a language model, each of which may have its own
+ * (AI_LLM_SEGMENT, ...). "summary" is connect's summary sheets; "propose"
+ * is propose's one model call, the evening done-match (proposing itself is rules).
+ */
+export const LLM_PASSES = ["segment", "extract", "resolve", "summary", "propose"] as const;
+export type LlmPass = (typeof LLM_PASSES)[number];
+
 /** A calendar day, "YYYY-MM-DD". An entry belongs to the day it is about. */
 export type ISODate = string;
 /** An instant, ISO 8601 with offset. */
@@ -172,6 +180,11 @@ export interface ModelChoice {
 
 export interface Status {
   models: Record<AiCapability, ModelChoice | null>;
+  /**
+   * Only the passes whose language model differs from `models.llm`: their own
+   * model, or null when that pass has none. Absent when every pass uses the main one.
+   */
+  llm_by_pass?: Partial<Record<LlmPass, ModelChoice | null>>;
   /** "local" for the server's disk, otherwise object storage. */
   storage: string;
   rulebooks: { pass: string; version: number; notes: string | null }[];
@@ -195,7 +208,24 @@ export interface Status {
 export interface SessionState {
   state: "setup_required" | "signed_out" | "signed_in";
   setup_token_required: boolean;
-  user: { email: string; recovery_codes_left: number; time_zone?: string } | null;
+  user: {
+    email: string;
+    recovery_codes_left: number;
+    time_zone?: string;
+    /**
+     * How unanswered reminders nudge: the values in effect, the server's
+     * defaults, and whether each is the owner's own (`_set`) rather than the
+     * default, even when equal to it. `_set` is optional so an older server still satisfies the type.
+     */
+    reminders?: {
+      nudge_minutes: number;
+      max_nudges: number;
+      nudge_minutes_default: number;
+      max_nudges_default: number;
+      nudge_minutes_set?: boolean;
+      max_nudges_set?: boolean;
+    };
+  } | null;
   /** Required in the X-CSRF-Token header on changes made with the session cookie. */
   csrf_token: string;
   /** Only when a token session was asked for: the bearer token, shown once. */

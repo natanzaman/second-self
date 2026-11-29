@@ -372,7 +372,7 @@ async function eveningMatch(
     ...events.map((event) => ({ key: `event:${event.id}`, title: event.title, detail: [event.date, event.start_time ?? event.part_of_day ?? ""].filter(Boolean).join(" ") })),
   ];
   if (targets.length === 0) return { match: { ...match, reason: "nothing open to match against" }, accounting: null };
-  if (!ai.available("llm")) return { match: { ...match, reason: "No language model is configured" }, accounting: null };
+  if (!ai.available("llm", { use: "propose" })) return { match: { ...match, reason: "No language model is configured" }, accounting: null };
 
   const input = [
     `Entry date: ${DAY_NAMES[weekdayOf(entry.occurred_on)]} ${entry.occurred_on}`,
@@ -386,7 +386,7 @@ async function eveningMatch(
 
   let result;
   try {
-    result = await ai.for("llm").json({ instructions: param(rulebook, "match_instructions", "Match what was done to the open items it refers to."), input, schema: DONE_MATCH_SCHEMA, name: "done_match" });
+    result = await ai.for("llm", { use: "propose" }).json({ instructions: param(rulebook, "match_instructions", "Match what was done to the open items it refers to."), input, schema: DONE_MATCH_SCHEMA, name: "done_match" });
   } catch (error) {
     if (error instanceof TransientError || !(error instanceof AiError)) throw error;
     // A model that cannot answer changes nothing on your list.

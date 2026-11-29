@@ -1,7 +1,8 @@
 import { sql } from "kysely";
 import { config } from "../config";
 import { db, json } from "../db";
-import type { ReminderRow } from "../db/schema";
+import { findOwner } from "../auth/users";
+import type { ReminderRow, User } from "../db/schema";
 import { notify, type PushMessage } from "../notify";
 import { CHECK_IN_OPTIONS, REMINDER_RULES } from "./suggestions";
 
@@ -11,8 +12,17 @@ import { CHECK_IN_OPTIONS, REMINDER_RULES } from "./suggestions";
 // sent once and marked "sent". While it goes unanswered it nudges again after
 // a delay; after several notifications in a row with no answer it stops, is
 // marked "converted", and a check-in appears in the inbox in its place. The
-// delay and the count are `config().reminders`. There is no daily cap and
-// there are no quiet hours.
+// delay and the count are the owner's own settings (users.reminder_nudge_minutes
+// and users.reminder_max_nudges, set in the app), each falling back to the
+// server's default in `config().reminders` when not set. There is no daily cap
+// and there are no quiet hours.
+//
+// A change to the settings applies to nudges not yet scheduled. A reminder
+// already waiting for its next nudge keeps the time that nudge was set for:
+// next_nudge_at is not moved. When that time comes, the settings in effect then
+// decide what happens: if it has already been sent as many times as the count
+// now allows, it becomes a check-in; otherwise it nudges, and its next nudge is
+// set with the new delay.
 //
 // A reminder becomes "sent" on time whether or not any device could be reached,
 // so the app always shows what is due.
@@ -30,8 +40,23 @@ export interface FireReport {
 
 type Step = { kind: "sent" | "nudged"; message: PushMessage } | { kind: "converted" } | null;
 
+export interface ReminderPolicy {
+  nudgeAfterMinutes: number;
+  maxNudges: number;
+}
+
+/** The owner's settings where they have them, the server's defaults otherwise. */
+export function reminderPolicy(owner: Pick<User, "reminder_nudge_minutes" | "reminder_max_nudges"> | null): ReminderPolicy {
+  const defaults = config().reminders;
+  return {
+    nudgeAfterMinutes: owner?.reminder_nudge_minutes ?? defaults.nudgeAfterMinutes,
+    maxNudges: owner?.reminder_max_nudges ?? defaults.maxNudges,
+  };
+}
+
 export async function fireDueReminders(now = new Date()): Promise<FireReport> {
-  const policy = config().reminders;
+  // Read once per tick, so a change made in the app is picked up by the next one.
+  const policy = reminderPolicy(await findOwner());
   const report: FireReport = { sent: 0, nudged: 0, converted: 0 };
 
   // One reminder at a time, each in its own transaction, so two workers can

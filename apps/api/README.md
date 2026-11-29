@@ -51,9 +51,11 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | `LOG_LEVEL` | Default `info`. The request log carries the route pattern only, never URLs or content. |
 | `STORAGE_ROOT` | Local disk storage. Default `./storage`. |
 | `S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | Any S3-compatible store. Setting `S3_BUCKET` switches storage to it. |
+| `SECOND_SELF_ANTHROPIC_API_KEY` | The Claude key, read before `ANTHROPIC_API_KEY` (an empty value counts as unset). A shell that runs Claude Code reads `ANTHROPIC_API_KEY` for itself, so this app-specific name keeps the two from colliding; `ANTHROPIC_API_KEY` still works when it is not set. The key goes only to `https://api.anthropic.com` (or `SECOND_SELF_ANTHROPIC_BASE_URL`, used by the tests' stand-in); a shell's `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, profile, `ANTHROPIC_CUSTOM_HEADERS` and `ANTHROPIC_LOG` are ignored, and with no key Claude is not configured. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | Provider keys. Gemini is used for embeddings only. Use a Gemini key from a project with billing on: on the free tier Google uses what you send to improve its products. |
 | `AI_SPEECH_TO_TEXT`, `AI_VISION`, `AI_LLM`, `AI_EMBEDDING` | `provider:model`, or `none`. Defaults follow from the keys present: speech `openai:whisper-1`; handwriting and language `claude:claude-opus-5-5`, else `openai:gpt-5.5`; embedding `gemini:gemini-embedding-2@1536`, else `openai:text-embedding-3-small`. A Gemini model may end in `@size` (128 to 3072, default 1536); the size is part of the name stored with each vector, so after a change of model or size, search by meaning ignores older entries until they are re-embedded with `npm run pipeline:rerun -- --passes connect` (it queues the work; the server or `npm run worker` does it). With an OpenAI key already set, adding `GEMINI_API_KEY` is such a change: it switches the default to Gemini, and search by meaning ignores every older entry until that command is run. Each embedding model sets its own cut-off for how close a meaning must be. |
-| `REMINDER_NUDGE_MINUTES`, `REMINDER_MAX_NUDGES` | How long an unanswered reminder waits before nudging again (default 60), and how many notifications in a row go unanswered before it becomes a check-in (default 3). |
+| `AI_LLM_SEGMENT`, `AI_LLM_EXTRACT`, `AI_LLM_RESOLVE`, `AI_LLM_SUMMARY`, `AI_LLM_PROPOSE` | A language model for one pass only, `provider:model` or `none`: splitting into moments (segment), reading people and plans (extract), matching unclear names (resolve), connect's summary sheets (summary), and propose's done-match (propose). Unset, the pass uses `AI_LLM` and its defaults. `none` is "no language model" for that pass alone: segment falls back to the rules, extract records a skipped run, resolve leaves unclear names to you, no summary sheets are written, and nothing is marked done from the evening entry. Each pipeline run records the model that answered; the settings screen lists the passes whose model differs from `AI_LLM`. |
+| `REMINDER_NUDGE_MINUTES`, `REMINDER_MAX_NUDGES` | The server's defaults for how long an unanswered reminder waits before nudging again (default 60), and how many notifications in a row go unanswered before it becomes a check-in (default 3). The owner's own settings, made in the app, take their place when set. Each must be a whole number in the range the app offers (5 to 1440 minutes, 1 to 10 notifications), or the server refuses to start. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push. Make a key pair once with `npx web-push generate-vapid-keys`. The subject is a `mailto:` or `https:` address the push service can contact; it defaults to `PUBLIC_URL`. |
 | `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID` | iPhone push. The key is the contents of the `.p8` file from the Apple developer account (line breaks may be written as `\n`); the bundle id is the app's. |
 | `APNS_ENVIRONMENT` | `production` (default: TestFlight and App Store builds) or `development` (a development build). `APNS_HOST` overrides the address outright. |
@@ -157,12 +159,21 @@ active, in a moment that still stands, in an entry that is not archived.
 ## Reminders and notifications
 
 A pg-boss schedule (`reminders.fire`, every minute) sends each due reminder once
-and marks it `sent`. Unanswered, it nudges again after `REMINDER_NUDGE_MINUTES`.
-After `REMINDER_MAX_NUDGES` notifications in a row with no answer it stops,
+and marks it `sent`. Unanswered, it nudges again after the owner's
+`reminder_nudge_minutes` (5 to 1440, set with `PATCH /api/account`, null for the
+default `REMINDER_NUDGE_MINUTES`). After `reminder_max_nudges` (1 to 10, default
+`REMINDER_MAX_NUDGES`) notifications in a row with no answer it stops,
 becomes `converted`, and a check-in appears in the inbox in its place, with
 three answers: `done` (close it and mark its task or schedule item done), `keep`
 (set it again for the same time tomorrow) and `drop` (cancel it and let the task
 or schedule item go). There is no daily cap and there are no quiet hours.
+
+A change to those settings applies to nudges not yet scheduled: a reminder
+already waiting keeps the time of its next nudge. At that time the settings in
+effect decide: if it has been sent as many times as the new count allows, it
+becomes a check-in; otherwise it nudges, and the nudge after uses the new delay.
+`GET /api/session` carries the values in effect and the defaults
+(`user.reminders`).
 
 A reminder becomes `sent` on time whether or not any device could be reached.
 Delivery goes through one interface (`src/notify`) with a channel per kind of
