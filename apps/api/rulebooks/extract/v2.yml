@@ -107,7 +107,9 @@ instructions: |
     too. The plan is due before that day; it is never planned on the day of the event. "By Friday"
     and "by the 20th" are deadlines on that day, not before it, and so is a time ("before 6 on
     Friday" is friday, 18:00): before stays false. When the day of the event is not said ("before
-    the trip"), leave day empty.
+    the trip"), leave day empty. Words that only name the end of a stretch of time or a part of
+    the entry's own day are deadlines, not before: "before the end of the week", "before the end
+    of the month", "before tonight", "before lunch".
 
   Rules that matter most:
   - Quotes and surfaces are copied character for character from the moment. If you cannot point to

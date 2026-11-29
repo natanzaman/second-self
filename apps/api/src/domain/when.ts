@@ -215,13 +215,18 @@ export function resolveWhen(when: Partial<WhenWords> | null | undefined, base: I
   }
 
   if (!date) return { date: null, time: null, part_of_day: null, deadline, precision: "none" };
-  if (before && !time) {
-    // Due by the last day before the one named, or before the week or month named begins.
-    // "Before 6 on Friday" names a time on the day itself, so it stays on that day.
+  // "Before" a day moves the date to the day before it, with these exceptions. A time or a part
+  // of the day names a moment on the day itself ("before 6 on Friday", "before Friday
+  // afternoon"), so it stays on that day. The entry's own day ("before tonight", "before
+  // lunch") stays that day. "Before the end of the week or month" is its end. "Before next
+  // week or month" is the end of this one. And it is never earlier than the entry's own day.
+  const ownDay = day === "today" || day === "tonight" || day === "";
+  if (before && !time && !partOfDay && !ownDay && day !== "this_week" && day !== "this_month") {
     const [year, month] = base.split("-").map(Number) as [number, number];
-    if (day === "this_week" || day === "next_week") date = addDays(mondayOf(base), day === "next_week" ? 6 : -1);
-    else if (day === "this_month" || day === "next_month") date = format(new Date(Date.UTC(year, day === "next_month" ? month : month - 1, 0)));
+    if (day === "next_week") date = addDays(mondayOf(base), 6);
+    else if (day === "next_month") date = format(new Date(Date.UTC(year, month, 0)));
     else date = addDays(date, -1);
+    if (date < base) date = base;
     return { date, time: null, part_of_day: null, deadline, precision: "day" };
   }
   return { date, time, part_of_day: time ? null : partOfDay, deadline, precision };

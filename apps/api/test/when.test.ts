@@ -74,6 +74,21 @@ describe("resolving the date words in an entry", () => {
     expect(resolveWhen({ day: "date", date_text: "12", deadline: true }, THURSDAY)).toMatchObject({ date: "2026-12-12", deadline: true });
     // "Before 6 on Friday" is a time on the day itself.
     expect(resolveWhen({ day: "friday", time: "18:00", before: true }, FRIDAY)).toMatchObject({ date: "2026-12-04", time: "18:00", deadline: true });
+    // Never earlier than the entry's own day: the named day is that day, or "before" it would be over already.
+    expect(resolveWhen({ day: "tonight", before: true }, THURSDAY)).toEqual({ date: THURSDAY, time: null, part_of_day: "evening", deadline: true, precision: "day" });
+    expect(resolveWhen({ day: "today", before: true }, THURSDAY)).toMatchObject({ date: THURSDAY, deadline: true });
+    expect(resolveWhen({ day: "today", part_of_day: "afternoon", before: true }, THURSDAY)).toMatchObject({ date: THURSDAY, part_of_day: "afternoon", deadline: true }); // "before lunch"
+    expect(resolveWhen({ day: "", part_of_day: "afternoon", before: true }, THURSDAY)).toMatchObject({ date: THURSDAY, part_of_day: "afternoon", deadline: true });
+    expect(resolveWhen({ day: "date", date_text: "26", before: true }, THURSDAY)).toMatchObject({ date: THURSDAY, deadline: true });
+    expect(resolveWhen({ day: "tomorrow", before: true }, THURSDAY)).toMatchObject({ date: THURSDAY, deadline: true });
+    // A part of the day said keeps the day and the part: "before Friday afternoon".
+    expect(resolveWhen({ day: "friday", part_of_day: "afternoon", before: true }, THURSDAY)).toEqual({ date: "2026-11-27", time: null, part_of_day: "afternoon", deadline: true, precision: "day" });
+    // "Before the end of the week / month" is the end of this week / month.
+    expect(resolveWhen({ day: "this_week", before: true }, FRIDAY)).toMatchObject({ date: "2026-11-29", deadline: true });
+    expect(resolveWhen({ day: "this_month", before: true }, FRIDAY)).toMatchObject({ date: "2026-11-30", deadline: true });
+    // "Before the weekend": the Friday before it; said during the weekend, that day itself.
+    expect(resolveWhen({ day: "weekend", before: true }, "2026-11-25")).toMatchObject({ date: "2026-11-27", deadline: true });
+    expect(resolveWhen({ day: "weekend", before: true }, "2026-11-28")).toMatchObject({ date: "2026-11-28", deadline: true });
     // No day, nothing to be before.
     expect(resolveWhen({ day: "", before: true }, THURSDAY)).toMatchObject({ date: null, precision: "none" });
   });
