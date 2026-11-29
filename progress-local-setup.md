@@ -192,3 +192,11 @@ Natan asked the cloud session to try three things it had listed as not verified 
 ### Decisions for Natan
 1. The Claude key. Recommended: make a new key inside a workspace in the Claude Console (the Default workspace is fine) and put it in SECOND_SELF_ANTHROPIC_API_KEY; nothing else changes. Otherwise: send the workspace id and the app will be changed to pass it.
 2. The Gemini key. Recommended: enable billing on its Google project before any real entry; embeddings cost cents.
+
+## Cloud session: Claude workspace setting (2026-11-29, merged at 173c312)
+- Why: the Claude key is an "all workspaces" key; Anthropic refuses every request from it unless the request names a workspace.
+- New optional setting SECOND_SELF_ANTHROPIC_WORKSPACE_ID: when set, every Claude request carries anthropic-workspace-id. A shell's ANTHROPIC_WORKSPACE_ID or custom headers never apply. A value that cannot be a header stops the Claude provider with a configuration error naming the variable.
+- Errors: "key not scoped to a workspace" now says to set the variable or use a key made inside one workspace; a workspace id Anthropic refuses is reported with Anthropic's reason.
+- Done by: one Opus (medium) agent, branch second-self-claude-workspace (8929652); Opus (high) review in a fresh context: nothing serious, 3 minor findings, all fixed test-first (89daae8): shell header lines in some orders could drop the app's header and key; a refused workspace id was reported as "set the variable"; two older test files did not clear the new variable.
+- Checks on the branch: npm test 294 passed (294); typecheck exit 0; build ok. The three Claude test files also pass with a bad value in the shell.
+- Not verified: any live call; waiting on Natan's workspace id.
