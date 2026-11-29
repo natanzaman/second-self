@@ -248,3 +248,15 @@ Natan asked the cloud session to try three things it had listed as not verified 
 - How: one Opus (medium) agent, branch second-self-plan-dates; Opus (high) review in a fresh context found 2 serious (timed deadlines lost their time; "before tonight" came out due yesterday) and 3 minor issues; all fixed test-first.
 - Checks on the rebased branch: npm test 361 passed (361), also with dummy keys and AI_LLM=claude in the shell; typecheck exit 0; build ok.
 - Not verified: whether a real model follows the new extract@2 wording. The manual live check is in apps/app/e2e/plan-dates.json; it needs a session with the current Claude key. Also untested: a date change while the entry is still processing, and the phone app's display of an entry going back to processing.
+
+## Mac: manual live check of plan dates on Claude (2026-11-29 07:20Z, main at 2a06690)
+- What: the check in apps/app/e2e/plan-dates.json, run against a real model. Built API (node dist/server.js) on 127.0.0.1:3310, a throwaway database second_self_plandates on Postgres 17 (port 5433), AI_LLM=claude:claude-opus-5-5 with the app's own key SECOND_SELF_ANTHROPIC_API_KEY (no workspace id needed: GET /v1/models 200), AI_LLM_SUMMARY, AI_EMBEDDING, AI_VISION and AI_SPEECH_TO_TEXT set to none. Owner time zone America/Los_Angeles.
+- Input: today 2026-11-28, entry dated 2026-11-25 (3 days ago), birthday 2026-12-11 written "11 December"; the two fixture lines posted as one typed entry. Ready in 13 s.
+- Result: all checks passed.
+  - "I'll call the landlord about the heating tomorrow morning." → task, due 2026-11-26 (entry + 1), notes "In the morning", propose@2. It is now overdue and kept, as propose@2 intends.
+  - "I need to buy Dana the blue scarf before her birthday on 11 December." → task, due 2026-12-10 (entry + 15, not the birthday), notes null, propose@2.
+  - Extract run extract@2, claude-opus-5-5, succeeded, 7.3 s, $0.0317 (the only paid call).
+  - Claude's date words matched the fixture's model_when exactly: {day: tomorrow, part_of_day: morning} and {day: date, date_text: 12-11, deadline: true, before: true}.
+- Cleanup: server stopped, database second_self_plandates dropped. The check script was a one-off in the session scratchpad, not committed.
+- Setup notes: this checkout had no node_modules (npm ci done); the 5432 server is still Postgres 14 without pgvector, so use PGHOST=/tmp PGPORT=5433.
+- Not verified: other models; one run only (model output varies between runs); a handwritten page through vision with these dates.
