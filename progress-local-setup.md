@@ -261,3 +261,12 @@ Natan asked the cloud session to try three things it had listed as not verified 
 - Setup notes: this checkout had no node_modules (npm ci done); the 5432 server is still Postgres 14 without pgvector, so use PGHOST=/tmp PGPORT=5433.
 - Not verified: other models; one run only (model output varies between runs); a handwritten page through vision with these dates.
 - Saved the check as apps/app/e2e/plan-dates-live.cjs (header has the commands; reads plan-dates.json beside it, honours SETUP_TOKEN). node --check ok; the fixture test still passes ("Tests 1 passed | 46 skipped"). Not rerun live after the move (it would be another paid call).
+
+## Cloud session: prepared for Claude Code projects (2026-11-29)
+- Natan asked to move from one long session to a Claude Code project (one thread per task, each loading the repository's CLAUDE.md).
+- Added CLAUDE.md (root): what the app is, layout, commands, "How Natan wants the work done", the rules the build holds to, secrets and privacy rules, models in use, and the pitfalls each session kept relearning (Postgres restart, network-secret keys needing NODE_USE_ENV_PROXY and placeholders, Mac port 5433, one test database per agent, no digits in its name).
+- HANDOFF.md rewritten as the current state (what exists, verified, not verified, waiting on Natan, where things run, known gaps); the old text described the state after the port.
+- apps/app/e2e/run.sh runs one browser check against the built server and a fresh database; the test media (page.jpg, page.txt, walk.wav, walk.webm, all synthetic) is now in apps/app/e2e/media. Tried here: phase2-screens.cjs and phone-contract.cjs pass through it.
+- docs/claude-code-project.md: how to create the project, the instructions to paste, and first threads.
+- Cloud environment "second-self": a setup script was saved earlier today (apt-get update, install postgresql-16-pgvector, start Postgres, npm install); not yet seen running on a fresh container.
+- Checks: npm test 361 passed (361); typecheck exit 0.
