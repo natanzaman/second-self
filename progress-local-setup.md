@@ -208,3 +208,9 @@ Natan asked the cloud session to try three things it had listed as not verified 
 - Checks run by the cloud session on the branch: npm test 349 passed (349), the same with dummy vendor keys and AI_SPEECH_TO_TEXT=deepgram:nova-3 in the shell; typecheck exit 0; build ok.
 - Not verified: no live call to either vendor (no keys, hosts not allowed); response shapes are from the docs. Unknown: whether AssemblyAI accepts a DELETE while a transcript is still processing; Deepgram's opt-out price; Deepgram on a 90-minute file (10-minute processing limit); pg-boss overrun seen only in its code.
 - Before a live run: AssemblyAI paid plan with the training opt-out on (Data Controls) before the first upload; a Deepgram account; allow api.assemblyai.com and api.deepgram.com in the cloud environment.
+
+## Cloud session: first live Claude calls (2026-11-29 ~04:50Z, main at 9171c3a)
+- Natan gave the workspace id; with SECOND_SELF_ANTHROPIC_WORKSPACE_ID set the key worked: GET /v1/models 200, and phase2-journey.cjs (AI_LLM and AI_VISION claude:claude-opus-5-5, whisper-1, gemini-embedding-2@1536) ran segment and extract on Claude for the first time.
+- Result on Claude: both morning entries read; all five suggestions found, each with its triggering words and correct times (Dana 19:00, Aviv 13:00, budget draft morning, landlord email, start running); confirm, accept, edit all passed. Cost: segment $0.0065, extract $0.040 and $0.037 (9 to 12 s each).
+- Then every Claude call started returning 401 "invalid x-api-key" (connect summaries for entries 1 and 2, extract for the evening entry), and the same 401 comes back from a bare GET /v1/models. The key was valid minutes earlier, so it was most likely revoked or replaced in the Console. The run stopped at "the evening entry to show on Today".
+- Not verified on Claude: summaries, the evening entry marking plans done, handwriting.
