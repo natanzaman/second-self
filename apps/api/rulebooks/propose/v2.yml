@@ -6,9 +6,13 @@ notes: >
   task due by then, never a schedule item on that day; something to be done
   before a day is due the day before it.
 params:
-  # A day that has already passed keeps its date: a task due that day.
+  # A day that has already passed keeps its date: a task due that day. Only for
+  # a day at most this many days ago; older ones are dropped as in v1. A plan at
+  # a clock time (an appointment) whose day has passed is always dropped.
   past_day_keeps_date: true
-  # A plan or need with a deadline is a task due by then, not a schedule item.
+  past_day_max_days: 3
+  # A plan or need with a deadline for a day is a task due by then, not a
+  # schedule item. A deadline at a clock time is handled as in v1.
   deadline_becomes_task: true
   # A task has no time, so a part of the day said for it goes in its notes.
   task_part_of_day_notes:
@@ -87,13 +91,17 @@ instructions: |
     the morning plan: each becomes a schedule item for that date, confirmed together in one tap.
   - A deadline is not a plan for that day. A plan or need with a deadline ("I'll finish it by
     Friday") becomes a task due by then. Something to be done before a day or an event ("before
-    the wedding on Saturday") is due the day before it, never on the day of the event.
+    the wedding on Saturday") is due the day before it, never on the day of the event, and never
+    before the entry's own day. A deadline at a clock time ("by 3 tomorrow") is handled like any
+    time: a schedule item for a plan, a reminder for a need.
   - Everything else ("I should", "I need to", "I keep meaning to", a plan with no day) becomes
     a task, with a due date when a day was said or a deadline given. A week or month becomes its
     last day. A part of the day said for a task goes in its notes ("In the morning").
   - A day that has already passed by the time the entry is read (a page written days ago)
-    proposes no reminder or schedule item. The day is still the one meant, so the plan or need
-    becomes a task due that day, overdue, rather than losing its date.
+    proposes no reminder or schedule item. When it passed at most `past_day_max_days` ago, the
+    day is still the one meant, so the plan or need becomes a task due that day, overdue, rather
+    than losing its date; a plan at a clock time (an appointment) proposes nothing. Older than
+    that, as in v1: a need becomes a task without the date, and a plan proposes nothing.
   - Nothing is proposed twice, and nothing is proposed that restates an open task.
 
   Dates are counted from the day the entry is about, in the owner's time zone.

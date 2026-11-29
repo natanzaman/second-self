@@ -188,11 +188,18 @@ export function planFor(item: ExtractedItemRow, entry: Pick<EntryRow, "occurred_
 
   // From propose@2: a day that has passed by the time the entry is read (a page written days
   // ago) is still the day that was meant. Too late for a reminder or the schedule, so it becomes
-  // a task due that day, rather than losing the date.
-  if (past && param<boolean>(rulebook, "past_day_keeps_date", false) === true && commitment !== "promise") return task(when.date);
-  // From propose@2: a deadline ("by Friday", "before her birthday") is a task due by then,
-  // never something planned on that day.
-  if (when.deadline && when.date && param<boolean>(rulebook, "deadline_becomes_task", false) === true && (commitment === "plan" || commitment === "need")) return task(when.date);
+  // a task due that day, rather than losing the date: only for a few days, and never for a plan
+  // at a clock time (an appointment that is over is not a thing to do).
+  const keepsPast =
+    past &&
+    param<boolean>(rulebook, "past_day_keeps_date", false) === true &&
+    daysBetween(when.date!, clock.today) <= param(rulebook, "past_day_max_days", 3) &&
+    commitment !== "promise" &&
+    !(commitment === "plan" && when.time);
+  if (keepsPast) return task(when.date);
+  // From propose@2: a deadline for a day ("by Friday", "before the wedding") is a task due by
+  // then, never something planned on that day. A deadline at a clock time keeps v1's handling.
+  if (when.deadline && when.date && !when.time && param<boolean>(rulebook, "deadline_becomes_task", false) === true && (commitment === "plan" || commitment === "need")) return task(when.date);
 
   // A reminder needs an instant: the day, and the time said or the default hour for that part of the day.
   const hours = param<Record<string, string>>(rulebook, "part_of_day_times", { morning: "09:00", afternoon: "14:00", evening: "18:00" });
