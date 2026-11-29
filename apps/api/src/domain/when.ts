@@ -42,6 +42,12 @@ export interface WhenWords {
   part_of_day: "" | "morning" | "afternoon" | "evening" | "night" | string;
   /** True for "by Friday", "before the end of the month". */
   deadline: boolean;
+  /**
+   * True when it must be done before the day named, not on it: "before her
+   * birthday on the 12th" names the 12th and is due by the 11th. Asked for
+   * from extract@2 on; earlier extractions do not have it.
+   */
+  before?: boolean;
 }
 
 export interface ResolvedWhen {
@@ -137,7 +143,8 @@ export function resolveWhen(when: Partial<WhenWords> | null | undefined, base: I
   const time = cleanTime(String(when?.time ?? ""));
   const said = String(when?.part_of_day ?? "").toLowerCase();
   let partOfDay: PartOfDay | null = said === "night" ? "evening" : said === "morning" || said === "afternoon" || said === "evening" ? said : null;
-  const deadline = when?.deadline === true;
+  const before = when?.before === true;
+  const deadline = when?.deadline === true || before;
   const nextWeek = String(when?.week ?? "").toLowerCase() === "next";
 
   let date: ISODate | null = null;
@@ -208,6 +215,15 @@ export function resolveWhen(when: Partial<WhenWords> | null | undefined, base: I
   }
 
   if (!date) return { date: null, time: null, part_of_day: null, deadline, precision: "none" };
+  if (before && !time) {
+    // Due by the last day before the one named, or before the week or month named begins.
+    // "Before 6 on Friday" names a time on the day itself, so it stays on that day.
+    const [year, month] = base.split("-").map(Number) as [number, number];
+    if (day === "this_week" || day === "next_week") date = addDays(mondayOf(base), day === "next_week" ? 6 : -1);
+    else if (day === "this_month" || day === "next_month") date = format(new Date(Date.UTC(year, day === "next_month" ? month : month - 1, 0)));
+    else date = addDays(date, -1);
+    return { date, time: null, part_of_day: null, deadline, precision: "day" };
+  }
   return { date, time, part_of_day: time ? null : partOfDay, deadline, precision };
 }
 
