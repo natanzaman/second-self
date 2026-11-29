@@ -234,3 +234,17 @@ Natan asked the cloud session to try three things it had listed as not verified 
   - The three transcripts are identical word for word; they differ only in punctuation.
 - AssemblyAI clean-up checked live: the only transcript the account lists afterwards reads "Deleted by user." with its audio link removed.
 - Not verified: real speech (the clip is a synthetic voice), Hebrew, noisy or long recordings, Deepgram's dashboard showing the opt-out (Natan to check Usage, Logs), a voice entry through the full app pipeline on AssemblyAI.
+
+## Cloud session: plan dates on back-dated pages and deadlines (2026-11-29, extract@2, propose@2)
+- Why: on the first handwritten page read on Claude, "call the landlord ... tomorrow morning" (page dated 26 Nov, read 29 Nov) got no date, and "buy Dana the scarf before her birthday on 12 Dec" was planned on 12 Dec itself.
+- Root causes (code, not the model): propose@1 drops the date of a day that has passed (written into its own rules); a task could not hold a part of the day; extraction recorded a deadline but propose never used it, and there was no way to say "before" a day.
+- What changed:
+  - "before <day>" means due the day before, never earlier than the entry's own day; "before the end of the week/month", "before tonight", "before lunch" stay deadlines on that day.
+  - A deadline with no clock time becomes a task due by then. A deadline at a clock time keeps v1's behaviour (a schedule block or a reminder).
+  - A passed day within 3 days keeps its date as an overdue task, with the part of the day in the notes. Passed appointments with a clock time, and anything older than 3 days, are skipped as in v1.
+  - Changing an entry's date now re-reads it (extract and propose again): pending suggestions move to the new day; decided ones stay.
+  - An entry saved with no date is filed under the owner's local day, not the UTC day.
+  - v1 rulebooks and the extract@1 request shape are unchanged (checked against a frozen copy).
+- How: one Opus (medium) agent, branch second-self-plan-dates; Opus (high) review in a fresh context found 2 serious (timed deadlines lost their time; "before tonight" came out due yesterday) and 3 minor issues; all fixed test-first.
+- Checks on the rebased branch: npm test 361 passed (361), also with dummy keys and AI_LLM=claude in the shell; typecheck exit 0; build ok.
+- Not verified: whether a real model follows the new extract@2 wording. The manual live check is in apps/app/e2e/plan-dates.json; it needs a session with the current Claude key. Also untested: a date change while the entry is still processing, and the phone app's display of an entry going back to processing.
