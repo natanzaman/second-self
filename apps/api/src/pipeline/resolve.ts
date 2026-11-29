@@ -298,7 +298,7 @@ async function askModel(
     if (verdict.how === "ambiguous") unclear.push({ index, mention, candidates: verdict.candidates });
   }
   if (unclear.length === 0) return { decisions, nearby, record: null, accounting: null };
-  if (!ai.available("llm")) return { decisions, nearby, record: { asked: unclear.length, reason: "No language model is configured" }, accounting: null };
+  if (!ai.available("llm", { use: "resolve" })) return { decisions, nearby, record: { asked: unclear.length, reason: "No language model is configured" }, accounting: null };
 
   const lines = unclear.map(({ mention, candidates }, position) => {
     const options = candidates.map((entity) => {
@@ -310,7 +310,7 @@ async function askModel(
   });
 
   try {
-    const result = await ai.for("llm").json({ instructions: rulebook.instructions, input: lines.join("\n\n"), schema: RESOLUTION_SCHEMA, name: "resolution" });
+    const result = await ai.for("llm", { use: "resolve" }).json({ instructions: rulebook.instructions, input: lines.join("\n\n"), schema: RESOLUTION_SCHEMA, name: "resolution" });
     const raw = Array.isArray(result.data.decisions) ? (result.data.decisions as Record<string, unknown>[]) : [];
     for (const decision of raw) {
       const target = unclear[Math.trunc(Number(decision.mention)) - 1];

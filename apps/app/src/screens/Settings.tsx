@@ -22,6 +22,15 @@ const JOBS: [keyof Status["models"], string, string][] = [
   ["embedding", "Search by meaning", "Search matches words only."],
 ];
 
+/** Passes given a language model of their own, shown under the main one. */
+const PASSES: [keyof NonNullable<Status["llm_by_pass"]>, string, string][] = [
+  ["segment", "Splitting into moments", "Moments are split by simple rules."],
+  ["extract", "Finding people and plans", "Nothing is read out of entries."],
+  ["resolve", "Matching names to people you know", "Unclear names are asked about in the inbox."],
+  ["summary", "Writing summary sheets", "Sheets are not kept up to date."],
+  ["propose", "Spotting what you got done", "Nothing is marked done from what you write."],
+];
+
 export function Settings() {
   const session = useSession();
   const router = useRouter();
@@ -142,6 +151,10 @@ export function Settings() {
           <Facts>
             {JOBS.map(([key, name, missing]) => {
               const choice = status.models[key];
+              return <Fact key={key} name={name} value={choice ? `${choice.model} (${choice.provider})` : `None. ${missing}`} />;
+            })}
+            {PASSES.filter(([key]) => status.llm_by_pass && key in status.llm_by_pass).map(([key, name, missing]) => {
+              const choice = status.llm_by_pass![key];
               return <Fact key={key} name={name} value={choice ? `${choice.model} (${choice.provider})` : `None. ${missing}`} />;
             })}
             <Fact name="Spent so far" value={`$${status.spend_usd.toFixed(2)}, where the model's price is known`} />

@@ -63,9 +63,12 @@ export function journalRoutes(app: FastifyInstance): void {
     const rulebooks = await db().selectFrom("rulebooks").select(["pass", "version", "notes"]).where("active", "=", true).orderBy("pass").execute();
     const known = await entityCounts();
     const openTasks = await db().selectFrom("tasks").select((eb) => eb.fn.countAll<string>().as("count")).where("status", "=", "open").executeTakeFirstOrThrow();
+    // Only the passes given a language model other than the main one; absent when there are none.
+    const byPass = ai.llmByPass();
 
     return {
       models: ai.configuration(),
+      ...(Object.keys(byPass).length > 0 ? { llm_by_pass: byPass } : {}),
       storage: storage().name,
       rulebooks,
       counts: {

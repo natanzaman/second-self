@@ -42,6 +42,14 @@ export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 export const AI_CAPABILITIES = ["speech_to_text", "vision", "llm", "embedding"] as const;
 export type AiCapability = (typeof AI_CAPABILITIES)[number];
 
+/**
+ * The passes that ask a language model, each of which may have its own
+ * (AI_LLM_SEGMENT, ...). "summary" is connect's summary sheets; "propose"
+ * covers both of propose's uses.
+ */
+export const LLM_PASSES = ["segment", "extract", "resolve", "summary", "propose"] as const;
+export type LlmPass = (typeof LLM_PASSES)[number];
+
 /** A calendar day, "YYYY-MM-DD". An entry belongs to the day it is about. */
 export type ISODate = string;
 /** An instant, ISO 8601 with offset. */
@@ -172,6 +180,11 @@ export interface ModelChoice {
 
 export interface Status {
   models: Record<AiCapability, ModelChoice | null>;
+  /**
+   * Only the passes whose language model differs from `models.llm`: their own
+   * model, or null when that pass has none. Absent when every pass uses the main one.
+   */
+  llm_by_pass?: Partial<Record<LlmPass, ModelChoice | null>>;
   /** "local" for the server's disk, otherwise object storage. */
   storage: string;
   rulebooks: { pass: string; version: number; notes: string | null }[];

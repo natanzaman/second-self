@@ -84,7 +84,7 @@ export async function extract(entryId: number, context: PassContext, options: { 
   const pending = moments.filter((moment) => !done.has(moment.id));
   if (pending.length === 0) return null;
 
-  if (!ai.available("llm")) {
+  if (!ai.available("llm", { use: "extract" })) {
     // Say so once per entry rather than on every run.
     const said = await db().selectFrom("pipeline_runs").select("id").where("entry_id", "=", entryId).where("pass", "=", "extract").where("status", "=", "skipped").executeTakeFirst();
     if (said) return null;
@@ -99,9 +99,9 @@ export async function extract(entryId: number, context: PassContext, options: { 
   };
 
   return recordRun(context, { pass: "extract", entryId, input }, async (run, rulebook) => {
-    if (!ai.available("llm")) return { output: { reason: "No language model is configured" }, status: "skipped" };
+    if (!ai.available("llm", { use: "extract" })) return { output: { reason: "No language model is configured" }, status: "skipped" };
 
-    const llm = ai.for("llm");
+    const llm = ai.for("llm", { use: "extract" });
     const usage: Record<string, number> = {};
     const costs: (number | null)[] = [];
     let provider = llm.provider;

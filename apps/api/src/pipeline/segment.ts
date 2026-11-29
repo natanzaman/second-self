@@ -72,7 +72,7 @@ async function planMoments(sentences: Sentence[], transcript: TranscriptRow, rul
   if (transcript.text.length < param(rulebook, "min_chars_to_split", 240) || sentences.length === 1) {
     return { spans: [{ first: 0, last: sentences.length - 1, label: null }], method: "single" };
   }
-  if (!ai.available("llm")) return { spans: byRules(sentences, transcript, rulebook), method: "rules" };
+  if (!ai.available("llm", { use: "segment" })) return { spans: byRules(sentences, transcript, rulebook), method: "rules" };
 
   try {
     return await byModel(sentences, rulebook);
@@ -84,7 +84,7 @@ async function planMoments(sentences: Sentence[], transcript: TranscriptRow, rul
 }
 
 async function byModel(sentences: Sentence[], rulebook: Rulebook): Promise<Plan> {
-  const llm = ai.for("llm");
+  const llm = ai.for("llm", { use: "segment" });
   const window = param(rulebook, "window_sentences", 160);
   const spans: Span[] = [];
   const usage: Record<string, number> = {};

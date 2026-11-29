@@ -1,0 +1,158 @@
+import { afterEach, describe, expect, test } from "vitest";
+import { NotConfigured, ai } from "../src/ai";
+import { resetConfig } from "../src/config";
+import { addDays, dayIn } from "../src/domain/when";
+import { RoutedLlm, extracting, item, mention } from "./support/fake-extraction";
+import { client, createOwner, process as processEntry, runsOf, textEntry } from "./support/helpers";
+
+// One language model serves every pass unless a pass is given its own:
+// AI_LLM_SEGMENT, AI_LLM_EXTRACT, AI_LLM_RESOLVE, AI_LLM_SUMMARY, AI_LLM_PROPOSE.
+
+const TODAY = dayIn("UTC");
+const KEYS = ["AI_LLM", "AI_LLM_SEGMENT", "AI_LLM_EXTRACT", "AI_LLM_RESOLVE", "AI_LLM_SUMMARY", "AI_LLM_PROPOSE", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "NODE_ENV"];
+const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
+
+afterEach(() => {
+  for (const key of KEYS) {
+    if (saved[key] === undefined) delete process.env[key];
+    else process.env[key] = saved[key];
+  }
+  resetConfig();
+});
+
+describe("configuration", () => {
+  test("a pass with no setting of its own uses AI_LLM; one with a setting uses that, or none", () => {
+    process.env.OPENAI_API_KEY = "test-key";
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    process.env.AI_LLM = "claude:claude-opus-5-5";
+    process.env.AI_LLM_EXTRACT = "openai:gpt-5.4-mini";
+    process.env.AI_LLM_SUMMARY = "none";
+
+    const extract = ai.for("llm", { use: "extract" });
+    expect([extract.provider, extract.model]).toEqual(["openai", "gpt-5.4-mini"]);
+    for (const use of ["segment", "resolve", "propose"] as const) {
+      const llm = ai.for("llm", { use });
+      expect([use, llm.provider, llm.model]).toEqual([use, "claude", "claude-opus-5-5"]);
+    }
+    // Asking without a pass is asking about the main model, as before.
+    expect(ai.for("llm").model).toBe("claude-opus-5-5");
+    expect(ai.available("llm")).toBe(true);
+
+    expect(ai.available("llm", { use: "summary" })).toBe(false);
+    expect(() => ai.for("llm", { use: "summary" })).toThrow(NotConfigured);
+    expect(() => ai.for("llm", { use: "summary" })).toThrow("No language model is configured for summary sheets: AI_LLM_SUMMARY is none.");
+
+    // `models` is unchanged; the passes that differ are listed beside it.
+    expect(ai.configuration().llm).toEqual({ provider: "claude", model: "claude-opus-5-5" });
+    expect(ai.llmByPass()).toEqual({ extract: { provider: "openai", model: "gpt-5.4-mini" }, summary: null });
+  });
+
+  test("unset, every pass follows AI_LLM's own defaults from the keys present; a pass may have a model when the main one is off", () => {
+    process.env.NODE_ENV = "development";
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    delete process.env.AI_LLM;
+    resetConfig();
+    for (const use of ["segment", "extract", "resolve", "summary", "propose"] as const) {
+      expect(ai.for("llm", { use }).model).toBe("claude-opus-5-5");
+    }
+    expect(ai.llmByPass()).toEqual({});
+
+    process.env.AI_LLM = "none";
+    process.env.AI_LLM_SEGMENT = "claude:claude-haiku-5-5";
+    expect(ai.available("llm")).toBe(false);
+    expect(ai.available("llm", { use: "segment" })).toBe(true);
+    expect(ai.available("llm", { use: "extract" })).toBe(false);
+    expect(ai.llmByPass()).toEqual({ segment: { provider: "claude", model: "claude-haiku-5-5" } });
+
+    // A setting the same as the main one is not listed as different.
+    process.env.AI_LLM = "claude:claude-haiku-5-5";
+    expect(ai.llmByPass()).toEqual({});
+  });
+
+  test("a test's fake for the main model serves every pass, and one pass can be given its own", async () => {
+    const main = new RoutedLlm();
+    const small = new RoutedLlm({}, "fake-small");
+    await ai.with({ llm: main, llm_by_pass: { extract: small } }, async () => {
+      expect(ai.for("llm", { use: "extract" })).toBe(small);
+      expect(ai.for("llm", { use: "propose" })).toBe(main);
+      expect(ai.for("llm")).toBe(main);
+      expect(ai.llmByPass()).toEqual({ extract: { provider: "fake", model: "fake-small" } });
+      // A later override for the whole model keeps the pass's own.
+      await ai.with({ llm: new RoutedLlm({}, "fake-other") }, async () => {
+        expect(ai.for("llm", { use: "extract" })).toBe(small);
+      });
+    });
+    // A fake for the main model alone wins over any per-pass setting in the environment.
+    process.env.AI_LLM_EXTRACT = "openai:gpt-5.4-mini";
+    await ai.with({ llm: main }, async () => {
+      expect(ai.for("llm", { use: "extract" })).toBe(main);
+      expect(ai.llmByPass()).toEqual({});
+    });
+    expect(ai.available("llm", { use: "extract" })).toBe(true);
+    ai.reset();
+  });
+});
+
+describe("the pipeline asks each pass's own model", () => {
+  test("extract and the summary sheets answer from their own models, and the runs record which", async () => {
+    const main = new RoutedLlm();
+    const reader = new RoutedLlm({}, "fake-reader");
+    const writer = new RoutedLlm({}, "fake-writer");
+    reader.handlers.extraction = extracting({
+      sailing: {
+        mentions: [mention("my sister", "person", { name: "Dana", relation: "sister", quote: "Went sailing with my sister Dana." })],
+        items: [item("event", "Went sailing", "Went sailing with my sister Dana.")],
+      },
+    });
+
+    const entry = await ai.with({ llm: main, llm_by_pass: { extract: reader, summary: writer } }, async () => processEntry(await textEntry("Went sailing with my sister Dana.", TODAY)));
+
+    expect(reader.count("extraction")).toBe(1);
+    expect(writer.count("summaries")).toBe(1);
+    expect(main.calls).toEqual([]);
+    expect((await runsOf(entry, "extract")).map((run) => [run.status, run.provider, run.model])).toEqual([["succeeded", "fake", "fake-reader"]]);
+    const sheets = (await runsOf(entry, "connect")).filter((run) => (run.input as { step: string }).step === "summaries");
+    expect(sheets.map((run) => [run.status, run.model])).toEqual([["succeeded", "fake-writer"]]);
+  });
+
+  test("none for one pass is no model for that pass only: segment falls back to the rules, extract is skipped", async () => {
+    const long = [
+      "This morning I walked along the river for an hour and thought about the move.",
+      "The light was low and cold, and the path was almost empty.",
+      "Later I sat down with the budget and went through every line of it again.",
+      "In the evening I called my sister and we talked about her new job for a long while.",
+    ].join(" ");
+    const main = new RoutedLlm({ segment: () => ({ moments: [{ first_sentence: 1, last_sentence: 4, label: "the day" }] }) });
+
+    const entry = await ai.with({ llm: main, llm_by_pass: { segment: null } }, async () => processEntry(await textEntry(long, TODAY)));
+    expect(main.count("segment")).toBe(0);
+    const [segment] = await runsOf(entry, "segment");
+    expect([(segment!.output as { method: string }).method, segment!.model]).toEqual(["rules", null]);
+    expect((await runsOf(entry, "extract")).map((run) => run.status)).toEqual(["succeeded"]);
+
+    const other = await ai.with({ llm: main, llm_by_pass: { extract: null } }, async () => processEntry(await textEntry(long, addDays(TODAY, -1))));
+    const [split] = await runsOf(other, "segment");
+    expect([(split!.output as { method: string }).method, split!.model]).toEqual(["model", "fake-llm"]);
+    expect((await runsOf(other, "extract")).map((run) => [run.status, run.output])).toEqual([["skipped", { reason: "No language model is configured" }]]);
+    expect(main.count("extraction")).toBe(1); // only the first entry's
+  });
+});
+
+describe("GET /api/status", () => {
+  test("lists only the passes whose model differs from the main one", async () => {
+    const api = await client();
+    await api.signIn(await createOwner());
+
+    process.env.AI_LLM = "claude:claude-opus-5-5";
+    const plain = (await api.get("/api/status")).json;
+    expect(plain.models.llm).toEqual({ provider: "claude", model: "claude-opus-5-5" });
+    expect(plain.llm_by_pass).toBeUndefined();
+
+    process.env.AI_LLM_EXTRACT = "openai:gpt-5.4-mini";
+    process.env.AI_LLM_PROPOSE = "claude:claude-opus-5-5"; // the same as the main one
+    process.env.AI_LLM_RESOLVE = "none";
+    const status = (await api.get("/api/status")).json;
+    expect(status.models.llm).toEqual({ provider: "claude", model: "claude-opus-5-5" });
+    expect(status.llm_by_pass).toEqual({ extract: { provider: "openai", model: "gpt-5.4-mini" }, resolve: null });
+  });
+});

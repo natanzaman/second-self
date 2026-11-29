@@ -158,7 +158,7 @@ async function summaryBasis(entity: EntityRow, label: string): Promise<number | 
  * model, and never changes a name, alias or relation.
  */
 export async function summarise(entryId: number, context: PassContext): Promise<PipelineRunRow | null> {
-  if (!ai.available("llm")) return null;
+  if (!ai.available("llm", { use: "summary" })) return null;
 
   const rulebook = await fetchRulebook("connect", context.versions.connect);
   const label = rulebookLabel(rulebook);
@@ -196,7 +196,7 @@ export async function summarise(entryId: number, context: PassContext): Promise<
     }
 
     const instructions = param(rulebook, "summary_instructions", "Write a short, plain description of each entity from the quotes given.");
-    const result = await ai.for("llm").json({ instructions, input: blocks.join("\n\n"), schema: SUMMARIES_SCHEMA, name: "summaries" });
+    const result = await ai.for("llm", { use: "summary" }).json({ instructions, input: blocks.join("\n\n"), schema: SUMMARIES_SCHEMA, name: "summaries" });
     const raw = Array.isArray(result.data.summaries) ? (result.data.summaries as Record<string, unknown>[]) : [];
 
     const written: SummaryRecord[] = [];
