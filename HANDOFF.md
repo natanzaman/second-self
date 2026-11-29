@@ -51,6 +51,7 @@ createdb second_self_development
 npm install
 export OPENAI_API_KEY=...        # speech-to-text, embeddings; also vision and moment-splitting if no Anthropic key
 export SECOND_SELF_ANTHROPIC_API_KEY=...  # optional: Claude for handwriting and moment-splitting (preferred over ANTHROPIC_API_KEY, which a Claude Code shell reads for itself)
+export SECOND_SELF_ANTHROPIC_WORKSPACE_ID=wrkspc_...  # only if that key works for every workspace: the workspace id from the Claude Console
 npm run dev                      # builds the web app, API on :3000 serves it
 ```
 

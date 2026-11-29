@@ -26,11 +26,26 @@ export function claudeBaseUrl(): string {
   return process.env.SECOND_SELF_ANTHROPIC_BASE_URL || "https://api.anthropic.com";
 }
 
+/**
+ * The workspace that a key able to act on every workspace must name on each
+ * request (SECOND_SELF_ANTHROPIC_WORKSPACE_ID), or undefined when unset or blank.
+ * Only values that cannot travel as a header are refused; the id format is Anthropic's.
+ */
+export function claudeWorkspace(): string | undefined {
+  const workspace = process.env.SECOND_SELF_ANTHROPIC_WORKSPACE_ID?.trim();
+  if (!workspace) return undefined;
+  if (!/^[\x21-\x7e]{1,200}$/.test(workspace)) {
+    throw new NotConfigured("SECOND_SELF_ANTHROPIC_WORKSPACE_ID is not a usable workspace id: it must be at most 200 visible ASCII characters, with no spaces.");
+  }
+  return workspace;
+}
+
 const silent = { error() {}, warn() {}, info() {}, debug() {} };
 
 export class ClaudeProvider {
   readonly provider = "claude";
   private client: Anthropic;
+  private workspace: string | undefined;
 
   /**
    * Everything the client needs is given here, so nothing from a surrounding
@@ -40,17 +55,23 @@ export class ClaudeProvider {
   constructor(readonly model: string) {
     const key = claudeKey();
     if (!key) throw new NotConfigured("No Claude key is set. Set SECOND_SELF_ANTHROPIC_API_KEY (or ANTHROPIC_API_KEY).");
-    // The SDK merges ANTHROPIC_CUSTOM_HEADERS into whatever headers it is given,
-    // after the key: each name found there is removed again, and the key restated.
-    const shellHeaders: Record<string, string | null> = {};
+    const workspace = claudeWorkspace();
+    // The SDK merges ANTHROPIC_CUSTOM_HEADERS in ahead of the headers it is given.
+    // Given as a list, ours are applied after it, in order: every name found there
+    // is removed, then the key and the workspace are set. Only the app's own
+    // setting names a workspace.
+    const headers: [string, string | null][] = [];
     for (const line of (process.env.ANTHROPIC_CUSTOM_HEADERS ?? "").split("\n")) {
       const name = line.slice(0, Math.max(line.indexOf(":"), 0)).trim();
-      if (name) shellHeaders[name] = null;
+      if (name) headers.push([name, null]);
     }
+    headers.push(["X-Api-Key", key]);
+    if (workspace) headers.push(["anthropic-workspace-id", workspace]);
+    this.workspace = workspace;
     this.client = new Anthropic({
       apiKey: key, // a key given in code means the SDK reads no other credential, token or profile
       baseURL: claudeBaseUrl(),
-      defaultHeaders: { ...shellHeaders, "X-Api-Key": key },
+      defaultHeaders: headers,
       logLevel: "off",
       logger: silent,
       openTelemetry: false,
@@ -90,6 +111,17 @@ export class ClaudeProvider {
     } catch (error) {
       if (error instanceof Anthropic.RateLimitError || error instanceof Anthropic.InternalServerError || error instanceof Anthropic.APIConnectionError) {
         throw new TransientError(`Claude is unavailable right now (${error.constructor.name})`);
+      }
+      // A key made for every workspace must name one on each request.
+      if (error instanceof Anthropic.BadRequestError && error.type === "invalid_request_error" && error.apiMessage?.includes("anthropic-workspace-id")) {
+        if (!this.workspace && error.apiMessage.includes("not scoped to a workspace")) {
+          throw new AiError(
+            "Claude rejected the request (400): the API key works for every workspace, so a workspace must be named. Set SECOND_SELF_ANTHROPIC_WORKSPACE_ID to the workspace's id, or use a key made inside one workspace.",
+          );
+        }
+        if (this.workspace) {
+          throw new AiError(`Claude refused the workspace named by SECOND_SELF_ANTHROPIC_WORKSPACE_ID (400): ${error.apiMessage.slice(0, 300)}`);
+        }
       }
       if (error instanceof Anthropic.APIError) {
         const status = error.status ?? 0;
