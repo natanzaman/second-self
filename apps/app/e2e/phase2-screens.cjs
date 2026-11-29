@@ -202,8 +202,14 @@ function check(what, ok, detail = "") {
   await tid("entity-name").filter({ hasText: "Sailing" }).waitFor();
   check("the kind filter switches the list and its title", await page.getByRole("heading", { name: "Interests" }).isVisible());
   await page.getByRole("radio", { name: "People" }).click();
+  // Wait for the people to be back before searching: the one-row Interests list
+  // still on screen would otherwise pass for "narrowed to one".
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="entity-row"]:not([inert] *)').length === 3);
   await page.getByLabel("Find by name").fill("levi");
-  await page.waitForFunction(() => document.querySelectorAll('[data-testid="entity-row"]:not([inert] *)').length === 1);
+  await page.waitForFunction(() => {
+    const names = [...document.querySelectorAll('[data-testid="entity-name"]:not([inert] *)')].map((node) => node.textContent);
+    return names.length === 1 && names[0] === "Dana Levi";
+  });
   check("search narrows by name", (await tid("entity-name").innerText()) === "Dana Levi");
   await page.getByLabel("Find by name").fill("");
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="entity-row"]:not([inert] *)').length === 3);
