@@ -20,6 +20,8 @@ export interface SpokenWord {
   text: string;
   start_ms: number;
   end_ms: number;
+  /** 0 to 1, when the provider rates each word. */
+  confidence?: number;
 }
 
 export interface SpeechSegment {
@@ -37,6 +39,14 @@ export interface Transcription extends Accounting {
   segments: SpeechSegment[];
   language: string | null;
   duration_ms: number | null;
+  /**
+   * Every word of the whole recording in order, with its punctuation, when the
+   * provider reports them (the dedicated speech services). Joined with spaces
+   * they read as the text.
+   */
+  words?: SpokenWord[];
+  /** Where paragraphs begin, as indexes into `words` (the first is 0), when the provider finds them. */
+  paragraph_starts?: number[];
   /** The provider's own response, kept in the pipeline run. */
   raw: unknown;
 }
@@ -60,6 +70,8 @@ interface Named {
 }
 
 export interface SpeechToText extends Named {
+  /** True when one request takes a whole recording, however long, so the app need not cut it into chunks. */
+  readonly wholeFiles?: boolean;
   transcribe(file: string, options?: { language?: string; contentType?: string }): Promise<Transcription>;
 }
 

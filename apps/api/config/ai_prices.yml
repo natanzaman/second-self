@@ -16,6 +16,23 @@ gpt-5.5:
   output_tokens: 0.00003
 whisper-1:
   audio_seconds: 0.0001
+# AssemblyAI pre-recorded speech-to-text, pay as you go, from
+# https://www.assemblyai.com/pricing and
+# https://www.assemblyai.com/docs/getting-started/models.md on 2026-11-29:
+# AssemblyAI-STT-3.7 $0.21 an hour, Universal-2 $0.15 an hour (here per second).
+assemblyai-stt-3-7:
+  audio_seconds: 0.0000583333
+universal-2:
+  audio_seconds: 0.0000416667
+# Deepgram Nova-3 monolingual, pre-recorded, pay as you go, from
+# https://deepgram.com/pricing on 2026-11-29: $0.0043 a minute, billed per
+# second (Growth tier $0.0036; multilingual $0.0052). Smart formatting is
+# included. The page says nothing about mip_opt_out changing the rate; the API
+# reference says to "refer to our Docs for pricing impacts", which this did not find.
+nova-3:
+  audio_seconds: 0.0000716667
+nova-3-general:
+  audio_seconds: 0.0000716667
 text-embedding-3-small:
   input_tokens: 0.00000002
 text-embedding-3-large:

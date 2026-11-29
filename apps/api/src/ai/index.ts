@@ -1,10 +1,12 @@
 import { LLM_PASSES, type AiCapability, type LlmPass, type ModelChoice } from "@second-self/shared";
 import { config } from "../config";
+import { AssemblyAiProvider, assemblyAiKey } from "./providers/assemblyai";
 import { ClaudeProvider, claudeKey } from "./providers/claude";
+import { DeepgramProvider, deepgramKey } from "./providers/deepgram";
 import { GeminiProvider, geminiModelName } from "./providers/gemini";
 import { OpenAiProvider } from "./providers/openai";
 import { cost } from "./prices";
-import { NotConfigured, type Adapters, type Llm } from "./types";
+import { NotConfigured, type Adapters, type Llm, type SpeechToText } from "./types";
 
 // The one internal interface to hosted models. The pipeline asks for a
 // capability; which provider and model answers is configuration, so a model can
@@ -18,6 +20,8 @@ import { NotConfigured, type Adapters, type Llm } from "./types";
 // Configure with AI_SPEECH_TO_TEXT, AI_VISION, AI_LLM and AI_EMBEDDING, each as
 // "provider:model" (for example "claude:claude-opus-5-5" or "openai:whisper-1"),
 // or "none". With none set, defaults follow from whichever API keys are present.
+// Speech goes to AssemblyAI when ASSEMBLYAI_API_KEY is set, else to Deepgram
+// when DEEPGRAM_API_KEY is set, else to OpenAI whisper-1.
 //
 // Each pass that uses a language model may have its own: AI_LLM_SEGMENT,
 // AI_LLM_EXTRACT, AI_LLM_RESOLVE, AI_LLM_SUMMARY (connect's summary sheets) and
@@ -116,7 +120,9 @@ function defaultFor(capability: AiCapability): [string, string] | null {
   const gemini = !!process.env.GEMINI_API_KEY;
   switch (capability) {
     case "speech_to_text":
-      return openai ? ["openai", "whisper-1"] : null;
+      if (assemblyAiKey()) return ["assemblyai", DEFAULT_SPEECH_MODELS.assemblyai];
+      if (deepgramKey()) return ["deepgram", DEFAULT_SPEECH_MODELS.deepgram];
+      return openai ? ["openai", DEFAULT_SPEECH_MODELS.openai] : null;
     case "embedding":
       if (gemini) return ["gemini", geminiModelName("gemini-embedding-2")];
       return openai ? ["openai", "text-embedding-3-small"] : null;
@@ -135,11 +141,30 @@ function build<K extends AiCapability>(capability: K, provider: string, model: s
     }
     return new ClaudeProvider(model) as unknown as Adapters[K];
   }
+  if (provider === "assemblyai" || provider === "deepgram") {
+    const name = provider === "assemblyai" ? "AssemblyAI" : "Deepgram";
+    if (capability !== "speech_to_text") throw new NotConfigured(`${name} is used only for speech-to-text here. Set ${ENV_KEYS[capability]} to another provider.`);
+    return (provider === "assemblyai" ? new AssemblyAiProvider(model) : new DeepgramProvider(model)) as unknown as Adapters[K];
+  }
   if (provider === "gemini") {
     if (capability !== "embedding") throw new NotConfigured(`Gemini is used only for embeddings here. Set ${ENV_KEYS[capability]} to another provider.`);
     return new GeminiProvider(model) as unknown as Adapters[K];
   }
   throw new NotConfigured(`Unknown AI provider "${provider}"`);
+}
+
+/** Each speech provider's model when none is named: the vendor's recommendation for recorded audio. */
+export const DEFAULT_SPEECH_MODELS = { assemblyai: "assemblyai-stt-3-7", deepgram: "nova-3", openai: "whisper-1" } as const;
+
+/**
+ * One speech provider by name ("deepgram", or "deepgram:nova-3" to name the
+ * model), whatever AI_SPEECH_TO_TEXT says: for comparing them side by side.
+ */
+export function speechProvider(name: string): SpeechToText {
+  const [provider = "", ...rest] = name.trim().split(":");
+  const model = rest.join(":") || DEFAULT_SPEECH_MODELS[provider as keyof typeof DEFAULT_SPEECH_MODELS];
+  if (!model) throw new NotConfigured(`Unknown speech provider "${provider}"`);
+  return build("speech_to_text", provider, model);
 }
 
 export const ai = {

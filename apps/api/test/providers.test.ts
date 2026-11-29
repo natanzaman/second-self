@@ -59,6 +59,8 @@ beforeEach(async () => {
   // The owner's shell may hold the app's own Claude settings, or a Claude Code
   // shell's; none of them may decide what these tests see.
   for (const key of SHELL_CLAUDE_KEYS) delete process.env[key];
+  // A speech key in the shell would change the default speech model.
+  for (const key of ["ASSEMBLYAI_API_KEY", "DEEPGRAM_API_KEY", "AI_SPEECH_TO_TEXT"]) delete process.env[key];
   process.env.ANTHROPIC_API_KEY = "test-key";
   process.env.SECOND_SELF_ANTHROPIC_BASE_URL = base;
   process.env.OPENAI_API_KEY = "test-key";
