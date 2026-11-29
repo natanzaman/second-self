@@ -3,6 +3,7 @@ import { sql } from "kysely";
 import { db, type Db } from "../db";
 import type { AssetRow, EntryRow, FileRow, MomentRow, PipelineRunRow, TranscriptRow } from "../db/schema";
 import { itemsForMoments, mentionsForMoments } from "./entities";
+import { memoriesForMoments } from "./memories";
 import { pendingByEntry } from "./suggestions";
 import { uncertainPending } from "./transcripts";
 
@@ -164,6 +165,8 @@ export async function entryDetail(entry: EntryRow, conn: Db = db()): Promise<Ent
   const momentIds = moments.map((row) => row.id);
   const mentions = await mentionsForMoments(momentIds, conn);
   const items = await itemsForMoments(momentIds, conn);
+  // Which core memories each moment backs. Only here: a list never asks.
+  const memories = await memoriesForMoments(momentIds, conn);
   const pending = await pendingByEntry([entry.id], conn);
 
   return {
@@ -178,7 +181,7 @@ export async function entryDetail(entry: EntryRow, conn: Db = db()): Promise<Ent
         transcript: own ? transcript(own, transcripts.filter((row) => row.asset_id === asset.id).length) : null,
         moments: moments
           .filter((row) => row.asset_id === asset.id)
-          .map((row) => ({ ...moment(row), mentions: mentions.get(row.id) ?? [], items: items.get(row.id) ?? [] })),
+          .map((row) => ({ ...moment(row), mentions: mentions.get(row.id) ?? [], items: items.get(row.id) ?? [], memories: memories.get(row.id) ?? [] })),
       };
     }),
   };

@@ -85,6 +85,8 @@ export interface Moment {
   mentions?: import("./phase2").Mention[];
   /** Events, accomplishments, intentions and self-descriptions found in it (single entry only). */
   items?: import("./phase2").ExtractedItem[];
+  /** The core memories this moment backs (single entry only). */
+  memories?: import("./memories").MemoryRef[];
 }
 
 /** One raw input of an entry: typed text, or an audio, image or video file. */
@@ -184,6 +186,8 @@ export interface Status {
     interests?: number;
     inbox?: number;
     open_tasks?: number;
+    /** Core memories that are not archived. */
+    core_memories?: number;
   };
   spend_usd: number;
 }

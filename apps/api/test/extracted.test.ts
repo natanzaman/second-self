@@ -185,7 +185,7 @@ describe("what extraction found, as the app sees it", () => {
     expect(journal.events).toEqual([expect.objectContaining({ title: "Call Dana", date: "2026-11-24", part_of_day: "evening", suggestion_id: block.id })]);
     expect(journal.core_memories).toEqual([expect.objectContaining({ statement: "Sail to Greece", kind: "goal", verdict: "confirmed" })]);
     expect(journal.evidence).toEqual([expect.objectContaining({ moment_id: at.moment.id, quote: at.moment.text })]);
-    expect(journal.level_changes).toEqual([]);
+    expect(journal.level_changes).toEqual([expect.objectContaining({ old_level: null, new_level: 3, reason: "Marked by you", rule_version: "manual" })]);
     // And the entries are still there as before.
     expect(journal.entries.map((entry: any) => entry.id)).toEqual([at.entry.id]);
   });

@@ -33,6 +33,7 @@ import { DateField } from "../ui/DateField";
 import { AudioPlayer, VideoPlayer, type PlayerHandle } from "../ui/players";
 import { Screen, Section, useGo, type ScrollHandle } from "../ui/Shell";
 import { Mark, T } from "../ui/Text";
+import { KIND_FOR_ITEM, RememberForm, type Passage } from "./Remember";
 import { entryStatus } from "./Timeline";
 import { Working } from "./Working";
 
@@ -165,6 +166,7 @@ export function EntryScreen() {
             seek={(ms) => players.current.get(input.id)?.seek(ms)}
             onCorrect={(text) => act(`/api/inputs/${input.id}/transcript`, { method: "PATCH", body: { text } })}
             onConfirm={() => act(`/api/inputs/${input.id}/transcript/confirm`)}
+            onRemembered={() => void load()}
           />
         ))}
       </View>
@@ -209,9 +211,10 @@ interface InputBlockProps {
   seek(ms: number): void;
   onCorrect(text: string): Promise<void>;
   onConfirm(): Promise<void>;
+  onRemembered(): void;
 }
 
-function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorrect, onConfirm }: InputBlockProps) {
+function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorrect, onConfirm, onRemembered }: InputBlockProps) {
   const { colors } = useTheme();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -287,7 +290,15 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
         <>
           {input.moments && input.moments.length > 0 ? (
             input.moments.map((moment) => (
-              <MomentBlock key={moment.id} moment={moment} flagged={flagged} isTarget={moment.id === target} scroll={scroll} onSeek={playable && moment.start_ms != null ? () => seek(moment.start_ms!) : undefined} />
+              <MomentBlock
+                key={moment.id}
+                moment={moment}
+                flagged={flagged}
+                isTarget={moment.id === target}
+                scroll={scroll}
+                onSeek={playable && moment.start_ms != null ? () => seek(moment.start_ms!) : undefined}
+                onRemembered={onRemembered}
+              />
             ))
           ) : (
             <T variant="reading" selectable>
@@ -362,11 +373,13 @@ interface MomentProps {
   isTarget: boolean;
   scroll: RefObject<ScrollHandle | null>;
   onSeek?: () => void;
+  onRemembered(): void;
 }
 
-function MomentBlock({ moment, flagged, isTarget, scroll, onSeek }: MomentProps) {
+function MomentBlock({ moment, flagged, isTarget, scroll, onSeek, onRemembered }: MomentProps) {
   const { colors } = useTheme();
   const block = useRef<ComponentRef<typeof View>>(null);
+  const [remembering, setRemembering] = useState<Passage | null>(null);
 
   // Arriving from search: bring the moment into view.
   useEffect(() => {
@@ -404,7 +417,28 @@ function MomentBlock({ moment, flagged, isTarget, scroll, onSeek }: MomentProps)
         <T variant="reading" selectable testID="moment-text">
           {markUncertain(moment.text, moment.start_char, flagged)}
         </T>
-        <Found moment={moment} />
+        <Found moment={moment} onRemember={remembering ? undefined : setRemembering} />
+        <Remembered moment={moment} />
+        {remembering ? (
+          <RememberForm
+            passage={remembering}
+            onCancel={() => setRemembering(null)}
+            onSaved={() => {
+              setRemembering(null);
+              onRemembered();
+            }}
+          />
+        ) : (
+          <LinkText
+            variant="small"
+            soft
+            label="Remember this"
+            accessibilityLabel="Remember this passage"
+            testID="remember-moment"
+            onPress={() => setRemembering({ moment_id: moment.id, quote: moment.text })}
+            style={{ marginTop: 6, alignSelf: "flex-start" }}
+          />
+        )}
       </View>
     </View>
   );
@@ -417,7 +451,7 @@ const ITEM_WORDS: Record<ItemKind, string> = { intention: "Plan", accomplishment
  * sheets, and the plans, things done and self-descriptions in it. Shown
  * lightly, under the words themselves.
  */
-function Found({ moment }: { moment: Moment }) {
+function Found({ moment, onRemember }: { moment: Moment; onRemember?: (passage: Passage) => void }) {
   const router = useRouter();
   const mentioned = new Map<number, Mention["entity"]>();
   for (const mention of moment.mentions ?? []) mentioned.set(mention.entity.id, mention.entity);
@@ -433,9 +467,41 @@ function Found({ moment }: { moment: Moment }) {
           ))}
         </Row>
       )}
-      {items.map((item) => (
-        <T key={item.id} variant="small" soft testID="found-item">
-          {ITEM_WORDS[item.kind]}: {item.text}
+      {items.map((item) => {
+        const kind = KIND_FOR_ITEM[item.kind];
+        return (
+          <T key={item.id} variant="small" soft testID="found-item">
+            {ITEM_WORDS[item.kind]}: {item.text}
+            {kind && onRemember && (
+              <>
+                {"  "}
+                <LinkText
+                  variant="small"
+                  soft
+                  label="Remember this"
+                  accessibilityLabel={`Remember this: ${item.text}`}
+                  onPress={() => onRemember({ moment_id: moment.id, quote: item.quote, statement: item.text, kind, exact: true })}
+                />
+              </>
+            )}
+          </T>
+        );
+      })}
+    </View>
+  );
+}
+
+/** The core memories this moment backs, each a link to its page. */
+function Remembered({ moment }: { moment: Moment }) {
+  const router = useRouter();
+  const memories = moment.memories ?? [];
+  if (memories.length === 0) return null;
+  return (
+    <View testID="moment-memories" style={{ marginTop: 8, gap: 3 }}>
+      {memories.map((memory) => (
+        <T key={memory.id} variant="small" soft>
+          {memory.archived ? "Backed an archived core memory: " : "Backs a core memory: "}
+          <LinkText variant="small" label={memory.statement} accessibilityLabel={`Open the core memory: ${memory.statement}`} onPress={() => router.navigate(`/memories/${memory.id}`)} />
         </T>
       ))}
     </View>

@@ -26,9 +26,17 @@ your schedule until you accept it there. People lists the people, places,
 projects and interests your entries mention, each with a sheet of what you have
 said. Timeline, Search and Settings are as before.
 
+Core memories are made by hand: on an entry, every moment has a quiet
+"Remember this", and so does each plan, thing done and self-description found
+in it (prefilled with its words). The Core memories screen lists them with
+their kind, level and passages; one memory's page has the full evidence trail
+(each quote opens the entry at that moment), its level changes, and the level
+to set in one tap. A goal accepted in the inbox becomes one too.
+
 A phone has five tabs (Capture, Today, Timeline, People, Search); Inbox is
-reached from Today, and Settings from a link at the top of Capture and Today. A
-wide screen lists all seven in its rail. An entry or a sheet opens on top of
+reached from Today, Core memories from a link at the top of Today and Timeline,
+and Settings from a link at the top of Capture and Today. A wide screen lists
+all eight in its rail. An entry or a sheet opens on top of
 these, and going to a place closes it (`useGo` in `ui/Shell`).
 
 Reminders are the only thing that notifies, and only after you turn the switch
@@ -106,7 +114,8 @@ For phase 2: `phase2-screens.cjs` walks Today, Inbox, People and the entry
 additions over one small journal, either against `standin.cjs` (a stand-in API
 that serves the contract's shapes from memory, so the screens can be looked at
 with no backend) or against the real API seeded from `phase2-seed.sql`.
-`phase2-journey.cjs` is the same ground with real models: entries that mention
+`core-memories.cjs` walks "remember this" and the core memory screens over
+the same seed. `phase2-journey.cjs` is the same ground with real models: entries that mention
 people and plans, the inbox, the plan confirmed, an evening entry that marks
 things done.
 

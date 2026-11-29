@@ -23,6 +23,7 @@ const RAIL = [
   { href: "/inbox", name: "Inbox" },
   { href: "/timeline", name: "Timeline" },
   { href: "/people", name: "People" },
+  { href: "/memories", name: "Core memories" },
   { href: "/search", name: "Search" },
   { href: "/settings", name: "Settings" },
 ] as const;
@@ -32,7 +33,7 @@ export function useWide(): boolean {
 }
 
 /** The places that live in the navigation, as opposed to an entry or a sheet opened on top of them. */
-export type Place = "/" | "/today" | "/inbox" | "/timeline" | "/people" | "/search" | "/settings";
+export type Place = "/" | "/today" | "/inbox" | "/timeline" | "/people" | "/memories" | "/search" | "/settings";
 
 /**
  * Goes to one of the places. An entry or a sheet opens on top of the places;

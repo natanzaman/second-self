@@ -131,6 +131,25 @@ until it is accepted. Routes and shapes are in `packages/shared/src/phase2.ts`.
 - Deciding something already decided is `409 already_decided`. A request that
   cannot be carried out is `422 invalid` with a sentence the owner can read.
 
+## Core memories, by hand
+
+Routes and shapes are in `packages/shared/src/memories.ts`. Nothing here is
+automatic; the memory core that builds them itself is phase 3.
+
+- `POST /api/memories` makes one from a moment: your statement, a kind, and
+  optionally an exact quote from the moment (spacing aside; otherwise the whole
+  moment) and a note. It starts at level 3, Active, "Marked by you", rule
+  version `manual`, with one evidence row and one `level_changes` row.
+- `POST /api/memories/:id/evidence` adds a passage (the same moment and quote
+  twice is kept once); `PATCH .../evidence/:evidence_id` sets its note;
+  `DELETE .../evidence/:evidence_id` removes it, except the last (`409
+  last_evidence`). That is the only delete.
+- `PATCH /api/memories/:id` changes the statement and kind, sets the level to
+  4, 3 or 2, and archives (level 0) or brings back (the level it had). Every
+  level change is a `level_changes` row.
+- A goal accepted in the inbox is made the same way. Reopening it archives the
+  memory; accepting it again brings the same one back.
+
 Entities (people, places, projects, interests) are written by the pipeline and
 read here. Their counts and dates are always worked out from live mentions:
 active, in a moment that still stands, in an entry that is not archived.

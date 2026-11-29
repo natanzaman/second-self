@@ -83,6 +83,7 @@ real iPhone are listed at the end of the app's README.
 
 ## Not started
 
-Core memories, importance levels, the nightly and weekly passes, topic map and
-trends (phase 3); the assistant (phase 4); the second self (phase 5); calendar
+The memory core building core memories itself, importance levels set by a
+rubric, the nightly and weekly passes, topic map and trends (phase 3; core
+memories you make by hand, "remember this", already exist); the assistant (phase 4); the second self (phase 5); calendar
 sync with Google and Apple; capture hardware.

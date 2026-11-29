@@ -8,6 +8,7 @@ import { ai } from "../../ai";
 import { db } from "../../db";
 import { entityCounts } from "../../domain/entities";
 import { currentText, entryAssets } from "../../domain/entries";
+import { memoryCount } from "../../domain/memories";
 import { pendingCount } from "../../domain/suggestions";
 import { entryBase, inputSummary, moment, pipelineRun, transcript } from "../../domain/present";
 import { search } from "../../domain/search";
@@ -77,6 +78,7 @@ export function journalRoutes(app: FastifyInstance): void {
         interests: known.interests,
         inbox: await pendingCount(),
         open_tasks: Number(openTasks.count),
+        core_memories: await memoryCount(),
       },
       spend_usd: Math.round(Number(spend.rows[0]!.total ?? 0) * 1e4) / 1e4,
     };

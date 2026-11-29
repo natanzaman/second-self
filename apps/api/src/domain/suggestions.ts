@@ -5,6 +5,7 @@ import type { EventRow, ReminderRow, SuggestionRow, TaskRow } from "../db/schema
 import { HttpError, invalid, notFound } from "../errors";
 import { createEvent, createReminder, createTask, presentEvent, presentReminder, presentTask } from "./actions";
 import { entityRef, mergeEntities, survivor } from "./entities";
+import { archiveGoal, rememberGoal } from "./memories";
 import { addDays, localDate, localParts, zonedToUtc } from "./time";
 
 // The inbox. The system proposes; nothing becomes a task, a schedule item or a
@@ -189,28 +190,10 @@ async function acceptIn(tx: Db, id: number, changes: SuggestionProposal, now: Da
       );
       break;
     case "goal": {
-      // A goal is a belief about you, so it is kept as a core memory. Importance
-      // levels arrive in phase 3; until then it sits at the default with the reason said plainly.
-      const day = row.entry_id !== null ? (await tx.selectFrom("entries").select("occurred_on").where("id", "=", row.entry_id).executeTakeFirst())?.occurred_on : undefined;
-      const memory = await tx
-        .insertInto("core_memories")
-        .values({
-          statement: title,
-          kind: "goal",
-          life_cycle: "active",
-          verdict: "confirmed",
-          level_reason: "Accepted as a goal from the inbox in phase 2, before importance levels exist.",
-          rule_version: row.rule_version,
-          first_seen_on: day ?? null,
-          last_seen_on: day ?? null,
-        })
-        .returning("id")
-        .executeTakeFirstOrThrow();
+      // A goal is a belief about you, so it is kept as a core memory, like one you
+      // mark yourself, standing on the passage it came from (src/domain/memories.ts).
+      const memory = { id: await rememberGoal(tx, row, title) };
       coreMemoryId = memory.id;
-      // No belief without evidence: the goal points at the passage it came from.
-      if (row.moment_id !== null) {
-        await tx.insertInto("evidence").values({ core_memory_id: memory.id, moment_id: row.moment_id, quote: row.quote ?? title, note: "You accepted this as a goal." }).execute();
-      }
       const firstStep = final.first_step?.trim();
       if (firstStep) made.task = await createTask({ title: firstStep, suggestion_id: row.id, core_memory_id: memory.id }, tx);
       break;
@@ -358,11 +341,12 @@ export async function reopenSuggestion(id: number, now = new Date()): Promise<Su
       await tx.updateTable("tasks").set({ status: "dropped", updated_at: now }).where("suggestion_id", "=", id).where("status", "=", "open").execute();
       await tx.updateTable("events").set({ status: "skipped", updated_at: now }).where("suggestion_id", "=", id).where("status", "=", "planned").execute();
       await tx.updateTable("reminders").set({ status: "cancelled", next_nudge_at: null, updated_at: now }).where("suggestion_id", "=", id).where("status", "in", ["scheduled", "sent"]).execute();
-      if (current.core_memory_id !== null) await tx.updateTable("core_memories").set({ life_cycle: "archived", updated_at: now }).where("id", "=", current.core_memory_id).execute();
+      if (current.core_memory_id !== null) await archiveGoal(tx, current.core_memory_id);
     }
+    // The link to a goal's core memory stays, so accepting it again brings that one back.
     return tx
       .updateTable("suggestions")
-      .set({ status: "pending", edited: false, decision: null, core_memory_id: null, decided_at: null, updated_at: now })
+      .set({ status: "pending", edited: false, decision: null, decided_at: null, updated_at: now })
       .where("id", "=", id)
       .returningAll()
       .executeTakeFirstOrThrow();

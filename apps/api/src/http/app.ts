@@ -10,6 +10,7 @@ import { actionRoutes } from "./routes/actions";
 import { entityRoutes } from "./routes/entities";
 import { entryRoutes } from "./routes/entries";
 import { journalRoutes } from "./routes/journal";
+import { memoryRoutes } from "./routes/memories";
 import { uploadRoutes } from "./routes/uploads";
 import { registerWeb } from "./web";
 
@@ -101,6 +102,7 @@ export async function buildApp(options: { logStream?: NodeJS.WritableStream } = 
   journalRoutes(app);
   entityRoutes(app);
   actionRoutes(app);
+  memoryRoutes(app);
   registerWeb(app);
 
   return app;

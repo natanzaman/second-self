@@ -165,8 +165,8 @@ describe("the inbox", () => {
     const accepted = await api.post(`/api/suggestions/${row.id}/accept`);
     expect(accepted.status).toBe(200);
     const memory = await db().selectFrom("core_memories").selectAll().executeTakeFirstOrThrow();
-    expect(memory).toMatchObject({ statement: "Learn to sail", kind: "goal", life_cycle: "active", verdict: "confirmed", level: 1, rule_version: "propose@1", first_seen_on: "2026-11-20", last_seen_on: "2026-11-20" });
-    expect(memory.level_reason).toMatch("Accepted as a goal");
+    // Like a core memory you mark yourself: Active, with the reason and the change recorded.
+    expect(memory).toMatchObject({ statement: "Learn to sail", kind: "goal", life_cycle: "active", verdict: "confirmed", level: 3, level_reason: "Marked by you", rule_version: "manual", first_seen_on: "2026-11-20", last_seen_on: "2026-11-20" });
     const evidence = await db().selectFrom("evidence").selectAll().executeTakeFirstOrThrow();
     expect(evidence).toMatchObject({ core_memory_id: memory.id, moment_id: at.moment.id, stance: "supports", quote: "I really want to learn to sail properly." });
 
