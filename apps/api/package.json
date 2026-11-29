@@ -12,7 +12,8 @@
     "test": "vitest run",
     "migrate": "tsx src/cli/migrate.ts",
     "rulebooks:sync": "tsx src/cli/rulebooks-sync.ts",
-    "pipeline:rerun": "tsx src/cli/pipeline-rerun.ts"
+    "pipeline:rerun": "tsx src/cli/pipeline-rerun.ts",
+    "speech:compare": "tsx src/cli/speech-compare.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

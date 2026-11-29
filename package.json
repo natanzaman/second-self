@@ -12,6 +12,7 @@
     "dev": "npm run build --workspace @second-self/app && npm run dev --workspace @second-self/api",
     "build": "npm run build --workspace @second-self/app && npm run build --workspace @second-self/api",
     "test": "npm run test --workspace @second-self/api",
+    "speech:compare": "npm run speech:compare --workspace @second-self/api --",
     "typecheck": "npm run typecheck --workspaces --if-present"
   }
 }
