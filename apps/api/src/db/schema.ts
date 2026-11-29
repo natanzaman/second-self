@@ -20,6 +20,9 @@ export interface UsersTable {
   recovery_code_digests: Json<string[]>;
   /** IANA time zone name, set by the client. */
   time_zone: Generated<string>;
+  /** The owner's own reminder settings; null means the server's defaults (`config().reminders`). */
+  reminder_nudge_minutes: number | null;
+  reminder_max_nudges: number | null;
   created_at: Timestamp;
   updated_at: Timestamp;
 }

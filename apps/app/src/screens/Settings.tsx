@@ -9,6 +9,7 @@ import { disablePush, enablePush, exportEverything, pushAvailable, pushEnabled, 
 import { flush, remove } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { useSession } from "../session";
+import { ReminderSettings } from "./ReminderSettings";
 import { useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
 import { Button, LinkText } from "../ui/controls";
@@ -179,6 +180,8 @@ export function Settings() {
           )}
         </Section>
       )}
+
+      <ReminderSettings />
 
       <Section title="Account">
         <Facts>

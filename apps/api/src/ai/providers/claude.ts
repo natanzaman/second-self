@@ -12,12 +12,21 @@ const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
 type ImageMediaType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
 
+/**
+ * The Claude key: SECOND_SELF_ANTHROPIC_API_KEY first, then ANTHROPIC_API_KEY.
+ * A shell that runs Claude Code reads ANTHROPIC_API_KEY for itself, so the
+ * app's own name keeps the two from colliding. An empty value counts as unset.
+ */
+export function claudeKey(): string | undefined {
+  return process.env.SECOND_SELF_ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY || undefined;
+}
+
 export class ClaudeProvider {
   readonly provider = "claude";
   private client: Anthropic;
 
   constructor(readonly model: string) {
-    this.client = new Anthropic(); // reads ANTHROPIC_API_KEY
+    this.client = new Anthropic({ apiKey: claudeKey() ?? null });
   }
 
   async readHandwriting(file: string, options: { instructions: string; contentType?: string }): Promise<Reading> {

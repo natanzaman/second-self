@@ -156,6 +156,84 @@ describe("reminders that fire", () => {
     expect(config().reminders).toEqual({ nudgeAfterMinutes: 60, maxNudges: 3 });
   });
 
+  describe("the owner's own settings", () => {
+    const settings = async () => (await api.get("/api/session")).json.user.reminders;
+
+    test("the session says what is in effect and what the server's defaults are", async () => {
+      expect(await settings()).toEqual({ nudge_minutes: 60, max_nudges: 3, nudge_minutes_default: 60, max_nudges_default: 3 });
+      process.env.REMINDER_NUDGE_MINUTES = "30";
+      resetConfig();
+      expect(await settings()).toEqual({ nudge_minutes: 30, max_nudges: 3, nudge_minutes_default: 30, max_nudges_default: 3 });
+    });
+
+    test("set in the app, they decide the delay and the count; null goes back to the server's defaults", async () => {
+      const set = await api.patch("/api/account", { reminder_nudge_minutes: 15, reminder_max_nudges: 2 });
+      expect(set.status).toBe(200);
+      expect(set.json.user.reminders).toEqual({ nudge_minutes: 15, max_nudges: 2, nudge_minutes_default: 60, max_nudges_default: 3 });
+      expect(set.json.user.time_zone).toBe("UTC"); // untouched when not sent
+      const stored = await db().selectFrom("users").select(["reminder_nudge_minutes", "reminder_max_nudges"]).executeTakeFirstOrThrow();
+      expect(stored).toEqual({ reminder_nudge_minutes: 15, reminder_max_nudges: 2 });
+      // The app reports its time zone on its own; that leaves them alone.
+      expect((await api.patch("/api/account", { time_zone: "Europe/Lisbon" })).json.user.reminders).toMatchObject({ nudge_minutes: 15, max_nudges: 2 });
+      await api.patch("/api/account", { time_zone: "UTC" });
+
+      const id = await reminder("Stretch", T0);
+      await fireDueReminders(minutes(0));
+      expect((await reloadReminder(id)).next_nudge_at?.toISOString()).toBe(minutes(15).toISOString());
+      expect(await fireDueReminders(minutes(15))).toMatchObject({ nudged: 1 });
+      expect(await fireDueReminders(minutes(30))).toMatchObject({ converted: 1 });
+      expect(phone.messages).toHaveLength(2);
+
+      // One at a time, and back to the default; the other stays.
+      expect((await api.patch("/api/account", { reminder_nudge_minutes: null })).json.user.reminders).toMatchObject({ nudge_minutes: 60, max_nudges: 2 });
+      process.env.REMINDER_NUDGE_MINUTES = "45";
+      resetConfig();
+      const next = await reminder("Drink water", minutes(100));
+      await fireDueReminders(minutes(100));
+      expect((await reloadReminder(next)).next_nudge_at?.toISOString()).toBe(minutes(145).toISOString());
+      expect((await api.patch("/api/account", { reminder_max_nudges: null })).json.user.reminders).toEqual({ nudge_minutes: 45, max_nudges: 3, nudge_minutes_default: 45, max_nudges_default: 3 });
+    });
+
+    test("a reminder already waiting keeps the time of its next nudge; the new count decides at that time, the new delay from then on", async () => {
+      const waiting = await reminder("Call the bank", T0);
+      const longer = await reminder("Book the car in", T0);
+      await fireDueReminders(minutes(0)); // both sent, each due to nudge at +60
+
+      await api.patch("/api/account", { reminder_nudge_minutes: 15, reminder_max_nudges: 3 });
+      expect(await fireDueReminders(minutes(15))).toEqual({ sent: 0, nudged: 0, converted: 0 });
+      expect((await reloadReminder(waiting)).next_nudge_at?.toISOString()).toBe(minutes(60).toISOString());
+
+      expect(await fireDueReminders(minutes(60))).toEqual({ sent: 0, nudged: 2, converted: 0 });
+      expect((await reloadReminder(waiting)).next_nudge_at?.toISOString()).toBe(minutes(75).toISOString());
+
+      // Lowering the count below what was already sent: at its next nudge it becomes a check-in instead.
+      await api.patch("/api/account", { reminder_max_nudges: 1 });
+      expect(await fireDueReminders(minutes(75))).toEqual({ sent: 0, nudged: 0, converted: 2 });
+      expect([(await reloadReminder(waiting)).status, (await reloadReminder(longer)).status]).toEqual(["converted", "converted"]);
+      expect(phone.messages).toHaveLength(4);
+    });
+
+    test("only sensible values are taken, each with a sentence to show", async () => {
+      const refused = async (body: Record<string, unknown>) => {
+        const response = await api.patch("/api/account", body);
+        return [response.status, response.json.message];
+      };
+      const minutesMessage = "Nudge again after somewhere from 5 minutes to 24 hours, in whole minutes.";
+      const countMessage = "Stop after somewhere from 1 to 10 notifications.";
+      expect(await refused({ reminder_nudge_minutes: 4 })).toEqual([422, minutesMessage]);
+      expect(await refused({ reminder_nudge_minutes: 1441 })).toEqual([422, minutesMessage]);
+      expect(await refused({ reminder_nudge_minutes: 7.5 })).toEqual([422, minutesMessage]);
+      expect(await refused({ reminder_nudge_minutes: "30" })).toEqual([422, minutesMessage]);
+      expect(await refused({ reminder_max_nudges: 0 })).toEqual([422, countMessage]);
+      expect(await refused({ reminder_max_nudges: 11 })).toEqual([422, countMessage]);
+      expect(await refused({ time_zone: "Mars/Olympus_Mons", reminder_max_nudges: 2 })).toEqual([422, "That is not a time zone."]);
+      // Nothing half-applied.
+      expect(await settings()).toEqual({ nudge_minutes: 60, max_nudges: 3, nudge_minutes_default: 60, max_nudges_default: 3 });
+      expect((await api.patch("/api/account", { reminder_nudge_minutes: 5, reminder_max_nudges: 10 })).json.user.reminders).toMatchObject({ nudge_minutes: 5, max_nudges: 10 });
+      expect((await api.patch("/api/account", { reminder_nudge_minutes: 1440, reminder_max_nudges: 1 })).json.user.reminders).toMatchObject({ nudge_minutes: 1440, max_nudges: 1 });
+    });
+  });
+
   test("\"got it\" stops the nudging", async () => {
     const id = await reminder("Take the bins out", T0);
     await fireDueReminders(minutes(0));

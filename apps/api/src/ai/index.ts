@@ -1,6 +1,6 @@
 import { LLM_PASSES, type AiCapability, type LlmPass, type ModelChoice } from "@second-self/shared";
 import { config } from "../config";
-import { ClaudeProvider } from "./providers/claude";
+import { ClaudeProvider, claudeKey } from "./providers/claude";
 import { GeminiProvider, geminiModelName } from "./providers/gemini";
 import { OpenAiProvider } from "./providers/openai";
 import { cost } from "./prices";
@@ -111,7 +111,7 @@ function choice(capability: AiCapability, use?: LlmPass): ModelChoice | null {
 function defaultFor(capability: AiCapability): [string, string] | null {
   if (config().env === "test") return null;
 
-  const claude = !!process.env.ANTHROPIC_API_KEY;
+  const claude = !!claudeKey();
   const openai = !!process.env.OPENAI_API_KEY;
   const gemini = !!process.env.GEMINI_API_KEY;
   switch (capability) {

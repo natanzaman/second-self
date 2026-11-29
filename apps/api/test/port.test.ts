@@ -69,7 +69,7 @@ describe("adopting a database the Rails app built", () => {
           ('file', 'Asset', 1, 1, '2026-11-28 08:15:00'), ('audio_track', 'Asset', 1, 2, '2026-11-28 08:15:05');
       `);
 
-      expect(await migrate(pool)).toEqual(["001_baseline", "002_typescript_port", "003_phase_two", "004_suggestion_core_memory"]);
+      expect(await migrate(pool)).toEqual(["001_baseline", "002_typescript_port", "003_phase_two", "004_suggestion_core_memory", "005_reminder_settings"]);
       expect(await migrate(pool)).toEqual([]); // and running it again changes nothing
 
       const files = (await pool.query("SELECT asset_id, role, key, filename, content_type, byte_size, checksum, created_at FROM files ORDER BY id")).rows;
@@ -100,11 +100,19 @@ describe("adopting a database the Rails app built", () => {
   test("a fresh database gets the same schema with no Rails tables to convert", async () => {
     const pool = new pg.Pool({ connectionString: url() });
     try {
-      expect(await migrate(pool)).toEqual(["001_baseline", "002_typescript_port", "003_phase_two", "004_suggestion_core_memory"]);
+      expect(await migrate(pool)).toEqual(["001_baseline", "002_typescript_port", "003_phase_two", "004_suggestion_core_memory", "005_reminder_settings"]);
       const types = (await pool.query("SELECT DISTINCT data_type FROM information_schema.columns WHERE table_schema = 'public' AND data_type LIKE 'timestamp%'")).rows;
       expect(types).toEqual([{ data_type: "timestamp with time zone" }]);
       const fks = (await pool.query("SELECT count(*)::int AS count FROM pg_constraint WHERE contype = 'f' AND conname LIKE 'fk_rails_%'")).rows[0];
       expect(fks.count).toBe(13);
+      // The owner's reminder settings: empty means the server's defaults.
+      const settings = (
+        await pool.query("SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_name = 'users' AND column_name LIKE 'reminder_%' ORDER BY 1")
+      ).rows;
+      expect(settings).toEqual([
+        { column_name: "reminder_max_nudges", data_type: "integer", is_nullable: "YES", column_default: null },
+        { column_name: "reminder_nudge_minutes", data_type: "integer", is_nullable: "YES", column_default: null },
+      ]);
     } finally {
       await pool.end();
     }

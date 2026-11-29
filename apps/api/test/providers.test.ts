@@ -152,6 +152,39 @@ describe("Claude", () => {
     process.env.AI_VISION = "claude:claude-opus-5-5";
   });
 
+  test("the key is read from SECOND_SELF_ANTHROPIC_API_KEY first, then ANTHROPIC_API_KEY; empty counts as unset", async () => {
+    respond = () => ({ body: claudeMessage(JSON.stringify({ moments: [] })) });
+    const ask = async () => {
+      requests = [];
+      await ai.for("llm").json({ instructions: "x", input: "y", schema: MOMENTS_SCHEMA });
+      return [requests[0]!.headers["x-api-key"], requests[0]!.headers.authorization].join(" ");
+    };
+
+    process.env.SECOND_SELF_ANTHROPIC_API_KEY = "app-specific-key";
+    process.env.ANTHROPIC_API_KEY = "shell-key";
+    expect(await ask()).toContain("app-specific-key");
+    expect(await ask()).not.toContain("shell-key");
+
+    process.env.SECOND_SELF_ANTHROPIC_API_KEY = "";
+    expect(await ask()).toContain("shell-key");
+    delete process.env.SECOND_SELF_ANTHROPIC_API_KEY;
+    expect(await ask()).toContain("shell-key");
+
+    // Either name makes Claude the default language model and handwriting reader.
+    process.env.NODE_ENV = "development";
+    resetConfig();
+    delete process.env.AI_LLM;
+    delete process.env.AI_VISION;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    expect(ai.configuration().llm).toBeNull();
+    process.env.SECOND_SELF_ANTHROPIC_API_KEY = "app-specific-key";
+    expect(ai.configuration().llm).toEqual({ provider: "claude", model: "claude-opus-5-5" });
+    expect(ai.configuration().vision).toEqual({ provider: "claude", model: "claude-opus-5-5" });
+    process.env.SECOND_SELF_ANTHROPIC_API_KEY = "";
+    expect(ai.configuration().llm).toBeNull();
+  });
+
   test("asks for schema-shaped JSON with the refusal fallback switched on, and records what it cost", async () => {
     respond = () => ({ body: claudeMessage(JSON.stringify({ moments: [{ first_sentence: 1, last_sentence: 2, label: "a walk" }] })) });
     const result = await ai.for("llm").json({ instructions: "Split into moments.", input: "1. One.\n2. Two.", schema: MOMENTS_SCHEMA });

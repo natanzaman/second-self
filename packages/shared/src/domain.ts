@@ -208,7 +208,13 @@ export interface Status {
 export interface SessionState {
   state: "setup_required" | "signed_out" | "signed_in";
   setup_token_required: boolean;
-  user: { email: string; recovery_codes_left: number; time_zone?: string } | null;
+  user: {
+    email: string;
+    recovery_codes_left: number;
+    time_zone?: string;
+    /** How unanswered reminders nudge: the values in effect, and the server's defaults they fall back to. */
+    reminders?: { nudge_minutes: number; max_nudges: number; nudge_minutes_default: number; max_nudges_default: number };
+  } | null;
   /** Required in the X-CSRF-Token header on changes made with the session cookie. */
   csrf_token: string;
   /** Only when a token session was asked for: the bearer token, shown once. */

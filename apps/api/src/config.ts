@@ -41,8 +41,9 @@ export interface Config {
   };
   sessionDays: number;
   /**
-   * How reminders behave when they get no answer. This is the one place that
-   * decides it: a reminder is sent when it is due, nudges again every
+   * How reminders behave when they get no answer, by default: the owner's own
+   * settings, when set, take the place of each (`reminderPolicy` in
+   * src/domain/reminder-engine.ts). A reminder is sent when it is due, nudges again every
    * `nudgeAfterMinutes` while unanswered, and after `maxNudges` notifications in
    * a row with no answer it stops and becomes a check-in in the inbox instead.
    * There is no daily cap and there are no quiet hours.
