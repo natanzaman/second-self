@@ -55,7 +55,8 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | `SECOND_SELF_ANTHROPIC_API_KEY` | The Claude key, read before `ANTHROPIC_API_KEY` (an empty value counts as unset). A shell that runs Claude Code reads `ANTHROPIC_API_KEY` for itself, so this app-specific name keeps the two from colliding; `ANTHROPIC_API_KEY` still works when it is not set. The key goes only to `https://api.anthropic.com` (or `SECOND_SELF_ANTHROPIC_BASE_URL`, used by the tests' stand-in); a shell's `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, profile, `ANTHROPIC_CUSTOM_HEADERS` and `ANTHROPIC_LOG` are ignored, and with no key Claude is not configured. |
 | `SECOND_SELF_ANTHROPIC_WORKSPACE_ID` | Optional. Needed only when the Claude key works for every workspace: Anthropic then refuses each request that does not name one, and this id is sent with every Claude request as the `anthropic-workspace-id` header. Find it on the workspace's page in the Claude Console; it starts with `wrkspc_`. A shell's `ANTHROPIC_WORKSPACE_ID` is ignored. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | Provider keys. Gemini is used for embeddings only. Use a Gemini key from a project with billing on: on the free tier Google uses what you send to improve its products. |
-| `ASSEMBLYAI_API_KEY`, `DEEPGRAM_API_KEY` | The two speech services (see [Speech-to-text](#speech-to-text)). An empty value counts as unset. Each key goes only to the vendor's API (`https://api.assemblyai.com`, `https://api.deepgram.com`) or to `SECOND_SELF_ASSEMBLYAI_BASE_URL` / `SECOND_SELF_DEEPGRAM_BASE_URL` (the tests' stand-ins, or AssemblyAI's EU servers at `https://api.eu.assemblyai.com`). No other variable changes where they go. |
+| `ASSEMBLYAI_API_KEY`, `DEEPGRAM_API_KEY` | The two speech services (see [Speech-to-text](#speech-to-text)). A value of only spaces counts as unset. Each key goes only to the vendor's API (`https://api.assemblyai.com`, `https://api.deepgram.com`) or to `SECOND_SELF_ASSEMBLYAI_BASE_URL` / `SECOND_SELF_DEEPGRAM_BASE_URL` (the tests' stand-ins, or AssemblyAI's EU servers at `https://api.eu.assemblyai.com`). No other variable changes where they go, and redirects are not followed. `AI_SPEECH_TO_TEXT=assemblyai` (no model) means that service's default model. |
+| `SPEECH_LANGUAGES` | The languages speech detection is guided toward, as codes separated by commas. Default `en,he`. |
 | `AI_SPEECH_TO_TEXT`, `AI_VISION`, `AI_LLM`, `AI_EMBEDDING` | `provider:model`, or `none`. Defaults follow from the keys present: speech `assemblyai:assemblyai-stt-3-7`, else `deepgram:nova-3`, else `openai:whisper-1`; handwriting and language `claude:claude-opus-5-5`, else `openai:gpt-5.5`; embedding `gemini:gemini-embedding-2@1536`, else `openai:text-embedding-3-small`. A Gemini model may end in `@size` (128 to 3072, default 1536); the size is part of the name stored with each vector, so after a change of model or size, search by meaning ignores older entries until they are re-embedded with `npm run pipeline:rerun -- --passes connect` (it queues the work; the server or `npm run worker` does it). With an OpenAI key already set, adding `GEMINI_API_KEY` is such a change: it switches the default to Gemini, and search by meaning ignores every older entry until that command is run. Each embedding model sets its own cut-off for how close a meaning must be. |
 | `AI_LLM_SEGMENT`, `AI_LLM_EXTRACT`, `AI_LLM_RESOLVE`, `AI_LLM_SUMMARY`, `AI_LLM_PROPOSE` | A language model for one pass only, `provider:model` or `none`: splitting into moments (segment), reading people and plans (extract), matching unclear names (resolve), connect's summary sheets (summary), and propose's done-match (propose). Unset, the pass uses `AI_LLM` and its defaults. `none` is "no language model" for that pass alone: segment falls back to the rules, extract records a skipped run, resolve leaves unclear names to you, no summary sheets are written, and nothing is marked done from the evening entry. Each pipeline run records the model that answered; the settings screen lists the passes whose model differs from `AI_LLM`. |
 | `REMINDER_NUDGE_MINUTES`, `REMINDER_MAX_NUDGES` | The server's defaults for how long an unanswered reminder waits before nudging again (default 60), and how many notifications in a row go unanswered before it becomes a check-in (default 3). The owner's own settings, made in the app, take their place when set. Each must be a whole number in the range the app offers (5 to 1440 minutes, 1 to 10 notifications), or the server refuses to start. |
@@ -129,11 +130,18 @@ these two: `docs/research/report-speech-to-text.md`.
 
 | | AssemblyAI | Deepgram | whisper-1 |
 | --- | --- | --- | --- |
-| Request | Upload the file, submit, poll (3 s, growing to 15 s, at most an hour in all), read words and paragraphs, then delete the transcript | One `POST /v1/listen` with the file as the body | One request per 10-minute chunk |
+| Request | Upload the file, submit, poll (3 s, growing to 15 s), read words and paragraphs, then delete the transcript; 90 minutes at most in all | One `POST /v1/listen` with the file as the body; 20 minutes at most | One request per 10-minute chunk |
 | Long files | Whole (up to 2.2 GB uploaded, 10 hours) | Whole (up to 2 GB; Deepgram stops a request after 10 minutes of processing) | Cut into chunks with ffmpeg |
 | Each word | Times in ms, confidence 0 to 1 | Times (seconds, kept as ms), confidence 0 to 1, "a calibrated probability" | Times only; confidence per segment |
-| Options sent | `speech_models: [model]`, `language_code: "en"`, `punctuate`, `format_text`, `disfluencies: false` | `model`, `language=en`, `smart_format`, `punctuate`, `paragraphs`, `mip_opt_out=true` | `verbose_json`, word and segment times |
-| Price (pay as you go) | $0.21 an hour | $0.0043 a minute ($0.258 an hour) | $0.006 a minute |
+| Options sent | `speech_models: [model]`, `language_detection: true` with `expected_languages`, `punctuate`, `format_text`, `disfluencies: false` | `model`, `language=multi` with a `language_hint` per language, `smart_format`, `punctuate`, `paragraphs`, `mip_opt_out=true` | `verbose_json`, word and segment times |
+| Language | Detected (included in the price); Hebrew is among `assemblyai-stt-3-7`'s 32 languages | Detected and switched between by nova-3's multilingual mode; its `detect_language` feature does not list Hebrew | Detected |
+| Price (pay as you go) | $0.21 an hour | $0.0052 a minute multilingual ($0.312 an hour); $0.0043 with a fixed language | $0.006 a minute |
+
+The language is never forced. Detection is guided toward `SPEECH_LANGUAGES`
+(comma-separated codes, default `en,he`); the language heard is stored with the
+transcript and in the normalize run. A key the vendor refuses, or an account out
+of credit (401, 402, 403), is treated like a missing key: the entry says what to
+fix, the recording stays stored, and processing it again works once it is fixed.
 
 Filler words, stutters and false starts are left out (`disfluencies: false`;
 Deepgram's `filler_words` is off by default), as whisper-1 does.
@@ -142,13 +150,26 @@ Deepgram's `filler_words` is off by default), as whisper-1 does.
 
 - Every Deepgram request carries `mip_opt_out=true`. It is built into the one
   URL the provider makes; there is no way to send audio without it.
-- Every AssemblyAI transcript is deleted (`DELETE /v2/transcript/{id}`) once
-  it has been read, and also when it failed or took too long. AssemblyAI's docs
-  say that deletes the uploaded audio "immediately" too. If the delete itself
-  fails, the entry is still transcribed and the log says only
-  `AssemblyAI transcript was not deleted (<status>)`. (An upload whose submit
-  then fails cannot be deleted through the API; AssemblyAI deletes uploads
-  after 24 to 48 hours.)
+- Every AssemblyAI transcript's id is recorded (table `vendor_transcripts`)
+  the moment AssemblyAI returns it, and the transcript is deleted
+  (`DELETE /v2/transcript/{id}`) once it has been read or has failed.
+  AssemblyAI's docs say that deletes the uploaded audio "immediately" too. If
+  the wait runs out or the job is stopped, the transcript is left on record
+  and the job's retry resumes it rather than uploading again. (The delete docs
+  say nothing about deleting a transcript still queued or processing, so the
+  app does not try.) A delete that fails, and a pending transcript no job came
+  back for within a day, are deleted by the `speech.cleanup` job every fifteen
+  minutes; the row goes once AssemblyAI confirms. A failed delete is logged as
+  `AssemblyAI transcript <id> was not deleted (<status>)`, the id being no
+  secret; the upload link is never stored or logged.
+- Two cases this cannot close: an upload whose submit then fails (there is no
+  API to delete an upload; AssemblyAI deletes it after 24 to 48 hours), and a
+  submit whose answer is lost after AssemblyAI created the transcript (its id
+  was never seen; it expires after 30 days, or sooner with a time-to-live set on
+  the dashboard).
+- A speech request has 90 minutes at most, and the normalize job three hours
+  before the queue gives it up; when it does, the job's stop signal stops the
+  upload or the polling at once, so no retry runs beside a first attempt.
 - Neither provider logs anything, and errors name only an HTTP status, never
   what was said.
 
