@@ -2,10 +2,12 @@ import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { AiError, NotConfigured, TransientError, ai } from "../src/ai";
+import { AiError, NotConfigured, SPEECH_BUDGET_MS, TransientError, ai, type TranscriptLedger } from "../src/ai";
 import { AssemblyAiProvider } from "../src/ai/providers/assemblyai";
 import { DeepgramProvider } from "../src/ai/providers/deepgram";
 import { resetConfig } from "../src/config";
+import { QUEUES } from "../src/pipeline";
+import { expireInSeconds } from "../src/pipeline/queue";
 import { mediaFiles } from "./support/media-files";
 
 // The two dedicated speech services against a local stand-in for each API.
@@ -25,12 +27,13 @@ interface Recorded {
 let server: Server;
 let base: string;
 let requests: Recorded[];
-let respond: (request: Recorded) => { status?: number; body: unknown };
+/** `delayMs` holds the answer back; `headers` adds to it (a redirect's Location). */
+let respond: (request: Recorded) => { status?: number; body: unknown; delayMs?: number; headers?: Record<string, string> };
 const saved = { ...process.env };
 const SPEECH_KEYS = [
   "ASSEMBLYAI_API_KEY", "SECOND_SELF_ASSEMBLYAI_BASE_URL", "ASSEMBLYAI_BASE_URL",
   "DEEPGRAM_API_KEY", "SECOND_SELF_DEEPGRAM_BASE_URL", "DEEPGRAM_API_URL", "DEEPGRAM_HOST",
-  "OPENAI_API_KEY", "AI_SPEECH_TO_TEXT",
+  "OPENAI_API_KEY", "AI_SPEECH_TO_TEXT", "SPEECH_LANGUAGES",
 ];
 
 /** Words a journal must never leak into an error or a log line. */
@@ -45,8 +48,12 @@ beforeEach(async () => {
       const url = new URL(incoming.url!, "http://stand-in");
       const recorded = { method: incoming.method!, path: url.pathname, query: url.searchParams, headers: incoming.headers, body: Buffer.concat(chunks) };
       requests.push(recorded);
-      const { status = 200, body } = respond(recorded);
-      outgoing.writeHead(status, { "content-type": "application/json" }).end(typeof body === "string" ? body : JSON.stringify(body));
+      const { status = 200, body, delayMs = 0, headers = {} } = respond(recorded);
+      const send = () => {
+        if (!outgoing.writableEnded && !outgoing.destroyed) outgoing.writeHead(status, { "content-type": "application/json", ...headers }).end(typeof body === "string" ? body : JSON.stringify(body));
+      };
+      if (delayMs > 0) setTimeout(send, delayMs);
+      else send();
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -170,7 +177,9 @@ describe("AssemblyAI", () => {
     expect(JSON.parse(submit!.body.toString())).toEqual({
       audio_url: "https://cdn.assemblyai.com/upload/secret-upload-id",
       speech_models: ["assemblyai-stt-3-7"],
-      language_code: "en",
+      // No language forced: AssemblyAI detects it, guided toward English and Hebrew.
+      language_detection: true,
+      language_detection_options: { expected_languages: ["en", "he"] },
       punctuate: true,
       format_text: true,
       disfluencies: false,
@@ -180,17 +189,20 @@ describe("AssemblyAI", () => {
     expect(result.words).toHaveLength(13);
     expect(result.words![8]).toEqual({ text: "Lisbin.", start_ms: 3200, end_ms: 4200, confidence: 0.21 });
     expect(result.paragraph_starts).toEqual([0, 9]);
-    expect(result.segments.map((segment) => [segment.text, segment.start_ms, segment.end_ms, segment.words!.length])).toEqual([
-      ["I called my sister. She is moving to Lisbin.", 0, 4200, 9],
-      ["The garden needs work.", 5000, 7000, 4],
+    // Each paragraph's segment carries its lowest word confidence, so even a reader of segments sees the doubt.
+    expect(result.segments.map((segment) => [segment.text, segment.start_ms, segment.end_ms, segment.words!.length, segment.confidence])).toEqual([
+      ["I called my sister. She is moving to Lisbin.", 0, 4200, 9, 0.21],
+      ["The garden needs work.", 5000, 7000, 4, 0.96],
     ]);
     expect([result.provider, result.model, result.language, result.duration_ms, result.usage, result.cost_usd]).toEqual([
       "assemblyai", "assemblyai-stt-3-7", "en", 7000, { audio_seconds: 7 }, 0.000408,
     ]);
     expect(new AssemblyAiProvider("assemblyai-stt-3-7").wholeFiles).toBe(true);
-    // The provider's own answer is kept, but not the link to the uploaded audio.
-    expect(JSON.stringify(result.raw)).not.toContain("secret-upload-id");
-    expect((result.raw as { transcript: { words: unknown[] } }).transcript.words).toHaveLength(13);
+    // The provider's own answer is kept, but not the link to the uploaded audio, nor the words and text stored elsewhere.
+    const raw = JSON.stringify(result.raw);
+    expect(raw).not.toContain("secret-upload-id");
+    expect(raw).not.toContain(SECRET);
+    expect(result.raw).toMatchObject({ transcript: { id: "tr_1", language_code: "en", audio_duration: 7, word_count: 13 }, paragraphs: { paragraphs: [{ word_count: 9 }, { word_count: 4 }] } });
   });
 
   test("a language given by the caller is sent instead of English", async () => {
@@ -254,7 +266,8 @@ describe("AssemblyAI", () => {
       result = await new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone());
     });
     expect(result!.text).toBe(AAI_TEXT);
-    expect(written).toEqual(["AssemblyAI transcript was not deleted (500)"]);
+    // The transcript's id (not a secret) is logged so it can be deleted by hand; never the upload link.
+    expect(written).toEqual(["AssemblyAI transcript tr_1 was not deleted (500)"]);
   });
 
   test("nothing from the recording or its transcript is written to the console", async () => {
@@ -273,7 +286,7 @@ describe("AssemblyAI", () => {
       expect(error.message).toBe(`AssemblyAI is unavailable right now (${status})`);
     }
 
-    for (const status of [400, 401, 403, 422]) {
+    for (const status of [400, 422]) {
       requests = [];
       assemblyAi({ overrides: (request) => (route(request) === "POST /v2/transcript" ? { status, body: { error: `Bad audio_url near ${SECRET}` } } : undefined) });
       const error = await failure(provider.transcribe(mediaFiles.tone()));
@@ -333,6 +346,7 @@ const listened = () => ({
           {
             transcript: AAI_TEXT,
             confidence: 0.97,
+            languages: ["en"],
             words: DG_WORDS,
             paragraphs: {
               transcript: "\nI called my sister. She is moving to Lisbin.\n\nThe garden needs work.",
@@ -360,29 +374,41 @@ describe("Deepgram", () => {
     expect(request!.headers.authorization).toBe("Token dg-test-key");
     expect(request!.headers["content-type"]).toBe("audio/mp4");
     expect(request!.body.equals(readFileSync(file))).toBe(true);
-    expect(Object.fromEntries(request!.query)).toEqual({
-      model: "nova-3",
-      language: "en",
-      smart_format: "true",
-      punctuate: "true",
-      paragraphs: "true",
-      mip_opt_out: "true",
-    });
+    // No language forced: nova-3's multilingual mode, hinted toward English and Hebrew
+    // (its detect_language feature does not list Hebrew).
+    expect([...request!.query]).toEqual([
+      ["model", "nova-3"],
+      ["language", "multi"],
+      ["smart_format", "true"],
+      ["punctuate", "true"],
+      ["paragraphs", "true"],
+      ["language_hint", "en"],
+      ["language_hint", "he"],
+      ["mip_opt_out", "true"],
+    ]);
 
     expect(result.text).toBe(AAI_TEXT);
     expect(result.words!.map((word) => word.text).join(" ")).toBe(AAI_TEXT); // the punctuated form of each word
     expect(result.words![8]).toEqual({ text: "Lisbin.", start_ms: 3200, end_ms: 4200, confidence: 0.21 });
     expect(result.words![12]!.end_ms).toBe(7000); // seconds become whole milliseconds
     expect(result.paragraph_starts).toEqual([0, 9]);
-    expect(result.segments.map((segment) => [segment.text, segment.start_ms, segment.end_ms])).toEqual([
-      ["I called my sister. She is moving to Lisbin.", 0, 4200],
-      ["The garden needs work.", 5000, 7000],
+    expect(result.segments.map((segment) => [segment.text, segment.start_ms, segment.end_ms, segment.confidence])).toEqual([
+      ["I called my sister. She is moving to Lisbin.", 0, 4200, 0.21],
+      ["The garden needs work.", 5000, 7000, 0.96],
     ]);
+    // The detected language; multilingual pricing ($0.0052 a minute).
     expect([result.provider, result.model, result.language, result.duration_ms, result.usage, result.cost_usd]).toEqual([
-      "deepgram", "nova-3", "en", 7040, { audio_seconds: 7.04 }, 0.000505,
+      "deepgram", "nova-3", "en", 7040, { audio_seconds: 7.04 }, 0.00061,
     ]);
     expect(new DeepgramProvider("nova-3").wholeFiles).toBe(true);
-    expect(result.raw).toMatchObject({ metadata: { request_id: "req-1" } });
+    // Kept: metadata, the detected languages and the paragraph counts. Not kept: the words, sentences and text.
+    expect(result.raw).toEqual({
+      metadata: listened().metadata,
+      results: {
+        channels: [{ alternatives: [{ confidence: 0.97, languages: ["en"], word_count: 13, paragraphs: [{ num_words: 9, start: 0, end: 4.2 }, { num_words: 4, start: 5.0, end: 7.0 }] }] }],
+      },
+    });
+    expect(JSON.stringify(result.raw)).not.toContain(SECRET);
   });
 
   test("the opt-out is on every request, whatever the language, content type or outcome", async () => {
@@ -398,7 +424,8 @@ describe("Deepgram", () => {
     for (const request of requests) {
       expect(request.query.getAll("mip_opt_out")).toEqual(["true"]);
     }
-    expect(requests[0]!.query.get("language")).toBe("de");
+    expect(requests[0]!.query.get("language")).toBe("de"); // a language named by the caller is used as it is
+    expect(requests[0]!.query.getAll("language_hint")).toEqual([]);
     expect(requests[3]!.query.get("model")).toBe("nova-3-general");
     expect(requests[2]!.headers["content-type"]).toBe("application/octet-stream");
   });
@@ -411,7 +438,7 @@ describe("Deepgram", () => {
       expect(error, String(status)).toBeInstanceOf(TransientError);
       expect(error.message).toBe(`Deepgram is unavailable right now (${status})`);
     }
-    for (const status of [400, 401, 402, 403]) {
+    for (const status of [400, 413]) {
       respond = () => ({ status, body: { err_code: "Bad Request", err_msg: `Could not process ${SECRET}` } });
       const error = await failure(provider.transcribe(mediaFiles.tone()));
       expect(error, String(status)).not.toBeInstanceOf(TransientError);
@@ -494,5 +521,228 @@ describe("which speech service is used", () => {
     expect(ai.cost("assemblyai-stt-3-7", { audio_seconds: 3600 })).toBe(0.21);
     expect(ai.cost("universal-2", { audio_seconds: 3600 })).toBe(0.15);
     expect(ai.cost("nova-3", { audio_seconds: 60 })).toBe(0.0043);
+  });
+});
+
+// --- review fixes -------------------------------------------------------------------
+
+/** Where a provider records the transcripts it left at the vendor, held in memory. */
+class MemoryLedger implements TranscriptLedger {
+  rows = new Map<string, { provider: string; state: "pending" | "delete"; status?: string }>();
+  events: string[] = [];
+  constructor(pending: string[] = []) {
+    for (const id of pending) this.rows.set(id, { provider: "assemblyai", state: "pending" });
+  }
+  async pending(provider: string): Promise<string | null> {
+    for (const [id, row] of this.rows) if (row.provider === provider && row.state === "pending") return id;
+    return null;
+  }
+  async submitted(provider: string, id: string): Promise<void> {
+    this.events.push(`submitted ${id}`);
+    this.rows.set(id, { provider, state: "pending" });
+  }
+  async deleted(_provider: string, id: string): Promise<void> {
+    this.events.push(`deleted ${id}`);
+    this.rows.delete(id);
+  }
+  async undeleted(provider: string, id: string, status: string): Promise<void> {
+    this.events.push(`undeleted ${id} ${status}`);
+    this.rows.set(id, { provider, state: "delete", status });
+  }
+}
+
+describe("time budget and stopping", () => {
+  test("each speech request fits well inside the normalize job's expiry, which is longer than the other queues'", () => {
+    const normalizeMs = expireInSeconds(QUEUES.normalize) * 1000;
+    expect(expireInSeconds(QUEUES.segment)).toBe(3600);
+    // Room left for ffmpeg's audio copy and the database work around the request.
+    expect(SPEECH_BUDGET_MS + 30 * 60_000).toBeLessThanOrEqual(normalizeMs);
+    const timing = (new AssemblyAiProvider("assemblyai-stt-3-7") as unknown as { timing: { maxWaitMs: number } }).timing;
+    expect(timing.maxWaitMs).toBeLessThanOrEqual(SPEECH_BUDGET_MS);
+    expect((new DeepgramProvider("nova-3") as unknown as { timeoutMs: number }).timeoutMs).toBeLessThanOrEqual(SPEECH_BUDGET_MS);
+  });
+
+  test("an aborted job stops AssemblyAI's polling at once, and the transcript stays on record for the retry", async () => {
+    assemblyAi({ polls: [{ id: "tr_1", status: "processing" }] });
+    const ledger = new MemoryLedger();
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 80);
+    const started = Date.now();
+    const error = await failure(new AssemblyAiProvider("assemblyai-stt-3-7", { pollMs: 20, maxPollMs: 20, maxWaitMs: 60_000 }).transcribe(mediaFiles.tone(), { signal: stop.signal, ledger }));
+    expect(error).toBeInstanceOf(TransientError);
+    expect(error.message).toBe("AssemblyAI stopped: the job was stopped");
+    expect(Date.now() - started).toBeLessThan(1000);
+    const polls = requests.length;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(requests.length).toBe(polls); // nothing more after the abort
+    expect(requests.some((request) => request.method === "DELETE")).toBe(false);
+    expect([...ledger.rows]).toEqual([["tr_1", { provider: "assemblyai", state: "pending" }]]);
+  });
+
+  test("an aborted job stops an upload or a Deepgram request in flight", async () => {
+    respond = () => ({ body: listened(), delayMs: 5000 });
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 50);
+    const started = Date.now();
+    const error = await failure(new DeepgramProvider("nova-3").transcribe(mediaFiles.tone(), { signal: stop.signal }));
+    expect([error instanceof TransientError, error.message]).toEqual([true, "Deepgram stopped: the job was stopped"]);
+    expect(Date.now() - started).toBeLessThan(1000);
+
+    assemblyAi({ overrides: (request) => (route(request) === "POST /v2/upload" ? { body: { upload_url: "x" }, delayMs: 5000 } : undefined) });
+    const again = new AbortController();
+    setTimeout(() => again.abort(), 50);
+    expect((await failure(new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone(), { signal: again.signal }))).message).toBe("AssemblyAI stopped: the job was stopped");
+  });
+});
+
+describe("AssemblyAI transcripts on record", () => {
+  test("the id is recorded right after submit, before polling, and removed once the delete succeeds", async () => {
+    const ledger = new MemoryLedger();
+    let recordedBeforePoll = false;
+    assemblyAi({
+      overrides: (request) => {
+        if (route(request) === "GET /v2/transcript/tr_1") recordedBeforePoll ||= ledger.events.includes("submitted tr_1");
+        return undefined;
+      },
+    });
+    await new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone(), { ledger });
+    expect(recordedBeforePoll).toBe(true);
+    expect(ledger.events).toEqual(["submitted tr_1", "deleted tr_1"]);
+    expect(ledger.rows.size).toBe(0);
+  });
+
+  test("a failed delete is kept on record with its status for the clean-up job", async () => {
+    const ledger = new MemoryLedger();
+    assemblyAi({ deleteStatus: 500 });
+    const written = await captured(() => new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone(), { ledger }));
+    expect(ledger.events).toEqual(["submitted tr_1", "undeleted tr_1 500"]);
+    expect(written.join("\n")).not.toContain("secret-upload-id");
+  });
+
+  test("a wait that runs out keeps the transcript on record and sends no delete it would refuse", async () => {
+    const ledger = new MemoryLedger();
+    assemblyAi({ polls: [{ id: "tr_1", status: "processing" }] });
+    const error = await failure(new AssemblyAiProvider("assemblyai-stt-3-7", { pollMs: 1, maxPollMs: 5, maxWaitMs: 60 }).transcribe(mediaFiles.tone(), { ledger }));
+    expect(error).toBeInstanceOf(TransientError);
+    expect(requests.some((request) => request.method === "DELETE")).toBe(false);
+    expect(ledger.rows.get("tr_1")?.state).toBe("pending");
+  });
+
+  test("a retry resumes the recorded transcript instead of uploading again", async () => {
+    const ledger = new MemoryLedger(["tr_1"]);
+    assemblyAi({ polls: [completed()] });
+    const result = await new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone(), { ledger });
+    expect(result.words).toHaveLength(13);
+    expect(requests.map(route)).toEqual(["GET /v2/transcript/tr_1", "GET /v2/transcript/tr_1/paragraphs", "DELETE /v2/transcript/tr_1"]);
+    expect(ledger.events).toEqual(["deleted tr_1"]);
+  });
+
+  test("a recorded transcript that is gone at the vendor is forgotten and the recording sent afresh", async () => {
+    const ledger = new MemoryLedger(["tr_gone"]);
+    assemblyAi({ overrides: (request) => (request.path === "/v2/transcript/tr_gone" ? { status: 404, body: { error: "Not found" } } : undefined) });
+    await new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone(), { ledger });
+    expect(requests.map(route).slice(0, 3)).toEqual(["GET /v2/transcript/tr_gone", "POST /v2/upload", "POST /v2/transcript"]);
+    expect(ledger.events).toEqual(["deleted tr_gone", "submitted tr_1", "deleted tr_1"]);
+  });
+
+  test("a paragraphs request that fails for now keeps the transcript for the retry to resume", async () => {
+    const ledger = new MemoryLedger();
+    assemblyAi({ overrides: (request) => (route(request) === "GET /v2/transcript/tr_1/paragraphs" ? { status: 503, body: {} } : undefined) });
+    expect(await failure(new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone(), { ledger }))).toBeInstanceOf(TransientError);
+    expect(requests.some((request) => request.method === "DELETE")).toBe(false);
+    expect(ledger.rows.get("tr_1")?.state).toBe("pending");
+  });
+});
+
+describe("refused keys, languages, costs and settings", () => {
+  test("a refused key or an empty account (401, 402, 403) counts as not configured, so the recording waits for a fix", async () => {
+    for (const status of [401, 402, 403]) {
+      requests = [];
+      assemblyAi({ overrides: (request) => (route(request) === "POST /v2/upload" ? { status, body: { error: `nope ${SECRET}` } } : undefined) });
+      const aai = await failure(new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone()));
+      expect(aai, String(status)).toBeInstanceOf(NotConfigured);
+      expect(aai.message).toBe(`AssemblyAI refused the key or the account (${status}). Check ASSEMBLYAI_API_KEY and the account.`);
+
+      respond = () => ({ status, body: { err_msg: `nope ${SECRET}` } });
+      const dg = await failure(new DeepgramProvider("nova-3").transcribe(mediaFiles.tone()));
+      expect(dg, String(status)).toBeInstanceOf(NotConfigured);
+      expect(dg.message).toBe(`Deepgram refused the key or the account (${status}). Check DEEPGRAM_API_KEY and the account.`);
+    }
+  });
+
+  test("SPEECH_LANGUAGES sets the languages detection is guided toward; a caller's language is used as it is", async () => {
+    process.env.SPEECH_LANGUAGES = " en , fr ";
+    assemblyAi();
+    await new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone());
+    expect(JSON.parse(requests[1]!.body.toString()).language_detection_options).toEqual({ expected_languages: ["en", "fr"] });
+    respond = () => ({ body: listened() });
+    requests = [];
+    await new DeepgramProvider("nova-3").transcribe(mediaFiles.tone());
+    expect(requests[0]!.query.getAll("language_hint")).toEqual(["en", "fr"]);
+
+    process.env.SPEECH_LANGUAGES = "en,not a language";
+    expect(() => new DeepgramProvider("nova-3")).toThrow(/SPEECH_LANGUAGES/);
+  });
+
+  test("an unknown duration records no cost rather than a cost of nothing", async () => {
+    assemblyAi({ polls: [completed({ audio_duration: null })] });
+    const aai = await new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone());
+    expect([aai.cost_usd, aai.usage, aai.duration_ms]).toEqual([null, {}, null]);
+    const answer = listened() as { metadata: Record<string, unknown> };
+    delete answer.metadata.duration;
+    respond = () => ({ body: answer });
+    const dg = await new DeepgramProvider("nova-3").transcribe(mediaFiles.tone());
+    expect([dg.cost_usd, dg.usage]).toEqual([null, {}]);
+  });
+
+  test("a redirect is never followed, so the key and the audio cannot be sent on elsewhere", async () => {
+    const elsewhere: string[] = [];
+    const other = createServer((incoming, outgoing) => {
+      elsewhere.push(incoming.url!);
+      outgoing.writeHead(200).end("{}");
+    });
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    try {
+      const target = `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1/listen`;
+      respond = () => ({ status: 307, body: {}, headers: { location: target } });
+      expect(await failure(new DeepgramProvider("nova-3").transcribe(mediaFiles.tone()))).toBeInstanceOf(AiError);
+      assemblyAi({ overrides: () => ({ status: 307, body: {}, headers: { location: target } }) });
+      expect(await failure(new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone()))).toBeInstanceOf(AiError);
+      expect(elsewhere).toEqual([]);
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+
+  test("a key of only spaces counts as unset, and a key with spaces around it is sent trimmed", async () => {
+    process.env.ASSEMBLYAI_API_KEY = "   ";
+    process.env.DEEPGRAM_API_KEY = "\t";
+    expect(() => new AssemblyAiProvider("assemblyai-stt-3-7")).toThrow("ASSEMBLYAI_API_KEY is not set");
+    expect(() => new DeepgramProvider("nova-3")).toThrow("DEEPGRAM_API_KEY is not set");
+    process.env.NODE_ENV = "development";
+    resetConfig();
+    expect(ai.configuration().speech_to_text).toBeNull();
+
+    process.env.DEEPGRAM_API_KEY = "  dg-test-key \n";
+    respond = () => ({ body: listened() });
+    await new DeepgramProvider("nova-3").transcribe(mediaFiles.tone());
+    expect(requests[0]!.headers.authorization).toBe("Token dg-test-key");
+  });
+
+  test("a provider named without a model gets its default model", () => {
+    for (const setting of ["assemblyai", "assemblyai:"]) {
+      process.env.AI_SPEECH_TO_TEXT = setting;
+      expect(ai.configuration().speech_to_text, setting).toEqual({ provider: "assemblyai", model: "assemblyai-stt-3-7" });
+      expect(ai.for("speech_to_text").model, setting).toBe("assemblyai-stt-3-7");
+    }
+    process.env.AI_SPEECH_TO_TEXT = "deepgram:";
+    expect(ai.for("speech_to_text").model).toBe("nova-3");
+  });
+
+  test("the test setup leaves no vendor setting from the shell and lets no request leave this machine", async () => {
+    for (const key of ["AI_LLM", "AI_VISION", "AI_EMBEDDING", "AI_LLM_EXTRACT", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "SECOND_SELF_ANTHROPIC_API_KEY", "SECOND_SELF_GEMINI_BASE_URL"]) {
+      expect(process.env[key], key).toBeUndefined();
+    }
+    await expect(fetch("https://api.deepgram.com/v1/listen", { method: "POST" })).rejects.toThrow(/not a local address/);
   });
 });

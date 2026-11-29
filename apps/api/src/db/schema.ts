@@ -356,6 +356,19 @@ export interface RemindersTable {
   updated_at: Timestamp;
 }
 
+export interface VendorTranscriptsTable {
+  id: Generated<number>;
+  provider: string;
+  external_id: string;
+  asset_id: number | null;
+  part: Generated<number>;
+  state: Generated<"pending" | "delete">;
+  attempts: Generated<number>;
+  last_status: string | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
 export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
@@ -378,6 +391,7 @@ export interface Database {
   tasks: TasksTable;
   events: EventsTable;
   reminders: RemindersTable;
+  vendor_transcripts: VendorTranscriptsTable;
 }
 
 export type User = Selectable<UsersTable>;

@@ -15,6 +15,26 @@ export interface JobMeta {
   attempt: number;
   /** True when a failure now will not be retried. */
   lastAttempt: boolean;
+  /**
+   * Aborted when the queue has given up on this attempt (it ran past its
+   * expiry and was failed into a retry). Long work stops on it, so a retry
+   * never runs beside an attempt that is still going.
+   */
+  signal?: AbortSignal;
+}
+
+/** How long a job may run before pg-boss fails it into a retry. */
+const EXPIRE_SECONDS = 3600;
+
+/**
+ * The normalize pass sends a whole recording to a speech service in one
+ * request, which may take up to SPEECH_BUDGET_MS (90 minutes) after the audio
+ * copy is made; three hours keeps every attempt well inside its expiry.
+ */
+const LONGER: Record<string, number> = { "pipeline.normalize": 3 * 3600 };
+
+export function expireInSeconds(queue: string): number {
+  return LONGER[queue] ?? EXPIRE_SECONDS;
 }
 
 export type JobHandler = (payload: any, meta: JobMeta) => Promise<void>;
@@ -44,14 +64,17 @@ export class PgBossQueue implements JobQueue {
     this.started ??= this.boss.start();
     await this.started;
     if (this.queues.has(name)) return;
-    await this.boss.createQueue(name, {
+    const options = {
       retryLimit: RETRY_LIMIT,
       retryDelay: 15,
       retryBackoff: true,
       retryDelayMax: 600,
       // Transcribing a long recording takes a while; do not hand the job to someone else mid-way.
-      expireInSeconds: 3600,
-    });
+      expireInSeconds: expireInSeconds(name),
+    };
+    await this.boss.createQueue(name, options);
+    // A queue made by an earlier version keeps its old settings unless they are updated.
+    await this.boss.updateQueue(name, options);
     this.queues.add(name);
   }
 
@@ -67,7 +90,7 @@ export class PgBossQueue implements JobQueue {
         name,
         { localConcurrency: this.options.concurrency, pollingIntervalSeconds: this.options.pollingIntervalSeconds ?? 1 },
         async (jobs) => {
-          for (const job of jobs) await handler(job.data, { attempt: job.retryCount, lastAttempt: job.retryCount >= RETRY_LIMIT });
+          for (const job of jobs) await handler(job.data, { attempt: job.retryCount, lastAttempt: job.retryCount >= RETRY_LIMIT, signal: job.signal });
         },
       );
     }
@@ -112,6 +135,8 @@ export class MemoryQueue implements JobQueue {
   ran: string[] = [];
   /** The errors thrown by jobs during the last drain. */
   errors: Error[] = [];
+  /** The stop signal handed to each job run, in order. */
+  signals: AbortSignal[] = [];
 
   async send(name: string, payload: object): Promise<void> {
     // Through JSON, as a real queue would carry it.
@@ -138,8 +163,10 @@ export class MemoryQueue implements JobQueue {
       if (!handler) throw new Error(`No handler for ${job.name}`);
 
       this.ran.push(job.name);
+      const signal = new AbortController().signal;
+      this.signals.push(signal);
       try {
-        await handler(job.payload, { attempt: job.attempt, lastAttempt: job.attempt >= RETRY_LIMIT });
+        await handler(job.payload, { attempt: job.attempt, lastAttempt: job.attempt >= RETRY_LIMIT, signal });
       } catch (error) {
         this.errors.push(error as Error);
         if (job.attempt < RETRY_LIMIT) this.retrying.push({ ...job, attempt: job.attempt + 1 });

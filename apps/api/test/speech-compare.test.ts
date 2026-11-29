@@ -1,8 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AiError, type SpokenWord } from "../src/ai";
+import { apiRoot, config } from "../src/config";
 import { db } from "../src/db";
 import { compareSpeech, inputAudio, normalizeRules, wordErrors, type CompareReport } from "../src/pipeline/speech-compare";
 import { FakeSpeech, FakeWordSpeech } from "./support/fake-ai";
@@ -27,6 +29,24 @@ class Broken {
   async transcribe(): Promise<never> {
     throw new AiError("Broken rejected the request (401)");
   }
+}
+
+/** The names in a folder, or none when it does not exist. */
+const listing = (folder: string) => (existsSync(folder) ? readdirSync(folder).sort() : []);
+/** The app's temporary folders (ffmpeg's audio copies) in the system's temp directory. */
+const scratch = () => readdirSync(os.tmpdir()).filter((name) => name.startsWith("second-self-")).sort();
+/** Every file under a folder, with a hash of its contents. */
+function snapshot(folder: string): Record<string, string> {
+  const files: Record<string, string> = {};
+  const walk = (dir: string) => {
+    for (const name of listing(dir)) {
+      const full = path.join(dir, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else files[path.relative(folder, full)] = createHash("sha256").update(readFileSync(full)).digest("hex");
+    }
+  };
+  walk(folder);
+  return files;
 }
 
 let out: string;
@@ -109,7 +129,9 @@ describe("the comparison", () => {
   });
 
   test("without a reference there is no error rate, and nothing is written outside the output folder", async () => {
-    const { report } = await compareSpeech({
+    const defaultFolder = path.join(apiRoot(), "tmp/speech-compare");
+    const before = { defaults: listing(defaultFolder), temp: scratch(), media: listing(path.dirname(mediaFiles.tone())) };
+    const { report, json, text } = await compareSpeech({
       file: mediaFiles.tone(),
       providers: [{ name: "assemblyai", speech: new FakeWordSpeech(A, [0, 9], "assemblyai") }],
       rules: normalizeRules(),
@@ -117,12 +139,22 @@ describe("the comparison", () => {
     });
     expect(report.providers[0]).not.toHaveProperty("wer");
     expect(report.reference_words).toBeNull();
+
+    // The output folder holds one run's folder with its two reports, and nothing else changed:
+    // not the default report folder, not the folder of the recording, and no temporary audio is left.
+    const runs = readdirSync(out);
+    expect(runs).toHaveLength(1);
+    expect(readdirSync(path.join(out, runs[0]!)).sort()).toEqual(["compare.json", "compare.txt"]);
+    expect([path.dirname(json), path.dirname(text)]).toEqual([path.join(out, runs[0]!), path.join(out, runs[0]!)]);
+    expect({ defaults: listing(defaultFolder), temp: scratch(), media: listing(path.dirname(mediaFiles.tone())) }).toEqual(before);
   });
 
   test("a stored recording is compared without changing its entry", async () => {
     const entry = await mediaEntry("audio", mediaFiles.tone(), "audio/mp4", "voice");
     const asset = await firstAsset(entry);
     const before = { entries: await count("entries"), transcripts: await count("transcripts"), runs: await count("pipeline_runs"), files: await count("files") };
+    const stored = snapshot(config().storage.root);
+    expect(Object.keys(stored)).toHaveLength(1); // the original recording
 
     const speech = new FakeWordSpeech(A, [0, 9], "assemblyai");
     let report: CompareReport | null = null;
@@ -134,6 +166,7 @@ describe("the comparison", () => {
 
     expect(report!.providers[0]!.ok).toBe(true);
     expect({ entries: await count("entries"), transcripts: await count("transcripts"), runs: await count("pipeline_runs"), files: await count("files") }).toEqual(before);
+    expect(snapshot(config().storage.root)).toEqual(stored); // storage: the same files, byte for byte, and no new ones
     expect((await reload(entry)).status).toBe(entry.status);
     expect((await db().selectFrom("assets").select("status").where("id", "=", asset.id).executeTakeFirstOrThrow()).status).toBe(asset.status);
     await expect(inputAudio(asset.id + 999, async () => undefined)).rejects.toThrow(`There is no input ${asset.id + 999}`);

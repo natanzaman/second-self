@@ -33,17 +33,21 @@ export class OpenAiProvider {
    * Returns text plus timed segments. whisper-1 reports a time for every word
    * and a confidence per segment; other transcription models return text only.
    */
-  async transcribe(file: string, options: { language?: string } = {}): Promise<Transcription> {
+  async transcribe(file: string, options: { language?: string; signal?: AbortSignal } = {}): Promise<Transcription> {
     const timed = this.model.startsWith("whisper");
     const body = (await this.call(() =>
-      this.client.audio.transcriptions.create({
-        file: createReadStream(file),
-        model: this.model,
-        language: options.language,
-        ...(timed
-          ? { response_format: "verbose_json" as const, timestamp_granularities: ["word", "segment"] as ("word" | "segment")[] }
-          : { response_format: "json" as const }),
-      }),
+      this.client.audio.transcriptions.create(
+        {
+          file: createReadStream(file),
+          model: this.model,
+          language: options.language,
+          ...(timed
+            ? { response_format: "verbose_json" as const, timestamp_granularities: ["word", "segment"] as ("word" | "segment")[] }
+            : { response_format: "json" as const }),
+        },
+        // A stopped job stops its request too.
+        { signal: options.signal },
+      ),
     )) as VerboseTranscription;
 
     const ms = (seconds: number) => Math.round(seconds * 1000);
@@ -137,6 +141,7 @@ export class OpenAiProvider {
     try {
       return await request();
     } catch (error) {
+      if (error instanceof OpenAI.APIUserAbortError) throw new TransientError("OpenAI stopped: the job was stopped");
       if (error instanceof OpenAI.APIConnectionError) throw new TransientError(`Could not reach OpenAI (${error.constructor.name})`);
       if (error instanceof OpenAI.APIError) {
         const status = error.status ?? 0;

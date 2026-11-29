@@ -3,6 +3,7 @@ import { closeDb } from "./db";
 import { migrate } from "./db/migrate";
 import { REMINDERS_JOB, fireDueReminders } from "./domain/reminder-engine";
 import { syncRulebooks } from "./domain/rulebooks";
+import { VENDOR_CLEANUP_CRON, VENDOR_CLEANUP_JOB, sweepVendorTranscripts } from "./domain/vendor-transcripts";
 import { pipelineHandlers, setQueue } from "./pipeline";
 import { PgBossQueue } from "./pipeline/queue";
 
@@ -21,6 +22,8 @@ export async function boot(options: { work: boolean }): Promise<PgBossQueue> {
     await queue.work(pipelineHandlers());
     // Every minute: send the reminders that have come due, and nudge the unanswered ones.
     await queue.schedule(REMINDERS_JOB, "* * * * *", () => fireDueReminders());
+    // Every fifteen minutes: delete at the speech service any transcript a job could not.
+    await queue.schedule(VENDOR_CLEANUP_JOB, VENDOR_CLEANUP_CRON, () => sweepVendorTranscripts());
   }
   return queue;
 }

@@ -33,6 +33,12 @@ nova-3:
   audio_seconds: 0.0000716667
 nova-3-general:
   audio_seconds: 0.0000716667
+# Nova-3 multilingual (language=multi, used when the language is detected),
+# pre-recorded, pay as you go, same page and date: $0.0052 a minute.
+nova-3-multilingual:
+  audio_seconds: 0.0000866667
+nova-3-general-multilingual:
+  audio_seconds: 0.0000866667
 text-embedding-3-small:
   input_tokens: 0.00000002
 text-embedding-3-large:

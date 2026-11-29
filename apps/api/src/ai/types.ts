@@ -8,6 +8,23 @@ export class NotConfigured extends AiError {}
 export class TransientError extends AiError {}
 /** The model declined the request. */
 export class Refused extends AiError {}
+/** A vendor refused the request with this HTTP status. */
+export class VendorRejected extends AiError {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The longest one speech request may take, upload and waiting included. It
+ * stays well inside the normalize job's expiry (see expireInSeconds in
+ * src/pipeline/queue.ts), so a job is never handed to a second worker while the
+ * first is still transcribing.
+ */
+export const SPEECH_BUDGET_MS = 90 * 60_000;
 
 export interface Accounting {
   provider: string;
@@ -72,7 +89,29 @@ interface Named {
 export interface SpeechToText extends Named {
   /** True when one request takes a whole recording, however long, so the app need not cut it into chunks. */
   readonly wholeFiles?: boolean;
-  transcribe(file: string, options?: { language?: string; contentType?: string }): Promise<Transcription>;
+  transcribe(file: string, options?: TranscribeOptions): Promise<Transcription>;
+}
+
+export interface TranscribeOptions {
+  /** A language to use as it is; without one, the provider detects it. */
+  language?: string;
+  contentType?: string;
+  /** Aborted when the job holding this work has been given up on: stop uploading and polling. */
+  signal?: AbortSignal;
+  /** Where a provider that leaves transcripts at the vendor records them, so they are resumed or deleted later. */
+  ledger?: TranscriptLedger;
+}
+
+/** Transcripts that exist at a vendor until the app deletes them, for one recording. */
+export interface TranscriptLedger {
+  /** A transcript submitted earlier for this recording that a retry can pick up, if any. */
+  pending(provider: string): Promise<string | null>;
+  /** A transcript now exists at the vendor. */
+  submitted(provider: string, id: string): Promise<void>;
+  /** The vendor confirmed it deleted the transcript (or has no such transcript). */
+  deleted(provider: string, id: string): Promise<void>;
+  /** The delete failed; the clean-up job tries again. `status` is an HTTP status or an error's name. */
+  undeleted(provider: string, id: string, status: string): Promise<void>;
 }
 
 export interface Vision extends Named {

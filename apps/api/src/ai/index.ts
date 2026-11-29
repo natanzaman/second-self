@@ -89,7 +89,12 @@ function setting(capability: AiCapability, use?: LlmPass): [string, string] | nu
   }
   const explicit = process.env[ENV_KEYS[capability]];
   if (explicit === "none") return null;
-  if (explicit) return parse(explicit);
+  if (explicit) {
+    const [provider, model] = parse(explicit);
+    // "assemblyai" or "deepgram:" alone means that service's default model.
+    if (capability === "speech_to_text" && !model) return [provider, DEFAULT_SPEECH_MODELS[provider as keyof typeof DEFAULT_SPEECH_MODELS] ?? ""];
+    return [provider, model];
+  }
   return defaultFor(capability);
 }
 

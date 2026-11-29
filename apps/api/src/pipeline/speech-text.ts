@@ -20,10 +20,15 @@ export interface Assembled {
   uncertain: UncertainSpan[];
 }
 
-/** True when the rules say to judge words one by one and every piece rates every word. */
+/**
+ * True when the rules say to judge words one by one, every piece has its
+ * words, and the service rates words at all. A word it left unrated is simply
+ * not flagged; the recording keeps its words and paragraph breaks.
+ */
 export function ratesWords(pieces: Piece[], rulebook: Rules): boolean {
   if (param<unknown>(rulebook, "speech_word_min_confidence", null) === null) return false;
-  return pieces.length > 0 && pieces.every(({ result }) => (result.words?.length ?? 0) > 0 && result.words!.every((word) => typeof word.confidence === "number"));
+  if (pieces.length === 0 || !pieces.every(({ result }) => (result.words?.length ?? 0) > 0)) return false;
+  return pieces.some(({ result }) => result.words!.some((word) => typeof word.confidence === "number"));
 }
 
 /** The text, timing and unsure spans, by word when the rules and the service allow it, otherwise by segment. */

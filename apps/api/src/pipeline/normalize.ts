@@ -10,6 +10,7 @@ import { storage } from "../storage";
 import { MissingFile } from "../storage/local";
 import { recordRun, totalCost, type Outcome, type PassContext } from "./pass";
 import { assembleSpeech, clean } from "./speech-text";
+import { assetLedger } from "../domain/vendor-transcripts";
 
 export { assemble, assembleWords, clean } from "./speech-text";
 
@@ -35,7 +36,7 @@ export async function normalize(asset: AssetRow, context: PassContext): Promise<
         case "image":
           return normalizeImage(asset, row, rulebook);
         default:
-          return normalizeRecording(asset, row, rulebook);
+          return normalizeRecording(asset, row, rulebook, context.signal);
       }
     });
     await setAssetStatus(asset, "transcribed");
@@ -63,7 +64,7 @@ async function normalizeText(asset: AssetRow, run: PipelineRunRow): Promise<Outc
 // video in the first version is audio with a picture attached. Either way a
 // small, seekable audio copy is made once, kept beside the original for
 // playback on any device, and the transcription is made from it.
-async function normalizeRecording(asset: AssetRow, run: PipelineRunRow, rulebook: Rulebook): Promise<Outcome> {
+async function normalizeRecording(asset: AssetRow, run: PipelineRunRow, rulebook: Rulebook, signal: AbortSignal | undefined): Promise<Outcome> {
   let track = await findFile(asset.id, "audio_track");
   if (!track) {
     const original = await findFile(asset.id, "original");
@@ -73,12 +74,15 @@ async function normalizeRecording(asset: AssetRow, run: PipelineRunRow, rulebook
     );
   }
   const contentType = track.content_type || "audio/mp4";
-  return storage().withLocalFile(track.key, (file) => transcribe(asset, file, contentType, run, rulebook));
+  return storage().withLocalFile(track.key, (file) => transcribe(asset, file, contentType, run, rulebook, signal));
 }
 
 // Under v2 a service that takes whole files gets the seekable copy in one
 // request; any other (whisper-1), and every service under v1, gets chunks.
-async function transcribe(asset: AssetRow, file: string, contentType: string, run: PipelineRunRow, rulebook: Rulebook): Promise<Outcome> {
+async function transcribe(asset: AssetRow, file: string, contentType: string, run: PipelineRunRow, rulebook: Rulebook, signal: AbortSignal | undefined): Promise<Outcome> {
+  // What the service leaves at the vendor is recorded against this input, so a retry resumes it and nothing is left behind.
+  const ledger = assetLedger(asset.id);
+  let part = 0;
   const speech = ai.for("speech_to_text");
   const measured = await durationMs(file);
   if (measured) await db().updateTable("assets").set({ duration_ms: measured }).where("id", "=", asset.id).execute();
@@ -87,10 +91,14 @@ async function transcribe(asset: AssetRow, file: string, contentType: string, ru
   const whole = wholeFileRule === true && speech.wholeFiles === true;
   const pieces: { offset_ms: number; result: Transcription }[] = [];
   if (whole) {
-    pieces.push({ offset_ms: 0, result: await speech.transcribe(file, { contentType }) });
+    pieces.push({ offset_ms: 0, result: await speech.transcribe(file, { contentType, signal, ledger }) });
   } else {
     await withSpeechChunks(file, param(rulebook, "speech_chunk_seconds", CHUNK_SECONDS), async (chunks) => {
-      for (const chunk of chunks) pieces.push({ offset_ms: chunk.offset_ms, result: await speech.transcribe(chunk.path, { contentType: "audio/mpeg" }) });
+      for (const chunk of chunks) {
+        if (signal?.aborted) throw new TransientError("Transcription stopped: the job was stopped");
+        // Each chunk has its own record, so a retry resumes each chunk's own transcript.
+        pieces.push({ offset_ms: chunk.offset_ms, result: await speech.transcribe(chunk.path, { contentType: "audio/mpeg", signal, ledger: assetLedger(asset.id, part++) }) });
+      }
     });
   }
 
@@ -100,7 +108,10 @@ async function transcribe(asset: AssetRow, file: string, contentType: string, ru
   await appendTranscript({ asset, source: "machine", text, segments, uncertain, language: pieces[0]?.result.language ?? null, pipelineRunId: run.id });
   const results = pieces.map((piece) => piece.result);
   const output: Record<string, unknown> = { text, segments, uncertain, chunks: pieces.map((piece) => ({ offset_ms: piece.offset_ms, response: piece.result.raw })) };
-  if (wholeFileRule !== null) output.whole_file = whole;
+  if (wholeFileRule !== null) {
+    output.whole_file = whole;
+    output.language = pieces[0]?.result.language ?? null;
+  }
   return {
     output,
     provider: results[0]!.provider,

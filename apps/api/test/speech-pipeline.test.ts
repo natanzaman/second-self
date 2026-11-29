@@ -5,6 +5,7 @@ import { currentRulebook, fetchRulebook } from "../src/domain/rulebooks";
 import { FakeSpeech, FakeWordSpeech } from "./support/fake-ai";
 import { activeMoments, currentTranscriptOf, firstAsset, mediaEntry, process, runsOf } from "./support/helpers";
 import { mediaFiles } from "./support/media-files";
+import { queue } from "./support/setup";
 
 // Normalize under rulebook v2, with a speech service that rates every word and
 // finds paragraphs, and the same pass under v1, which must behave as before.
@@ -141,13 +142,33 @@ describe("normalize under rulebook v2", () => {
   });
 });
 
+describe("review fixes", () => {
+  test("a few unrated words keep the recording word by word: paragraph breaks stay and low words are still flagged", async () => {
+    const some = WORDS.map((one, index) => (index === 1 || index === 10 ? { text: one.text, start_ms: one.start_ms, end_ms: one.end_ms } : one));
+    const entry = await mediaEntry("audio", mediaFiles.tone(), "audio/mp4", "voice");
+    await ai.with({ speech_to_text: new FakeWordSpeech(some, [0, 9]) }, () => process(entry));
+    const { text, uncertain } = await currentTranscriptOf(await firstAsset(entry));
+    expect(text).toBe(TEXT);
+    expect(uncertain.map((span) => [span.text, span.confidence])).toEqual([["to Lisbin.", 0.21]]);
+  });
+
+  test("the job's stop signal reaches the speech service, and the detected language is in the run", async () => {
+    const speech = new FakeWordSpeech(WORDS, [0, 9]);
+    const entry = await mediaEntry("audio", mediaFiles.tone(), "audio/mp4", "voice");
+    await ai.with({ speech_to_text: speech }, () => process(entry));
+    const signal = speech.options[0]!.signal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(queue.signals).toContain(signal);
+    expect(speech.options[0]!.ledger).toBeDefined(); // somewhere to record what it leaves at the vendor
+    expect((await runsOf(entry, "normalize"))[0]!.output).toMatchObject({ language: "en" });
+  });
+});
+
 describe("normalize under rulebook v1", () => {
   test("an entry processed under normalize@1 is chunked, joined and flagged by segment exactly as before, whatever the service", async () => {
     await withParams(1, { speech_chunk_seconds: 1 }, async () => {
-      const speech = new FakeWordSpeech(WORDS, [0, 9], "assemblyai", true, [
-        { text: "I called my sister. She is moving to Lisbin.", start_ms: 0, end_ms: 4200, confidence: 0.3, words: WORDS.slice(0, 9) },
-        { text: "The garden needs work.", start_ms: 5000, end_ms: 7000, words: WORDS.slice(9) },
-      ]);
+      // Real-shaped output: each paragraph's segment is rated by its weakest word.
+      const speech = new FakeWordSpeech(WORDS, [0, 9], "assemblyai");
       const entry = await mediaEntry("audio", mediaFiles.tone(3), "audio/mp4", "voice");
       await ai.with({ speech_to_text: speech }, () => process(entry, { versions: { normalize: 1 } }));
 
@@ -160,10 +181,10 @@ describe("normalize under rulebook v1", () => {
       const once = "I called my sister. She is moving to Lisbin. The garden needs work.";
       expect(text.startsWith(`${once} ${once}`)).toBe(true); // segments joined by spaces, no paragraph breaks
       expect(text).not.toContain("\n");
-      // Whole segments flagged by their own confidence; no word-by-word flags.
-      expect(uncertain[0]).toEqual({ start_char: 0, end_char: 44, text: "I called my sister. She is moving to Lisbin.", reason: "hard to hear", confidence: 0.3 });
-      expect(uncertain.every((span) => span.text === "I called my sister. She is moving to Lisbin.")).toBe(true);
-      expect(segments[0]!.confidence).toBe(0.3);
+      // Whole segments flagged by their weakest word, so the low "Lisbin." is never missed; no word-by-word flags.
+      expect(uncertain[0]).toEqual({ start_char: 0, end_char: 44, text: "I called my sister. She is moving to Lisbin.", reason: "hard to hear", confidence: 0.21 });
+      expect(uncertain.every((span) => span.text === "I called my sister. She is moving to Lisbin.")).toBe(true); // "garden" (0.6) is above 0.5
+      expect(segments[0]!.confidence).toBe(0.21);
     });
   });
 });

@@ -1,4 +1,4 @@
-import type { SpeechSegment, SpokenWord } from "../types";
+import { NotConfigured, type SpeechSegment, type SpokenWord } from "../types";
 
 // What the dedicated speech services have in common: words with their own
 // times and confidence, and paragraphs found by the service.
@@ -53,11 +53,29 @@ export function paragraphStarts(wordStarts: number[], paragraphs: { words: numbe
   return starts;
 }
 
-/** One segment per paragraph: the words' text joined by spaces, its time span, its words. */
+/**
+ * One segment per paragraph: the words' text joined by spaces, its time span,
+ * its words, and as its confidence the lowest of its words' (so whatever reads
+ * only segments still sees every doubtful word).
+ */
 export function paragraphSegments(words: SpokenWord[], starts: number[]): SpeechSegment[] {
   const bounds = starts.length > 0 ? starts : [0];
   return bounds
     .map((first, index) => words.slice(first, bounds[index + 1] ?? words.length))
     .filter((group) => group.length > 0)
-    .map((group) => ({ text: group.map((word) => word.text).join(" "), start_ms: group[0]!.start_ms, end_ms: group.at(-1)!.end_ms, words: group }));
+    .map((group) => {
+      const segment: SpeechSegment = { text: group.map((word) => word.text).join(" "), start_ms: group[0]!.start_ms, end_ms: group.at(-1)!.end_ms, words: group };
+      const rated = group.map((word) => word.confidence).filter((value): value is number => typeof value === "number");
+      if (rated.length > 0) segment.confidence = Math.min(...rated);
+      return segment;
+    });
+}
+
+/** The languages the owner speaks, which detection is guided toward: SPEECH_LANGUAGES, "en,he" by default. */
+export function speechLanguages(): string[] {
+  const setting = process.env.SPEECH_LANGUAGES?.trim() || "en,he";
+  const codes = setting.split(",").map((code) => code.trim()).filter(Boolean);
+  const bad = codes.find((code) => !/^[a-z]{2,3}(-[A-Za-z0-9]{2,4})?$/.test(code));
+  if (bad !== undefined || codes.length === 0) throw new NotConfigured(`SPEECH_LANGUAGES must be language codes separated by commas, such as "en,he"`);
+  return codes;
 }
