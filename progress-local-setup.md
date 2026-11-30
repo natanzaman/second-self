@@ -270,3 +270,22 @@ Natan asked the cloud session to try three things it had listed as not verified 
 - docs/claude-code-project.md: how to create the project, the instructions to paste, and first threads.
 - Cloud environment "second-self": a setup script was saved earlier today (apt-get update, install postgresql-16-pgvector, start Postgres, npm install); not yet seen running on a fresh container.
 - Checks: npm test 361 passed (361); typecheck exit 0.
+
+## 2026-11-30: SECOND_SELF_ names for every provider key
+
+What: the API reads each provider key from a SECOND_SELF_ name first and falls
+back to the plain name when the prefixed one is unset or blank:
+SECOND_SELF_OPENAI_API_KEY, SECOND_SELF_GEMINI_API_KEY,
+SECOND_SELF_ASSEMBLYAI_API_KEY, SECOND_SELF_DEEPGRAM_API_KEY,
+SECOND_SELF_ANTHROPIC_API_KEY (unchanged). Every key is trimmed. Address
+overrides are SECOND_SELF_GEMINI_BASE_URL and SECOND_SELF_OPENAI_BASE_URL, no
+fallback. The OpenAI client no longer reads OPENAI_BASE_URL, OPENAI_ORG_ID,
+OPENAI_PROJECT_ID, OPENAI_ADMIN_KEY, OPENAI_LOG or OPENAI_CUSTOM_HEADERS from
+the shell. A refused speech key names the variable it was read from.
+Why: Natan keeps keys in a shared ~/.zshrc (from macOS Keychain); plain names
+collide with other projects. He chose to keep the plain names as a fallback.
+Hashes: dca8df9, 8d5cd54 (branch claude/project-thread-8pjqi9).
+Process: Opus medium implementer in a worktree, Opus high review (no bugs,
+4 nits; 3 fixed with tests first, the old Gemini research brief left as is).
+Checks run by me: npm test 368/368, typecheck, build all pass.
+Not verified: no live call with the new names; Natan's Mac shell not tried.
