@@ -1,7 +1,7 @@
 import { openAsBlob } from "node:fs";
 import { cost } from "../prices";
 import { AiError, NotConfigured, SPEECH_BUDGET_MS, type TranscribeOptions, type Transcription } from "../types";
-import { envKey, requestJson } from "./http";
+import { envKeyFrom, requestJson } from "./http";
 import { paragraphSegments, paragraphStarts, round, speechLanguages, spokenWord } from "./speech";
 
 // Deepgram's pre-recorded speech-to-text: one synchronous request with the
@@ -35,7 +35,7 @@ const TIMEOUT_MS = 20 * 60_000;
 
 /** The Deepgram key (SECOND_SELF_DEEPGRAM_API_KEY, then DEEPGRAM_API_KEY), trimmed, or undefined when both are unset or blank. */
 export function deepgramKey(): string | undefined {
-  return envKey(KEY) ?? envKey(FALLBACK_KEY);
+  return envKeyFrom(KEY, FALLBACK_KEY)?.key;
 }
 
 interface DgWord {
@@ -78,14 +78,17 @@ export class DeepgramProvider {
   /** One request's whole time, within the speech budget. */
   readonly timeoutMs = Math.min(TIMEOUT_MS, SPEECH_BUDGET_MS);
   private apiKey: string;
+  /** The setting the key was read from, named when the vendor refuses it. */
+  private keyName: string;
   private baseUrl: string;
   private languages: string[];
 
   /** The key (see above) and the address are this app's own settings; nothing else in the environment is read. */
   constructor(readonly model: string) {
-    const key = deepgramKey();
-    if (!key) throw new NotConfigured(`${KEY} (or ${FALLBACK_KEY}) is not set`);
-    this.apiKey = key;
+    const found = envKeyFrom(KEY, FALLBACK_KEY);
+    if (!found) throw new NotConfigured(`${KEY} (or ${FALLBACK_KEY}) is not set`);
+    this.apiKey = found.key;
+    this.keyName = found.name;
     this.baseUrl = (process.env.SECOND_SELF_DEEPGRAM_BASE_URL?.trim() || BASE_URL).replace(/\/+$/, "");
     this.languages = speechLanguages();
   }
@@ -101,7 +104,7 @@ export class DeepgramProvider {
         body: await openAsBlob(file),
       },
       this.timeoutMs,
-      { keyName: KEY, signal: options.signal },
+      { keyName: this.keyName, signal: options.signal },
     )) as DgResponse;
 
     const channel = response?.results?.channels?.[0];

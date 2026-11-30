@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { cost } from "../prices";
 import { AiError, NotConfigured, Refused, TransientError, type Accounting, type Completion, type Reading } from "../types";
 import { READING_SCHEMA } from "../schemas";
+import { envKeyFrom } from "./http";
 
 // Claude through the official Anthropic SDK: reads handwriting and returns
 // structured JSON. Claude has no speech-to-text or embedding endpoint, so
@@ -15,10 +16,11 @@ type ImageMediaType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
 /**
  * The Claude key: SECOND_SELF_ANTHROPIC_API_KEY first, then ANTHROPIC_API_KEY.
  * A shell that runs Claude Code reads ANTHROPIC_API_KEY for itself, so the
- * app's own name keeps the two from colliding. An empty value counts as unset.
+ * app's own name keeps the two from colliding. Spaces are trimmed; empty or
+ * only spaces counts as unset.
  */
 export function claudeKey(): string | undefined {
-  return process.env.SECOND_SELF_ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY || undefined;
+  return envKeyFrom("SECOND_SELF_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY")?.key;
 }
 
 /** Anthropic's API, unless the app's own SECOND_SELF_ANTHROPIC_BASE_URL says otherwise (the tests' stand-in). */

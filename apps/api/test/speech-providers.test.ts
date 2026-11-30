@@ -701,6 +701,27 @@ describe("refused keys, languages, costs and settings", () => {
     }
   });
 
+  test("a refused key names the variable it was read from: the generic name when only that one is set", async () => {
+    for (const blank of [undefined, "  "]) {
+      if (blank === undefined) {
+        delete process.env.SECOND_SELF_ASSEMBLYAI_API_KEY;
+        delete process.env.SECOND_SELF_DEEPGRAM_API_KEY;
+      } else {
+        process.env.SECOND_SELF_ASSEMBLYAI_API_KEY = blank;
+        process.env.SECOND_SELF_DEEPGRAM_API_KEY = blank;
+      }
+      process.env.ASSEMBLYAI_API_KEY = "aai-generic-key";
+      process.env.DEEPGRAM_API_KEY = "dg-generic-key";
+      requests = [];
+      assemblyAi({ overrides: (request) => (route(request) === "POST /v2/upload" ? { status: 401, body: {} } : undefined) });
+      const aai = await failure(new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone()));
+      expect(aai.message).toBe("AssemblyAI refused the key or the account (401). Check ASSEMBLYAI_API_KEY and the account.");
+      respond = () => ({ status: 403, body: {} });
+      const dg = await failure(new DeepgramProvider("nova-3").transcribe(mediaFiles.tone()));
+      expect(dg.message).toBe("Deepgram refused the key or the account (403). Check DEEPGRAM_API_KEY and the account.");
+    }
+  });
+
   test("SPEECH_LANGUAGES sets the languages detection is guided toward; a caller's language is used as it is", async () => {
     process.env.SPEECH_LANGUAGES = " en , fr ";
     assemblyAi();

@@ -3,6 +3,7 @@ import { createReadStream, readFileSync } from "node:fs";
 import { cost } from "../prices";
 import { AiError, NotConfigured, Refused, TransientError, type Accounting, type Completion, type Embeddings, type Reading, type SpeechSegment, type Transcription } from "../types";
 import { READING_SCHEMA } from "../schemas";
+import { envKeyFrom } from "./http";
 
 // OpenAI: speech-to-text and embeddings, and optionally handwriting and
 // structured JSON when no Claude key is present.
@@ -13,10 +14,10 @@ const BASE_URL = "https://api.openai.com/v1";
 /**
  * The OpenAI key: SECOND_SELF_OPENAI_API_KEY first, then OPENAI_API_KEY. The
  * owner's shell is shared with other projects, so the app's own name keeps
- * their keys apart. An empty value counts as unset.
+ * their keys apart. Spaces are trimmed; empty or only spaces counts as unset.
  */
 export function openAiKey(): string | undefined {
-  return process.env.SECOND_SELF_OPENAI_API_KEY || process.env.OPENAI_API_KEY || undefined;
+  return envKeyFrom("SECOND_SELF_OPENAI_API_KEY", "OPENAI_API_KEY")?.key;
 }
 
 const silent = { error() {}, warn() {}, info() {}, debug() {} };

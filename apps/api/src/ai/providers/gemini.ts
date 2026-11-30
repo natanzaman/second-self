@@ -1,5 +1,6 @@
 import { cost } from "../prices";
 import { AiError, NotConfigured, TransientError, type EmbeddingPurpose, type Embeddings } from "../types";
+import { envKeyFrom } from "./http";
 
 // Gemini, for embeddings only, over its REST API (no SDK needed for one call).
 // Docs checked 2026-11-28: https://ai.google.dev/gemini-api/docs/embeddings
@@ -39,10 +40,10 @@ export function geminiModelName(model: string): string {
 /**
  * The Gemini key: SECOND_SELF_GEMINI_API_KEY first, then GEMINI_API_KEY. The
  * owner's shell is shared with other projects, so the app's own name keeps
- * their keys apart. An empty value counts as unset.
+ * their keys apart. Spaces are trimmed; empty or only spaces counts as unset.
  */
 export function geminiKey(): string | undefined {
-  return process.env.SECOND_SELF_GEMINI_API_KEY || process.env.GEMINI_API_KEY || undefined;
+  return envKeyFrom("SECOND_SELF_GEMINI_API_KEY", "GEMINI_API_KEY")?.key;
 }
 
 interface BatchResponse {

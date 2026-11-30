@@ -158,6 +158,39 @@ describe("configuration", () => {
     expect(ai.configuration()).toEqual(all);
   });
 
+  test("a key of only spaces counts as unset and falls through to the generic name; keys are trimmed", () => {
+    const own = ["SECOND_SELF_ANTHROPIC_API_KEY", "SECOND_SELF_OPENAI_API_KEY", "SECOND_SELF_GEMINI_API_KEY"];
+    const generic = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"];
+    process.env.AI_LLM = "openai:gpt-5.5";
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-2";
+    process.env.AI_VISION = "claude:claude-opus-5-5";
+    const keys = () => [
+      (ai.for("llm") as unknown as { client: { apiKey: string } }).client.apiKey,
+      (ai.for("embedding") as unknown as { apiKey: string }).apiKey,
+      (ai.for("vision") as unknown as { client: { apiKey: string } }).client.apiKey,
+    ];
+
+    for (const key of own) process.env[key] = "  own-key \n";
+    for (const key of generic) process.env[key] = "generic-key";
+    expect(keys()).toEqual(["own-key", "own-key", "own-key"]);
+
+    for (const key of own) process.env[key] = " \t ";
+    for (const key of generic) process.env[key] = " generic-key ";
+    expect(keys()).toEqual(["generic-key", "generic-key", "generic-key"]);
+
+    // Only spaces under both names: nothing is configured, and nothing is chosen by default.
+    for (const key of generic) process.env[key] = "   ";
+    expect(() => ai.for("llm")).toThrow("SECOND_SELF_OPENAI_API_KEY (or OPENAI_API_KEY) is not set");
+    expect(() => ai.for("embedding")).toThrow("SECOND_SELF_GEMINI_API_KEY (or GEMINI_API_KEY) is not set");
+    expect(() => ai.for("vision")).toThrow("No Claude key is set. Set SECOND_SELF_ANTHROPIC_API_KEY (or ANTHROPIC_API_KEY).");
+    delete process.env.AI_LLM;
+    delete process.env.AI_EMBEDDING;
+    delete process.env.AI_VISION;
+    process.env.NODE_ENV = "development";
+    resetConfig();
+    expect(ai.configuration()).toEqual({ speech_to_text: null, vision: null, llm: null, embedding: null });
+  });
+
   test("Claude cannot be asked for speech or embeddings, and an unknown provider is refused", () => {
     process.env.AI_SPEECH_TO_TEXT = "claude:claude-opus-5-5";
     process.env.AI_EMBEDDING = "mystery:model";
