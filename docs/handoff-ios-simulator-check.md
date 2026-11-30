@@ -42,8 +42,10 @@ first look at the real app: find what breaks, fix what is small, report the rest
    owner with a token session (setup, then confirm with a TOTP code).
 3. Models are optional for this run. With no keys, typed entries still work
    and the phase 2 screens can be filled from `apps/app/e2e/phase2-seed.sql`
-   (see the comment at its top). If keys are in the shell: the Claude key goes
-   in `SECOND_SELF_ANTHROPIC_API_KEY`, never `ANTHROPIC_API_KEY`. Two known
+   (see the comment at its top). If keys are in the shell, use their
+   `SECOND_SELF_` names (`SECOND_SELF_OPENAI_API_KEY`, `SECOND_SELF_GEMINI_API_KEY`,
+   `SECOND_SELF_ASSEMBLYAI_API_KEY`, `SECOND_SELF_DEEPGRAM_API_KEY`); the Claude
+   key goes in `SECOND_SELF_ANTHROPIC_API_KEY`, never `ANTHROPIC_API_KEY`. Two known
    problems with the current keys are in "Known problems" below.
 4. Build and launch in the simulator (needs Xcode and CocoaPods; the first
    build takes several minutes):

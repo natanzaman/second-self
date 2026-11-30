@@ -27,13 +27,15 @@ import { paragraphSegments, paragraphStarts, round, speechLanguages, spokenWord 
 
 const BASE_URL = "https://api.deepgram.com";
 const VENDOR = "Deepgram";
-const KEY = "DEEPGRAM_API_KEY";
+const KEY = "SECOND_SELF_DEEPGRAM_API_KEY";
+/** The older generic name, read when the app's own is unset or blank. */
+const FALLBACK_KEY = "DEEPGRAM_API_KEY";
 /** Deepgram stops a request that has processed for 10 minutes (504); this leaves room for the upload too. */
 const TIMEOUT_MS = 20 * 60_000;
 
-/** The Deepgram key, trimmed, or undefined when unset or blank. */
+/** The Deepgram key (SECOND_SELF_DEEPGRAM_API_KEY, then DEEPGRAM_API_KEY), trimmed, or undefined when both are unset or blank. */
 export function deepgramKey(): string | undefined {
-  return envKey(KEY);
+  return envKey(KEY) ?? envKey(FALLBACK_KEY);
 }
 
 interface DgWord {
@@ -79,10 +81,10 @@ export class DeepgramProvider {
   private baseUrl: string;
   private languages: string[];
 
-  /** The key and address are this app's own settings; nothing else in the environment is read. */
+  /** The key (see above) and the address are this app's own settings; nothing else in the environment is read. */
   constructor(readonly model: string) {
     const key = deepgramKey();
-    if (!key) throw new NotConfigured(`${KEY} is not set`);
+    if (!key) throw new NotConfigured(`${KEY} (or ${FALLBACK_KEY}) is not set`);
     this.apiKey = key;
     this.baseUrl = (process.env.SECOND_SELF_DEEPGRAM_BASE_URL?.trim() || BASE_URL).replace(/\/+$/, "");
     this.languages = speechLanguages();

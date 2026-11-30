@@ -43,7 +43,7 @@ beforeEach(async () => {
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  process.env.ASSEMBLYAI_API_KEY = "aai-test-key";
+  process.env.SECOND_SELF_ASSEMBLYAI_API_KEY = "aai-test-key";
   process.env.SECOND_SELF_ASSEMBLYAI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
@@ -124,7 +124,7 @@ describe("AssemblyAI transcripts on record", () => {
   test("without an AssemblyAI key the clean-up job leaves every record for later", async () => {
     const ledger = assetLedger(null);
     await ledger.undeleted("assemblyai", "tr_1", "500");
-    delete process.env.ASSEMBLYAI_API_KEY;
+    delete process.env.SECOND_SELF_ASSEMBLYAI_API_KEY;
     expect(await sweepVendorTranscripts()).toEqual({ deleted: 0, kept: 1 });
     expect(requests).toEqual([]);
   });

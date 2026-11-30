@@ -78,8 +78,11 @@ Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
   AssemblyAI and Deepgram are network secrets; the Claude key and workspace id
   are variables. See "Things that bite" in `CLAUDE.md`.
 - **Mac:** `~/second-self`, Postgres 17 with pgvector on port 5433
-  (`PGHOST=/tmp PGPORT=5433`), Node 25. Export
-  `SECOND_SELF_ANTHROPIC_API_KEY` for Claude.
+  (`PGHOST=/tmp PGPORT=5433`), Node 25. Export the keys under their
+  `SECOND_SELF_` names (`SECOND_SELF_ANTHROPIC_API_KEY` for Claude,
+  `SECOND_SELF_OPENAI_API_KEY`, `SECOND_SELF_GEMINI_API_KEY`,
+  `SECOND_SELF_ASSEMBLYAI_API_KEY`, `SECOND_SELF_DEEPGRAM_API_KEY`); the generic
+  names are only a fallback.
 
 ## Known gaps
 

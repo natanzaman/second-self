@@ -31,9 +31,10 @@ let requests: Recorded[];
 let respond: (request: Recorded) => { status?: number; body: unknown; delayMs?: number; headers?: Record<string, string> };
 const saved = { ...process.env };
 const SPEECH_KEYS = [
-  "ASSEMBLYAI_API_KEY", "SECOND_SELF_ASSEMBLYAI_BASE_URL", "ASSEMBLYAI_BASE_URL",
-  "DEEPGRAM_API_KEY", "SECOND_SELF_DEEPGRAM_BASE_URL", "DEEPGRAM_API_URL", "DEEPGRAM_HOST",
-  "OPENAI_API_KEY", "AI_SPEECH_TO_TEXT", "SPEECH_LANGUAGES",
+  "SECOND_SELF_ASSEMBLYAI_API_KEY", "SECOND_SELF_ASSEMBLYAI_BASE_URL", "ASSEMBLYAI_BASE_URL",
+  "SECOND_SELF_DEEPGRAM_API_KEY", "SECOND_SELF_DEEPGRAM_BASE_URL", "DEEPGRAM_API_URL", "DEEPGRAM_HOST",
+  "SECOND_SELF_OPENAI_API_KEY", "AI_SPEECH_TO_TEXT", "SPEECH_LANGUAGES",
+  "ASSEMBLYAI_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY",
 ];
 
 /** Words a journal must never leak into an error or a log line. */
@@ -60,9 +61,9 @@ beforeEach(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   // Whatever the owner's shell holds, each test starts from none of it.
   for (const key of SPEECH_KEYS) delete process.env[key];
-  process.env.ASSEMBLYAI_API_KEY = "aai-test-key";
+  process.env.SECOND_SELF_ASSEMBLYAI_API_KEY = "aai-test-key";
   process.env.SECOND_SELF_ASSEMBLYAI_BASE_URL = base;
-  process.env.DEEPGRAM_API_KEY = "dg-test-key";
+  process.env.SECOND_SELF_DEEPGRAM_API_KEY = "dg-test-key";
   process.env.SECOND_SELF_DEEPGRAM_BASE_URL = base;
 });
 
@@ -323,9 +324,9 @@ describe("AssemblyAI", () => {
     process.env.SECOND_SELF_ASSEMBLYAI_BASE_URL = "https://api.eu.assemblyai.com/";
     expect((new AssemblyAiProvider("assemblyai-stt-3-7") as unknown as { baseUrl: string }).baseUrl).toBe("https://api.eu.assemblyai.com");
 
-    process.env.ASSEMBLYAI_API_KEY = "";
+    process.env.SECOND_SELF_ASSEMBLYAI_API_KEY = "";
     expect(() => new AssemblyAiProvider("assemblyai-stt-3-7")).toThrow(NotConfigured);
-    expect(() => new AssemblyAiProvider("assemblyai-stt-3-7")).toThrow("ASSEMBLYAI_API_KEY is not set");
+    expect(() => new AssemblyAiProvider("assemblyai-stt-3-7")).toThrow("SECOND_SELF_ASSEMBLYAI_API_KEY (or ASSEMBLYAI_API_KEY) is not set");
   });
 });
 
@@ -474,8 +475,8 @@ describe("Deepgram", () => {
     process.env.DEEPGRAM_HOST = "shell.example";
     delete process.env.SECOND_SELF_DEEPGRAM_BASE_URL;
     expect((new DeepgramProvider("nova-3") as unknown as { baseUrl: string }).baseUrl).toBe("https://api.deepgram.com");
-    process.env.DEEPGRAM_API_KEY = "";
-    expect(() => new DeepgramProvider("nova-3")).toThrow("DEEPGRAM_API_KEY is not set");
+    process.env.SECOND_SELF_DEEPGRAM_API_KEY = "";
+    expect(() => new DeepgramProvider("nova-3")).toThrow("SECOND_SELF_DEEPGRAM_API_KEY (or DEEPGRAM_API_KEY) is not set");
   });
 });
 
@@ -485,31 +486,61 @@ describe("which speech service is used", () => {
   test("outside tests the default follows the keys: AssemblyAI, then Deepgram, then OpenAI whisper-1", () => {
     process.env.NODE_ENV = "development";
     resetConfig();
-    process.env.OPENAI_API_KEY = "openai-key";
+    process.env.SECOND_SELF_OPENAI_API_KEY = "openai-key";
     expect(ai.configuration().speech_to_text).toEqual({ provider: "assemblyai", model: "assemblyai-stt-3-7" });
     expect(ai.for("speech_to_text")).toBeInstanceOf(AssemblyAiProvider);
 
-    process.env.ASSEMBLYAI_API_KEY = ""; // empty counts as unset
+    process.env.SECOND_SELF_ASSEMBLYAI_API_KEY = ""; // empty counts as unset
     expect(ai.configuration().speech_to_text).toEqual({ provider: "deepgram", model: "nova-3" });
     expect(ai.for("speech_to_text")).toBeInstanceOf(DeepgramProvider);
 
-    delete process.env.DEEPGRAM_API_KEY;
+    delete process.env.SECOND_SELF_DEEPGRAM_API_KEY;
     expect(ai.configuration().speech_to_text).toEqual({ provider: "openai", model: "whisper-1" });
-    delete process.env.OPENAI_API_KEY;
+    delete process.env.SECOND_SELF_OPENAI_API_KEY;
     expect(ai.configuration().speech_to_text).toBeNull();
+  });
+
+  test("each speech key is read from its SECOND_SELF_ name first, then the generic name; a blank SECOND_SELF_ value falls through", async () => {
+    const sent = async () => {
+      requests = [];
+      respond = () => ({ body: listened() });
+      await new DeepgramProvider("nova-3").transcribe(mediaFiles.tone());
+      return requests[0]!.headers.authorization;
+    };
+    process.env.DEEPGRAM_API_KEY = "generic-key";
+    expect(await sent()).toBe("Token dg-test-key");
+    process.env.SECOND_SELF_DEEPGRAM_API_KEY = "  ";
+    expect(await sent()).toBe("Token generic-key");
+    delete process.env.SECOND_SELF_DEEPGRAM_API_KEY;
+    expect(await sent()).toBe("Token generic-key");
+
+    process.env.NODE_ENV = "development";
+    resetConfig();
+    delete process.env.SECOND_SELF_ASSEMBLYAI_API_KEY;
+    delete process.env.DEEPGRAM_API_KEY;
+    expect(ai.configuration().speech_to_text).toBeNull();
+    expect(() => new AssemblyAiProvider("assemblyai-stt-3-7")).toThrow("SECOND_SELF_ASSEMBLYAI_API_KEY (or ASSEMBLYAI_API_KEY) is not set");
+    expect(() => new DeepgramProvider("nova-3")).toThrow("SECOND_SELF_DEEPGRAM_API_KEY (or DEEPGRAM_API_KEY) is not set");
+    process.env.DEEPGRAM_API_KEY = "generic-key";
+    expect(ai.configuration().speech_to_text).toEqual({ provider: "deepgram", model: "nova-3" });
+    process.env.ASSEMBLYAI_API_KEY = "generic-key";
+    expect(ai.configuration().speech_to_text).toEqual({ provider: "assemblyai", model: "assemblyai-stt-3-7" });
+    expect((new AssemblyAiProvider("assemblyai-stt-3-7") as unknown as { apiKey: string }).apiKey).toBe("generic-key");
+    process.env.SECOND_SELF_ASSEMBLYAI_API_KEY = "aai-test-key";
+    expect((new AssemblyAiProvider("assemblyai-stt-3-7") as unknown as { apiKey: string }).apiKey).toBe("aai-test-key");
   });
 
   test("AI_SPEECH_TO_TEXT still overrides, and each service is only for speech", () => {
     process.env.AI_SPEECH_TO_TEXT = "deepgram:nova-3";
     expect(ai.for("speech_to_text")).toBeInstanceOf(DeepgramProvider);
     process.env.AI_SPEECH_TO_TEXT = "openai:whisper-1";
-    process.env.OPENAI_API_KEY = "openai-key";
+    process.env.SECOND_SELF_OPENAI_API_KEY = "openai-key";
     expect(ai.for("speech_to_text").provider).toBe("openai");
     expect((ai.for("speech_to_text") as { wholeFiles?: boolean }).wholeFiles).toBeFalsy(); // whisper-1 keeps chunking
 
-    delete process.env.ASSEMBLYAI_API_KEY;
+    delete process.env.SECOND_SELF_ASSEMBLYAI_API_KEY;
     process.env.AI_SPEECH_TO_TEXT = "assemblyai:assemblyai-stt-3-7";
-    expect(() => ai.for("speech_to_text")).toThrow("ASSEMBLYAI_API_KEY is not set");
+    expect(() => ai.for("speech_to_text")).toThrow("SECOND_SELF_ASSEMBLYAI_API_KEY (or ASSEMBLYAI_API_KEY) is not set");
 
     process.env.AI_LLM = "assemblyai:assemblyai-stt-3-7";
     process.env.AI_EMBEDDING = "deepgram:nova-3";
@@ -661,12 +692,12 @@ describe("refused keys, languages, costs and settings", () => {
       assemblyAi({ overrides: (request) => (route(request) === "POST /v2/upload" ? { status, body: { error: `nope ${SECRET}` } } : undefined) });
       const aai = await failure(new AssemblyAiProvider("assemblyai-stt-3-7", fast).transcribe(mediaFiles.tone()));
       expect(aai, String(status)).toBeInstanceOf(NotConfigured);
-      expect(aai.message).toBe(`AssemblyAI refused the key or the account (${status}). Check ASSEMBLYAI_API_KEY and the account.`);
+      expect(aai.message).toBe(`AssemblyAI refused the key or the account (${status}). Check SECOND_SELF_ASSEMBLYAI_API_KEY and the account.`);
 
       respond = () => ({ status, body: { err_msg: `nope ${SECRET}` } });
       const dg = await failure(new DeepgramProvider("nova-3").transcribe(mediaFiles.tone()));
       expect(dg, String(status)).toBeInstanceOf(NotConfigured);
-      expect(dg.message).toBe(`Deepgram refused the key or the account (${status}). Check DEEPGRAM_API_KEY and the account.`);
+      expect(dg.message).toBe(`Deepgram refused the key or the account (${status}). Check SECOND_SELF_DEEPGRAM_API_KEY and the account.`);
     }
   });
 
@@ -715,15 +746,15 @@ describe("refused keys, languages, costs and settings", () => {
   });
 
   test("a key of only spaces counts as unset, and a key with spaces around it is sent trimmed", async () => {
-    process.env.ASSEMBLYAI_API_KEY = "   ";
-    process.env.DEEPGRAM_API_KEY = "\t";
-    expect(() => new AssemblyAiProvider("assemblyai-stt-3-7")).toThrow("ASSEMBLYAI_API_KEY is not set");
-    expect(() => new DeepgramProvider("nova-3")).toThrow("DEEPGRAM_API_KEY is not set");
+    process.env.SECOND_SELF_ASSEMBLYAI_API_KEY = "   ";
+    process.env.SECOND_SELF_DEEPGRAM_API_KEY = "\t";
+    expect(() => new AssemblyAiProvider("assemblyai-stt-3-7")).toThrow("SECOND_SELF_ASSEMBLYAI_API_KEY (or ASSEMBLYAI_API_KEY) is not set");
+    expect(() => new DeepgramProvider("nova-3")).toThrow("SECOND_SELF_DEEPGRAM_API_KEY (or DEEPGRAM_API_KEY) is not set");
     process.env.NODE_ENV = "development";
     resetConfig();
     expect(ai.configuration().speech_to_text).toBeNull();
 
-    process.env.DEEPGRAM_API_KEY = "  dg-test-key \n";
+    process.env.SECOND_SELF_DEEPGRAM_API_KEY = "  dg-test-key \n";
     respond = () => ({ body: listened() });
     await new DeepgramProvider("nova-3").transcribe(mediaFiles.tone());
     expect(requests[0]!.headers.authorization).toBe("Token dg-test-key");
@@ -740,7 +771,7 @@ describe("refused keys, languages, costs and settings", () => {
   });
 
   test("the test setup leaves no vendor setting from the shell and lets no request leave this machine", async () => {
-    for (const key of ["AI_LLM", "AI_VISION", "AI_EMBEDDING", "AI_LLM_EXTRACT", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "SECOND_SELF_ANTHROPIC_API_KEY", "SECOND_SELF_GEMINI_BASE_URL"]) {
+    for (const key of ["AI_LLM", "AI_VISION", "AI_EMBEDDING", "AI_LLM_EXTRACT", "SECOND_SELF_OPENAI_API_KEY", "SECOND_SELF_GEMINI_API_KEY", "SECOND_SELF_ANTHROPIC_API_KEY", "SECOND_SELF_OPENAI_BASE_URL", "SECOND_SELF_GEMINI_BASE_URL", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "ASSEMBLYAI_API_KEY", "DEEPGRAM_API_KEY"]) {
       expect(process.env[key], key).toBeUndefined();
     }
     await expect(fetch("https://api.deepgram.com/v1/listen", { method: "POST" })).rejects.toThrow(/not a local address/);

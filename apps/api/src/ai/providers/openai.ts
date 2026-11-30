@@ -8,6 +8,18 @@ import { READING_SCHEMA } from "../schemas";
 // structured JSON when no Claude key is present.
 
 const EMBEDDING_BATCH = 96;
+const BASE_URL = "https://api.openai.com/v1";
+
+/**
+ * The OpenAI key: SECOND_SELF_OPENAI_API_KEY first, then OPENAI_API_KEY. The
+ * owner's shell is shared with other projects, so the app's own name keeps
+ * their keys apart. An empty value counts as unset.
+ */
+export function openAiKey(): string | undefined {
+  return process.env.SECOND_SELF_OPENAI_API_KEY || process.env.OPENAI_API_KEY || undefined;
+}
+
+const silent = { error() {}, warn() {}, info() {}, debug() {} };
 
 interface VerboseTranscription {
   text?: string;
@@ -23,10 +35,36 @@ export class OpenAiProvider {
   readonly maxDistance = 0.75;
   private client: OpenAI;
 
+  /**
+   * Everything the client would otherwise take from the shell is given here, so
+   * no other OPENAI_* setting there takes effect: not its base URL, admin key,
+   * organization, project, custom headers or log level (request bodies are
+   * journal text). The key goes only to OpenAI's API.
+   */
   constructor(readonly model: string) {
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) throw new NotConfigured("OPENAI_API_KEY is not set");
-    this.client = new OpenAI({ apiKey, timeout: 10 * 60 * 1000 });
+    const apiKey = openAiKey();
+    if (!apiKey) throw new NotConfigured("SECOND_SELF_OPENAI_API_KEY (or OPENAI_API_KEY) is not set");
+    // The SDK merges OPENAI_CUSTOM_HEADERS in ahead of the headers it is given;
+    // given as a list, ours are applied after it, in order: every name found
+    // there is removed, then the key is set again.
+    const headers: [string, string | null][] = [];
+    for (const line of (process.env.OPENAI_CUSTOM_HEADERS ?? "").split("\n")) {
+      const name = line.slice(0, Math.max(line.indexOf(":"), 0)).trim();
+      if (name) headers.push([name, null]);
+    }
+    headers.push(["Authorization", `Bearer ${apiKey}`]);
+    this.client = new OpenAI({
+      apiKey,
+      // Only the app's own SECOND_SELF_OPENAI_BASE_URL (the tests' stand-in) changes where it goes.
+      baseURL: process.env.SECOND_SELF_OPENAI_BASE_URL || BASE_URL,
+      adminAPIKey: null,
+      organization: null,
+      project: null,
+      defaultHeaders: headers,
+      logLevel: "off",
+      logger: silent,
+      timeout: 10 * 60 * 1000,
+    });
   }
 
   /**

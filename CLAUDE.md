@@ -92,6 +92,12 @@ server reads the shell.
 - Journal text never goes to server logs or error messages.
 - Secrets never go in the repository, in chat, or in a cloud environment's
   variables through a tool. The owner enters them.
+- Provider keys have `SECOND_SELF_` names: `SECOND_SELF_OPENAI_API_KEY`,
+  `SECOND_SELF_ANTHROPIC_API_KEY`, `SECOND_SELF_GEMINI_API_KEY`,
+  `SECOND_SELF_ASSEMBLYAI_API_KEY`, `SECOND_SELF_DEEPGRAM_API_KEY`. Use them:
+  the owner's `~/.zshrc` is shared with other projects. The generic name
+  (`OPENAI_API_KEY` and so on) is read only as a fallback when the
+  `SECOND_SELF_` one is unset or empty.
 - The Claude key is `SECOND_SELF_ANTHROPIC_API_KEY`, never `ANTHROPIC_API_KEY`
   (a Claude Code shell uses that name for itself). The app's Claude client
   takes nothing else from the shell. `SECOND_SELF_ANTHROPIC_WORKSPACE_ID` is
@@ -118,8 +124,9 @@ its cost is not recorded).
 - Postgres stops when a cloud container restarts: `service postgresql start`.
 - Cloud keys for OpenAI, Gemini, AssemblyAI and Deepgram are network secrets
   added by the session proxy, so no variable holds them. Run the server with
-  `NODE_USE_ENV_PROXY=1` and placeholder keys (`OPENAI_API_KEY=proxy-injected`,
-  and the same for `GEMINI_API_KEY`, `ASSEMBLYAI_API_KEY`, `DEEPGRAM_API_KEY`).
+  `NODE_USE_ENV_PROXY=1` and placeholder keys (`SECOND_SELF_OPENAI_API_KEY=proxy-injected`,
+  and the same for `SECOND_SELF_GEMINI_API_KEY`, `SECOND_SELF_ASSEMBLYAI_API_KEY`,
+  `SECOND_SELF_DEEPGRAM_API_KEY`); the proxy puts the real key on the wire.
   The Claude key is a real variable; a changed value needs a new session.
 - On the Mac, Postgres with pgvector is on port 5433: `PGHOST=/tmp PGPORT=5433`.
 - A test database name must not contain digits. Agents running tests at the
