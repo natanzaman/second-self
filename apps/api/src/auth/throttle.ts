@@ -30,7 +30,28 @@ export class Throttle {
 export const signInThrottle = new Throttle(8, 5 * 60 * 1000);
 export const setupThrottle = new Throttle(10, 5 * 60 * 1000);
 
+// Behind a proxy the address is read from X-Forwarded-For, whose leftmost entry
+// the client writes, so a per-address limit alone can be dodged by sending a new
+// address each time. These count every attempt from anywhere: there is one
+// account, so this caps guessing for good. A flood also holds the owner off
+// while it lasts, but never longer: the window slides, and refused attempts are
+// not counted, so it clears 15 minutes after the guessing stops.
+export const signInAccountThrottle = new Throttle(20, 15 * 60 * 1000);
+export const setupAccountThrottle = new Throttle(30, 15 * 60 * 1000);
+const EVERYONE = "everyone";
+
+/** The per-address limit first, then the limit on all attempts together. */
+export function allowSignIn(ip: string): boolean {
+  return signInThrottle.allow(ip) && signInAccountThrottle.allow(EVERYONE);
+}
+
+export function allowSetup(ip: string): boolean {
+  return setupThrottle.allow(ip) && setupAccountThrottle.allow(EVERYONE);
+}
+
 export function clearThrottles(): void {
   signInThrottle.clear();
   setupThrottle.clear();
+  signInAccountThrottle.clear();
+  setupAccountThrottle.clear();
 }

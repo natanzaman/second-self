@@ -58,6 +58,9 @@ COPY docker/entrypoint.sh /usr/local/bin/second-self-entrypoint
 # The application files belong to root and are read-only to the server. The
 # server runs as the image's unprivileged `node` user; the entrypoint starts as
 # root only to hand the storage folder (a mounted disk is root's) to that user.
+# There is no USER line, so whatever bypasses the entrypoint runs as root:
+# Render's dashboard Shell, and a Docker Command set in the service's settings
+# (keep that empty). docker/entrypoint.sh says how it copes.
 RUN chmod 0755 /usr/local/bin/second-self-entrypoint \
   && mkdir -p "$STORAGE_ROOT" && chown node:node "$STORAGE_ROOT"
 

@@ -15,6 +15,9 @@ services:
     # 0.5 CPU, 512 MB: what Render used to call Starter.
     plan: 0.5c-512mb
     healthCheckPath: /up
+    # Deploy only by hand (Manual Deploy in the dashboard): with a disk every
+    # deploy is a short outage, so a merge to main must not start one.
+    autoDeployTrigger: "off"
     # Migrations run once per deploy, before the new version starts, on separate
     # compute that cannot see the disk (it does not need to). A failed migration
     # stops the deploy and leaves the running version alone.
@@ -34,12 +37,16 @@ services:
         fromDatabase:
           name: second-self-db
           property: connectionString
-      # Generated once, when the Blueprint is first created, and never again.
-      # SECRET_KEY_BASE also encrypts the second-factor secret (ENCRYPTION_KEY
-      # defaults to it): changing it locks the owner out.
+      # Made by the owner (`openssl rand -hex 64`), typed in once, and kept
+      # somewhere safe. It also encrypts the second-factor secret (ENCRYPTION_KEY
+      # defaults to it): a new value locks the owner out. Not generateValue: if
+      # the variable were ever deleted, a Blueprint sync would silently make a
+      # new one.
       - key: SECRET_KEY_BASE
-        generateValue: true
-      # Needed once, to create the account. Read it in the dashboard.
+        sync: false
+      # Needed once, to create the account; read it in the dashboard. A new value
+      # after that changes nothing (setup is closed once the account exists), so
+      # letting Render generate it is safe.
       - key: SETUP_TOKEN
         generateValue: true
       # Typed in by the owner in the dashboard when the Blueprint is created.

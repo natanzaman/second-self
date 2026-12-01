@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
 import pg from "pg";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ai } from "../src/ai";
 import { config, resetConfig } from "../src/config";
 import { db } from "../src/db";
@@ -16,7 +16,8 @@ import { PgBossQueue } from "../src/pipeline/queue";
 import { storage } from "../src/storage";
 import { LocalStorage } from "../src/storage/local";
 import { FakeSpeech } from "./support/fake-ai";
-import { Client, client, count, createOwner, firstAsset, mediaEntry, process as runPipeline, reload, runsOf, textEntry } from "./support/helpers";
+import { currentOtp } from "../src/auth/users";
+import { Client, PASSWORD, client, count, createOwner, firstAsset, mediaEntry, process as runPipeline, reload, runsOf, textEntry } from "./support/helpers";
 import { mediaFiles } from "./support/media-files";
 
 // What is new in the TypeScript backend, beyond the behaviour carried over from Rails.
@@ -467,6 +468,60 @@ describe("in production", () => {
       expect(local.statusCode).toBe(200);
       expect(local.headers["strict-transport-security"]).toBeUndefined();
       expect(local.cookies[0]!.secure).toBeUndefined();
+    } finally {
+      await app.close();
+    }
+  });
+
+  test("behind the proxy, sign-in guessing is limited however the client fills in X-Forwarded-For, and the limit lifts once the guessing stops", async () => {
+    production();
+    const owner = await createOwner();
+    const app = await buildApp();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // With trustProxy, request.ip is the leftmost X-Forwarded-For entry, which the client writes.
+      // Token sessions (the iPhone app's) need no CSRF token, so these are the requests an attacker would make.
+      const attempt = (ip: string, body: Record<string, string>) =>
+        app.inject({
+          method: "POST",
+          url: "/api/session",
+          headers: { host: "journal.example", "x-forwarded-proto": "https", "x-forwarded-for": ip },
+          payload: { ...body, session: "token" },
+        });
+      const wrong = { email: owner.user.email, password: "nope nope nope" };
+      const statuses: number[] = [];
+      for (let n = 0; n < 60; n += 1) statuses.push((await attempt(`203.0.113.${n}`, wrong)).statusCode);
+      expect(statuses).toContain(429);
+      expect(statuses.filter((status) => status === 401).length).toBeLessThanOrEqual(20);
+
+      // Even the owner, from a new address with the right credentials, waits while it lasts...
+      const right = () => ({ email: owner.user.email, password: PASSWORD, otp: currentOtp(owner.secret) });
+      expect((await attempt("198.51.100.7", right())).statusCode).toBe(429);
+      // ...but it never lasts: once the guessing stops, the window passes and the owner signs in.
+      vi.setSystemTime(Date.now() + 16 * 60 * 1000);
+      expect((await attempt("198.51.100.7", right())).statusCode).toBe(200);
+    } finally {
+      vi.useRealTimers();
+      await app.close();
+    }
+  });
+
+  test("behind the proxy, setup attempts are limited however the client fills in X-Forwarded-For", async () => {
+    production({ SETUP_TOKEN: "the-real-token" });
+    const app = await buildApp();
+    try {
+      const statuses: number[] = [];
+      for (let n = 0; n < 60; n += 1) {
+        const reply = await app.inject({
+          method: "POST",
+          url: "/api/setup",
+          headers: { host: "journal.example", "x-forwarded-proto": "https", "x-forwarded-for": `203.0.113.${n}` },
+          payload: { setup_token: `guess-${n}`, email: "me@example.com", password: PASSWORD, session: "token" },
+        });
+        statuses.push(reply.statusCode);
+      }
+      expect(statuses).toContain(429);
+      expect(statuses.filter((status) => status === 403).length).toBeLessThanOrEqual(30);
     } finally {
       await app.close();
     }

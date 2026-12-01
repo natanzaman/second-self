@@ -30,3 +30,11 @@ apps/app/e2e
 docs
 
 .DS_Store
+
+# key files, wherever they are
+**/*.p8
+**/*.pem
+**/*.key
+
+# a local docker run disk
+tmp-disk
