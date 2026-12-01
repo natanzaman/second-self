@@ -12,7 +12,8 @@ import { client, createOwner, process as processEntry, runsOf, textEntry } from 
 const TODAY = dayIn("UTC");
 const MODEL_KEYS = [
   "AI_LLM", "AI_LLM_SEGMENT", "AI_LLM_EXTRACT", "AI_LLM_RESOLVE", "AI_LLM_SUMMARY", "AI_LLM_PROPOSE",
-  "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "SECOND_SELF_ANTHROPIC_API_KEY", "GEMINI_API_KEY",
+  "SECOND_SELF_OPENAI_API_KEY", "SECOND_SELF_ANTHROPIC_API_KEY", "SECOND_SELF_GEMINI_API_KEY",
+  "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
   "SECOND_SELF_ANTHROPIC_WORKSPACE_ID", "ANTHROPIC_WORKSPACE_ID",
 ];
 const KEYS = [...MODEL_KEYS, "NODE_ENV"];
@@ -34,8 +35,8 @@ afterEach(() => {
 
 describe("configuration", () => {
   test("a pass with no setting of its own uses AI_LLM; one with a setting uses that, or none", () => {
-    process.env.OPENAI_API_KEY = "test-key";
-    process.env.ANTHROPIC_API_KEY = "test-key";
+    process.env.SECOND_SELF_OPENAI_API_KEY = "test-key";
+    process.env.SECOND_SELF_ANTHROPIC_API_KEY = "test-key";
     process.env.AI_LLM = "claude:claude-opus-5-5";
     process.env.AI_LLM_EXTRACT = "openai:gpt-5.4-mini";
     process.env.AI_LLM_SUMMARY = "none";
@@ -61,7 +62,7 @@ describe("configuration", () => {
 
   test("unset, every pass follows AI_LLM's own defaults from the keys present; a pass may have a model when the main one is off", () => {
     process.env.NODE_ENV = "development";
-    process.env.ANTHROPIC_API_KEY = "test-key";
+    process.env.SECOND_SELF_ANTHROPIC_API_KEY = "test-key";
     delete process.env.AI_LLM;
     resetConfig();
     for (const use of ["segment", "extract", "resolve", "summary", "propose"] as const) {

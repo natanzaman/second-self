@@ -1,5 +1,6 @@
 import { cost } from "../prices";
 import { AiError, NotConfigured, TransientError, type EmbeddingPurpose, type Embeddings } from "../types";
+import { envKeyFrom } from "./http";
 
 // Gemini, for embeddings only, over its REST API (no SDK needed for one call).
 // Docs checked 2026-11-28: https://ai.google.dev/gemini-api/docs/embeddings
@@ -36,6 +37,15 @@ export function geminiModelName(model: string): string {
   return `${model}@${GEMINI_DIMENSIONS}`;
 }
 
+/**
+ * The Gemini key: SECOND_SELF_GEMINI_API_KEY first, then GEMINI_API_KEY. The
+ * owner's shell is shared with other projects, so the app's own name keeps
+ * their keys apart. Spaces are trimmed; empty or only spaces counts as unset.
+ */
+export function geminiKey(): string | undefined {
+  return envKeyFrom("SECOND_SELF_GEMINI_API_KEY", "GEMINI_API_KEY")?.key;
+}
+
 interface BatchResponse {
   embeddings?: { values?: number[] }[];
   usageMetadata?: { promptTokenCount?: number };
@@ -51,10 +61,11 @@ export class GeminiProvider {
   private baseUrl: string;
 
   constructor(model: string) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) throw new NotConfigured("GEMINI_API_KEY is not set");
+    const apiKey = geminiKey();
+    if (!apiKey) throw new NotConfigured("SECOND_SELF_GEMINI_API_KEY (or GEMINI_API_KEY) is not set");
     this.apiKey = apiKey;
-    this.baseUrl = (process.env.GEMINI_BASE_URL || BASE_URL).replace(/\/+$/, "");
+    // Google's API, unless the app's own SECOND_SELF_GEMINI_BASE_URL says otherwise (the tests' stand-in).
+    this.baseUrl = (process.env.SECOND_SELF_GEMINI_BASE_URL || BASE_URL).replace(/\/+$/, "");
 
     this.model = geminiModelName(model);
     const match = /^([\w.-]+)@(\d+)$/.exec(this.model);

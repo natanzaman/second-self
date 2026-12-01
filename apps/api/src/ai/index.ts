@@ -3,8 +3,8 @@ import { config } from "../config";
 import { AssemblyAiProvider, assemblyAiKey } from "./providers/assemblyai";
 import { ClaudeProvider, claudeKey } from "./providers/claude";
 import { DeepgramProvider, deepgramKey } from "./providers/deepgram";
-import { GeminiProvider, geminiModelName } from "./providers/gemini";
-import { OpenAiProvider } from "./providers/openai";
+import { GeminiProvider, geminiKey, geminiModelName } from "./providers/gemini";
+import { OpenAiProvider, openAiKey } from "./providers/openai";
 import { cost } from "./prices";
 import { NotConfigured, type Adapters, type Llm, type SpeechToText } from "./types";
 
@@ -20,8 +20,12 @@ import { NotConfigured, type Adapters, type Llm, type SpeechToText } from "./typ
 // Configure with AI_SPEECH_TO_TEXT, AI_VISION, AI_LLM and AI_EMBEDDING, each as
 // "provider:model" (for example "claude:claude-opus-5-5" or "openai:whisper-1"),
 // or "none". With none set, defaults follow from whichever API keys are present.
-// Speech goes to AssemblyAI when ASSEMBLYAI_API_KEY is set, else to Deepgram
-// when DEEPGRAM_API_KEY is set, else to OpenAI whisper-1.
+// Each key is read from its SECOND_SELF_ name first (SECOND_SELF_OPENAI_API_KEY,
+// SECOND_SELF_ANTHROPIC_API_KEY, SECOND_SELF_GEMINI_API_KEY,
+// SECOND_SELF_ASSEMBLYAI_API_KEY, SECOND_SELF_DEEPGRAM_API_KEY), then from the
+// generic name without the prefix; an empty app-specific value counts as unset.
+// Speech goes to AssemblyAI when SECOND_SELF_ASSEMBLYAI_API_KEY is set, else to
+// Deepgram when SECOND_SELF_DEEPGRAM_API_KEY is set, else to OpenAI whisper-1.
 //
 // Each pass that uses a language model may have its own: AI_LLM_SEGMENT,
 // AI_LLM_EXTRACT, AI_LLM_RESOLVE, AI_LLM_SUMMARY (connect's summary sheets) and
@@ -121,8 +125,8 @@ function defaultFor(capability: AiCapability): [string, string] | null {
   if (config().env === "test") return null;
 
   const claude = !!claudeKey();
-  const openai = !!process.env.OPENAI_API_KEY;
-  const gemini = !!process.env.GEMINI_API_KEY;
+  const openai = !!openAiKey();
+  const gemini = !!geminiKey();
   switch (capability) {
     case "speech_to_text":
       if (assemblyAiKey()) return ["assemblyai", DEFAULT_SPEECH_MODELS.assemblyai];

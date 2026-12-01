@@ -60,13 +60,13 @@ beforeEach(async () => {
   // shell's; none of them may decide what these tests see.
   for (const key of SHELL_CLAUDE_KEYS) delete process.env[key];
   // A speech key in the shell would change the default speech model.
-  for (const key of ["ASSEMBLYAI_API_KEY", "DEEPGRAM_API_KEY", "AI_SPEECH_TO_TEXT"]) delete process.env[key];
-  process.env.ANTHROPIC_API_KEY = "test-key";
+  for (const key of ["SECOND_SELF_ASSEMBLYAI_API_KEY", "SECOND_SELF_DEEPGRAM_API_KEY", "AI_SPEECH_TO_TEXT"]) delete process.env[key];
+  process.env.SECOND_SELF_ANTHROPIC_API_KEY = "test-key";
   process.env.SECOND_SELF_ANTHROPIC_BASE_URL = base;
-  process.env.OPENAI_API_KEY = "test-key";
-  process.env.OPENAI_BASE_URL = `${base}/v1`;
-  process.env.GEMINI_API_KEY = "test-key";
-  process.env.GEMINI_BASE_URL = `${base}/v1beta`;
+  process.env.SECOND_SELF_OPENAI_API_KEY = "test-key";
+  process.env.SECOND_SELF_OPENAI_BASE_URL = `${base}/v1`;
+  process.env.SECOND_SELF_GEMINI_API_KEY = "test-key";
+  process.env.SECOND_SELF_GEMINI_BASE_URL = `${base}/v1beta`;
 });
 
 afterEach(async () => {
@@ -113,11 +113,81 @@ describe("configuration", () => {
       embedding: { provider: "gemini", model: "gemini-embedding-2@1536" },
     });
 
-    delete process.env.GEMINI_API_KEY;
+    delete process.env.SECOND_SELF_GEMINI_API_KEY;
     expect(ai.configuration().embedding).toEqual({ provider: "openai", model: "text-embedding-3-small" });
-    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.SECOND_SELF_ANTHROPIC_API_KEY;
     expect(ai.configuration().vision).toEqual({ provider: "openai", model: "gpt-5.5" });
-    delete process.env.OPENAI_API_KEY;
+    delete process.env.SECOND_SELF_OPENAI_API_KEY;
+    expect(ai.configuration()).toEqual({ speech_to_text: null, vision: null, llm: null, embedding: null });
+  });
+
+  test("each key is read from its SECOND_SELF_ name first, then the generic name; an empty SECOND_SELF_ value falls through", () => {
+    process.env.NODE_ENV = "development";
+    resetConfig();
+    const none = { speech_to_text: null, vision: null, llm: null, embedding: null };
+    const all = {
+      speech_to_text: { provider: "openai", model: "whisper-1" },
+      vision: { provider: "claude", model: "claude-opus-5-5" },
+      llm: { provider: "claude", model: "claude-opus-5-5" },
+      embedding: { provider: "gemini", model: "gemini-embedding-2@1536" },
+    };
+    const own = ["SECOND_SELF_ANTHROPIC_API_KEY", "SECOND_SELF_OPENAI_API_KEY", "SECOND_SELF_GEMINI_API_KEY"];
+    const generic = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"];
+
+    // The app's own names alone (set in beforeEach).
+    expect(ai.configuration()).toEqual(all);
+
+    // Neither name: nothing, and the error names the app's own variable.
+    for (const key of own) delete process.env[key];
+    expect(ai.configuration()).toEqual(none);
+    process.env.AI_LLM = "openai:gpt-5.5";
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-2";
+    process.env.AI_VISION = "claude:claude-opus-5-5";
+    expect(() => ai.for("llm")).toThrow("SECOND_SELF_OPENAI_API_KEY (or OPENAI_API_KEY) is not set");
+    expect(() => ai.for("embedding")).toThrow("SECOND_SELF_GEMINI_API_KEY (or GEMINI_API_KEY) is not set");
+    expect(() => ai.for("vision")).toThrow("No Claude key is set. Set SECOND_SELF_ANTHROPIC_API_KEY (or ANTHROPIC_API_KEY).");
+    expect(requests).toEqual([]);
+    delete process.env.AI_LLM;
+    delete process.env.AI_EMBEDDING;
+    delete process.env.AI_VISION;
+
+    // The generic names alone still work, and so does an empty app-specific value beside them.
+    for (const key of generic) process.env[key] = "generic-key";
+    expect(ai.configuration()).toEqual(all);
+    for (const key of own) process.env[key] = "";
+    expect(ai.configuration()).toEqual(all);
+  });
+
+  test("a key of only spaces counts as unset and falls through to the generic name; keys are trimmed", () => {
+    const own = ["SECOND_SELF_ANTHROPIC_API_KEY", "SECOND_SELF_OPENAI_API_KEY", "SECOND_SELF_GEMINI_API_KEY"];
+    const generic = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"];
+    process.env.AI_LLM = "openai:gpt-5.5";
+    process.env.AI_EMBEDDING = "gemini:gemini-embedding-2";
+    process.env.AI_VISION = "claude:claude-opus-5-5";
+    const keys = () => [
+      (ai.for("llm") as unknown as { client: { apiKey: string } }).client.apiKey,
+      (ai.for("embedding") as unknown as { apiKey: string }).apiKey,
+      (ai.for("vision") as unknown as { client: { apiKey: string } }).client.apiKey,
+    ];
+
+    for (const key of own) process.env[key] = "  own-key \n";
+    for (const key of generic) process.env[key] = "generic-key";
+    expect(keys()).toEqual(["own-key", "own-key", "own-key"]);
+
+    for (const key of own) process.env[key] = " \t ";
+    for (const key of generic) process.env[key] = " generic-key ";
+    expect(keys()).toEqual(["generic-key", "generic-key", "generic-key"]);
+
+    // Only spaces under both names: nothing is configured, and nothing is chosen by default.
+    for (const key of generic) process.env[key] = "   ";
+    expect(() => ai.for("llm")).toThrow("SECOND_SELF_OPENAI_API_KEY (or OPENAI_API_KEY) is not set");
+    expect(() => ai.for("embedding")).toThrow("SECOND_SELF_GEMINI_API_KEY (or GEMINI_API_KEY) is not set");
+    expect(() => ai.for("vision")).toThrow("No Claude key is set. Set SECOND_SELF_ANTHROPIC_API_KEY (or ANTHROPIC_API_KEY).");
+    delete process.env.AI_LLM;
+    delete process.env.AI_EMBEDDING;
+    delete process.env.AI_VISION;
+    process.env.NODE_ENV = "development";
+    resetConfig();
     expect(ai.configuration()).toEqual({ speech_to_text: null, vision: null, llm: null, embedding: null });
   });
 
@@ -142,9 +212,9 @@ describe("configuration", () => {
     process.env.AI_EMBEDDING = "gemini:gemini-embedding-2@5000";
     expect(() => ai.for("embedding")).toThrow(NotConfigured);
 
-    delete process.env.GEMINI_API_KEY;
+    delete process.env.SECOND_SELF_GEMINI_API_KEY;
     process.env.AI_EMBEDDING = "gemini:gemini-embedding-2";
-    expect(() => ai.for("embedding")).toThrow("GEMINI_API_KEY is not set");
+    expect(() => ai.for("embedding")).toThrow("SECOND_SELF_GEMINI_API_KEY (or GEMINI_API_KEY) is not set");
   });
 
   test("costs come from the price table, and an unlisted model has none", () => {
@@ -185,7 +255,7 @@ describe("Claude", () => {
     delete process.env.AI_LLM;
     delete process.env.AI_VISION;
     delete process.env.ANTHROPIC_API_KEY;
-    delete process.env.OPENAI_API_KEY;
+    delete process.env.SECOND_SELF_OPENAI_API_KEY;
     expect(ai.configuration().llm).toBeNull();
     process.env.SECOND_SELF_ANTHROPIC_API_KEY = "app-specific-key";
     expect(ai.configuration().llm).toEqual({ provider: "claude", model: "claude-opus-5-5" });
@@ -222,7 +292,7 @@ describe("Claude", () => {
   });
 
   test("with no key of its own, Claude is not configured, whatever token the shell holds, and no client is built", async () => {
-    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.SECOND_SELF_ANTHROPIC_API_KEY;
     process.env.ANTHROPIC_AUTH_TOKEN = "shell-token";
     expect(() => ai.for("llm")).toThrow(NotConfigured);
     expect(() => ai.for("llm")).toThrow("SECOND_SELF_ANTHROPIC_API_KEY");
@@ -231,7 +301,7 @@ describe("Claude", () => {
     process.env.NODE_ENV = "development";
     resetConfig();
     delete process.env.AI_LLM;
-    delete process.env.OPENAI_API_KEY;
+    delete process.env.SECOND_SELF_OPENAI_API_KEY;
     expect(ai.configuration().llm).toBeNull();
   });
 
@@ -396,6 +466,72 @@ describe("OpenAI", () => {
     respond = () => ({ status: 400, body: { error: { message: "Invalid schema for response_format" } } });
     await expect(ask()).rejects.toThrow(/OpenAI rejected the request \(400\): .*Invalid schema/);
   });
+
+  test("SECOND_SELF_OPENAI_API_KEY wins over OPENAI_API_KEY, which still works alone; no other OPENAI_* setting applies", async () => {
+    process.env.AI_EMBEDDING = "openai:text-embedding-3-small";
+    respond = () => ({ body: { data: [{ index: 0, embedding: [0, 1] }], usage: { total_tokens: 1 } } });
+    const elsewhere: string[] = [];
+    const other = createServer((incoming, outgoing) => {
+      elsewhere.push(incoming.url!);
+      outgoing.writeHead(500, { "x-should-retry": "false" }).end("{}");
+    });
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    const ask = async () => {
+      requests = [];
+      await ai.for("embedding").embed(["moment"]);
+      expect(elsewhere).toEqual([]);
+      expect(requests).toHaveLength(1);
+      return requests[0]!.headers;
+    };
+    try {
+      process.env.OPENAI_API_KEY = "generic-key";
+      process.env.OPENAI_BASE_URL = `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1`;
+      process.env.OPENAI_ORG_ID = "org-from-the-shell";
+      process.env.OPENAI_PROJECT_ID = "proj-from-the-shell";
+      process.env.OPENAI_CUSTOM_HEADERS = "X-Shell-Header: from-the-shell\nAuthorization: Bearer shell-header-token";
+      const headers = await ask();
+      expect(headers.authorization).toBe("Bearer test-key");
+      expect(headers["x-shell-header"]).toBeUndefined();
+      expect(headers["openai-organization"]).toBeUndefined();
+      expect(headers["openai-project"]).toBeUndefined();
+      expect(JSON.stringify(headers)).not.toContain("from-the-shell");
+      expect(JSON.stringify(headers)).not.toContain("shell-header-token");
+
+      // An empty app-specific value, or none, falls through to the generic name.
+      process.env.SECOND_SELF_OPENAI_API_KEY = "";
+      expect((await ask()).authorization).toBe("Bearer generic-key");
+      delete process.env.SECOND_SELF_OPENAI_API_KEY;
+      expect((await ask()).authorization).toBe("Bearer generic-key");
+
+      // Without the app's own address, it is OpenAI's API, whatever the shell says.
+      delete process.env.SECOND_SELF_OPENAI_BASE_URL;
+      expect((ai.for("embedding") as unknown as { client: { baseURL: string } }).client.baseURL).toBe("https://api.openai.com/v1");
+
+      delete process.env.OPENAI_API_KEY;
+      expect(() => ai.for("embedding")).toThrow(NotConfigured);
+      expect(() => ai.for("embedding")).toThrow("SECOND_SELF_OPENAI_API_KEY (or OPENAI_API_KEY) is not set");
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+
+  test("OPENAI_LOG=debug does not make the client write what was sent", async () => {
+    process.env.OPENAI_LOG = "debug";
+    process.env.AI_EMBEDDING = "openai:text-embedding-3-small";
+    respond = () => ({ body: { data: [{ index: 0, embedding: [0, 1] }], usage: { total_tokens: 1 } } });
+    const written: string[] = [];
+    const spies = [
+      vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => (written.push(String(chunk)), true)),
+      vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => (written.push(String(chunk)), true)),
+      ...(["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void written.push(args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" ")))),
+    ];
+    try {
+      await ai.for("embedding").embed(["private-journal-words"]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(written.join("\n")).not.toContain("private-journal-words");
+  });
 });
 
 describe("Gemini", () => {
@@ -420,6 +556,24 @@ describe("Gemini", () => {
 
   beforeEach(() => {
     process.env.AI_EMBEDDING = "gemini:gemini-embedding-2";
+  });
+
+  test("SECOND_SELF_GEMINI_API_KEY wins over GEMINI_API_KEY, which still works alone; only SECOND_SELF_GEMINI_BASE_URL changes the address", () => {
+    const provider = () => ai.for("embedding") as unknown as { baseUrl: string; apiKey: string };
+    process.env.GEMINI_BASE_URL = "http://shell.example/v1beta";
+    expect(provider().baseUrl).toBe(`${process.env.SECOND_SELF_GEMINI_BASE_URL}`);
+    delete process.env.SECOND_SELF_GEMINI_BASE_URL;
+    expect(provider().baseUrl).toBe("https://generativelanguage.googleapis.com/v1beta");
+
+    process.env.GEMINI_API_KEY = "generic-key";
+    expect(provider().apiKey).toBe("test-key");
+    process.env.SECOND_SELF_GEMINI_API_KEY = "";
+    expect(provider().apiKey).toBe("generic-key");
+    delete process.env.SECOND_SELF_GEMINI_API_KEY;
+    expect(provider().apiKey).toBe("generic-key");
+    delete process.env.GEMINI_API_KEY;
+    expect(() => ai.for("embedding")).toThrow(NotConfigured);
+    expect(() => ai.for("embedding")).toThrow("SECOND_SELF_GEMINI_API_KEY (or GEMINI_API_KEY) is not set");
   });
 
   test("documents are sent in batches of at most 100 with the key in a header, and come back in order, unit length and costed", async () => {

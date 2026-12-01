@@ -51,7 +51,7 @@ beforeEach(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   for (const key of SHELL_CLAUDE_KEYS) delete process.env[key];
-  process.env.ANTHROPIC_API_KEY = "test-key";
+  process.env.SECOND_SELF_ANTHROPIC_API_KEY = "test-key";
   process.env.SECOND_SELF_ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   process.env.AI_LLM = "claude:claude-opus-5-5";
   process.env.AI_VISION = "claude:claude-opus-5-5";

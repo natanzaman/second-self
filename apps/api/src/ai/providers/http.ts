@@ -65,3 +65,15 @@ export function errorName(error: unknown): string {
 export function envKey(name: string): string | undefined {
   return process.env[name]?.trim() || undefined;
 }
+
+/**
+ * The first of these settings that holds a key (spaces trimmed; empty or only
+ * spaces counts as unset), with the name it was read from.
+ */
+export function envKeyFrom(...names: string[]): { name: string; key: string } | undefined {
+  for (const name of names) {
+    const key = envKey(name);
+    if (key) return { name, key };
+  }
+  return undefined;
+}

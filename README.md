@@ -39,10 +39,13 @@ recovery codes it shows you.
 
 Without any API keys, typed entries work fully. Voice, film and photographed
 pages are stored safely and wait, marked "Needs another try", until a model is
-configured (`OPENAI_API_KEY`, `SECOND_SELF_ANTHROPIC_API_KEY` for Claude, or
-`ANTHROPIC_API_KEY` where no Claude Code shell uses that name, `GEMINI_API_KEY` for search
-by meaning, or the `AI_*` settings in
-the API's README).
+configured (`SECOND_SELF_OPENAI_API_KEY`, `SECOND_SELF_ANTHROPIC_API_KEY` for
+Claude, `SECOND_SELF_GEMINI_API_KEY` for search by meaning,
+`SECOND_SELF_ASSEMBLYAI_API_KEY` or `SECOND_SELF_DEEPGRAM_API_KEY` for speech, or
+the `AI_*` settings in the API's README). Each key is read from its
+`SECOND_SELF_` name first; the older generic name without the prefix
+(`OPENAI_API_KEY` and so on) is read only when that is unset, so a shell
+shared with other projects can keep this app's keys apart.
 
 ## The iPhone app
 

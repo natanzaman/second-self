@@ -1,7 +1,7 @@
 import { openAsBlob } from "node:fs";
 import { cost } from "../prices";
 import { AiError, NotConfigured, SPEECH_BUDGET_MS, TransientError, VendorRejected, type TranscribeOptions, type TranscriptLedger, type Transcription } from "../types";
-import { envKey, errorName, requestJson, stopped } from "./http";
+import { envKeyFrom, errorName, requestJson, stopped } from "./http";
 import { paragraphSegments, paragraphStarts, speechLanguages, spokenWord } from "./speech";
 
 // AssemblyAI's asynchronous speech-to-text, over its REST API with fetch (the
@@ -35,7 +35,9 @@ import { paragraphSegments, paragraphStarts, speechLanguages, spokenWord } from 
 const BASE_URL = "https://api.assemblyai.com";
 const VENDOR = "AssemblyAI";
 const PROVIDER = "assemblyai";
-const KEY = "ASSEMBLYAI_API_KEY";
+const KEY = "SECOND_SELF_ASSEMBLYAI_API_KEY";
+/** The older generic name, read when the app's own is unset or blank. */
+const FALLBACK_KEY = "ASSEMBLYAI_API_KEY";
 const REQUEST_TIMEOUT_MS = 60_000;
 const UPLOAD_TIMEOUT_MS = 30 * 60_000;
 const GONE = Symbol("gone");
@@ -51,9 +53,9 @@ export interface PollTiming {
 
 const DEFAULT_TIMING: PollTiming = { pollMs: 3000, maxPollMs: 15_000, maxWaitMs: SPEECH_BUDGET_MS };
 
-/** The AssemblyAI key, trimmed, or undefined when unset or blank. */
+/** The AssemblyAI key (SECOND_SELF_ASSEMBLYAI_API_KEY, then ASSEMBLYAI_API_KEY), trimmed, or undefined when both are unset or blank. */
 export function assemblyAiKey(): string | undefined {
-  return envKey(KEY);
+  return envKeyFrom(KEY, FALLBACK_KEY)?.key;
 }
 
 interface AaiWord {
@@ -84,18 +86,21 @@ export class AssemblyAiProvider {
   readonly provider = PROVIDER;
   readonly wholeFiles = true;
   private apiKey: string;
+  /** The setting the key was read from, named when the vendor refuses it. */
+  private keyName: string;
   private baseUrl: string;
   private timing: PollTiming;
   private languages: string[];
 
-  /** The key and address are this app's own settings; nothing else in the environment is read. */
+  /** The key (see above) and the address are this app's own settings; nothing else in the environment is read. */
   constructor(
     readonly model: string,
     timing: Partial<PollTiming> = {},
   ) {
-    const key = assemblyAiKey();
-    if (!key) throw new NotConfigured(`${KEY} is not set`);
-    this.apiKey = key;
+    const found = envKeyFrom(KEY, FALLBACK_KEY);
+    if (!found) throw new NotConfigured(`${KEY} (or ${FALLBACK_KEY}) is not set`);
+    this.apiKey = found.key;
+    this.keyName = found.name;
     this.baseUrl = (process.env.SECOND_SELF_ASSEMBLYAI_BASE_URL?.trim() || BASE_URL).replace(/\/+$/, "");
     this.timing = { ...DEFAULT_TIMING, ...timing };
     this.languages = speechLanguages();
@@ -256,7 +261,7 @@ export class AssemblyAiProvider {
       `${this.baseUrl}${path}`,
       { method, headers: { authorization: this.apiKey, ...options.headers }, body: options.body },
       options.timeoutMs ?? REQUEST_TIMEOUT_MS,
-      { keyName: KEY, signal },
+      { keyName: this.keyName, signal },
     );
   }
 }

@@ -10,8 +10,9 @@
 # stops the server. The server takes its models from your shell (AI_* settings
 # and keys, see apps/api/README.md); with none, set-up and typed entries work.
 # In a cloud session whose keys are network secrets, add:
-#   NODE_USE_ENV_PROXY=1 OPENAI_API_KEY=proxy-injected GEMINI_API_KEY=proxy-injected \
-#   ASSEMBLYAI_API_KEY=proxy-injected DEEPGRAM_API_KEY=proxy-injected
+#   NODE_USE_ENV_PROXY=1 SECOND_SELF_OPENAI_API_KEY=proxy-injected \
+#   SECOND_SELF_GEMINI_API_KEY=proxy-injected SECOND_SELF_ASSEMBLYAI_API_KEY=proxy-injected \
+#   SECOND_SELF_DEEPGRAM_API_KEY=proxy-injected
 # Needs `playwright` resolvable by Node (preinstalled in cloud sessions) and
 # Postgres with pgvector (on the Mac: PGHOST=/tmp PGPORT=5433).
 set -u
