@@ -317,3 +317,4 @@ Not verified: no live call with the new names; Natan's Mac shell not tried.
 - Checks run by me on the merged tree: npm test 370/370, typecheck 0, build 0.
 - Pushed to claude/project-thread-4sairk only (this session may not push to main). Not merged to main.
 - Not verified: anything on Render; the real apt install of ffmpeg in the image; 512 MB under video load.
+- 2026-12-01 03:52Z: Natan approved the merge. origin/main had moved to 0869472 (the key-name merge, already in this branch, so the tested tree is the same); pushed 9eb5c7a to main as a fast-forward. Next: Natan creates the Blueprint in Render's dashboard, then the https address goes into apps/app/eas.json.
