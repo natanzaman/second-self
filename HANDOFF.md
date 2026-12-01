@@ -23,8 +23,10 @@ Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
   memory core building core memories itself, the nightly and weekly passes,
   topic map and trends), phase 4 (the assistant), phase 5 (the second self),
   calendar sync, hosting, a TestFlight build.
-- **Not deployed.** It runs on a developer machine only. Natan's own journal is
-  the `second_self_development` database on his Mac.
+- **Deployed on Render** (2026-12-01) at https://second-self-g6wk.onrender.com:
+  one Docker web service, Render Postgres 17, a 10 GB disk; manual deploys
+  (see "Production on Render" in apps/api/README.md). Natan's existing journal is
+  still the `second_self_development` database on his Mac.
 
 ## Verified
 
@@ -66,9 +68,9 @@ Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
    compare the speech services and test handwriting for real.
 3. **The simulator run** on his Mac, then a development build on his iPhone.
 4. **Deepgram's dashboard:** confirm Usage, Logs shows the opt-out as on.
-5. **Hosting** (the one open question in the spec), then TestFlight. The build
-   needs his Expo and Apple accounts and the API's https address in place of
-   `CHANGE-ME` in `apps/app/eas.json`. Bundle id `com.natanzaman.secondself`.
+5. **TestFlight.** Hosting is settled: Render, live at
+   https://second-self-g6wk.onrender.com (set in `apps/app/eas.json`). The build
+   needs his Expo and Apple accounts. Bundle id `com.natanzaman.secondself`.
 6. **The word to start phase 3.**
 
 ## Where things run

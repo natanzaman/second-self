@@ -318,3 +318,8 @@ Not verified: no live call with the new names; Natan's Mac shell not tried.
 - Pushed to claude/project-thread-4sairk only (this session may not push to main). Not merged to main.
 - Not verified: anything on Render; the real apt install of ffmpeg in the image; 512 MB under video load.
 - 2026-12-01 03:52Z: Natan approved the merge. origin/main had moved to 0869472 (the key-name merge, already in this branch, so the tested tree is the same); pushed 9eb5c7a to main as a fast-forward. Next: Natan creates the Blueprint in Render's dashboard, then the https address goes into apps/app/eas.json.
+
+## 2026-12-01: Render is live; app points at it
+- Natan created the Blueprint himself and entered every value in Render's dashboard. Service second-self (srv-dc79kmmtlv9c73dpu09g), https://second-self-g6wk.onrender.com, first deploy of 023a965 live at 10:01Z. Pre-deploy migrate applied 001–006 (pgvector extension created without the manual fallback). Server listening on 10000, health check /up passing (seen in Render's logs through the connector).
+- apps/app/eas.json: preview and production EXPO_PUBLIC_API_URL set to that address; development still points at the Mac. HANDOFF.md updated.
+- Not verified: a request from outside (this cloud session's proxy refuses onrender.com), account setup, an entry going through the pipeline on Render, ffmpeg in the real image.

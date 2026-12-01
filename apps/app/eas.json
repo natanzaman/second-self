@@ -11,11 +11,11 @@
     },
     "preview": {
       "distribution": "internal",
-      "env": { "EXPO_PUBLIC_API_URL": "https://CHANGE-ME" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://second-self-g6wk.onrender.com" }
     },
     "production": {
       "autoIncrement": true,
-      "env": { "EXPO_PUBLIC_API_URL": "https://CHANGE-ME" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://second-self-g6wk.onrender.com" }
     }
   },
   "submit": {
