@@ -1,0 +1,32 @@
+# Only what the image builds from goes to the Docker daemon.
+
+# dependencies and build output (rebuilt inside the image)
+**/node_modules
+**/dist
+**/.expo
+**/*.tsbuildinfo
+
+# version control and agent worktrees
+.git
+.claude
+
+# local data: uploaded media, scratch files, test output
+apps/api/storage
+apps/api/tmp
+**/coverage
+
+# secrets
+**/.env
+**/.env.*
+
+# generated native projects and native-only material
+apps/app/ios
+apps/app/android
+apps/app/e2e
+
+# notes that do not belong in the image
+*.md
+!apps/app/**/*.md
+docs
+
+.DS_Store
