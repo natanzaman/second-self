@@ -1,7 +1,7 @@
 import { registerDeviceRequest, unregisterDeviceRequest, setupConfirmRequest, setupRequest, signInRequest, type SetupConfirmResponse, type SetupResponse } from "@second-self/shared";
 import type { FastifyInstance } from "fastify";
 import QRCode from "qrcode";
-import { setupThrottle, signInThrottle } from "../../auth/throttle";
+import { allowSetup, allowSignIn } from "../../auth/throttle";
 import {
   authenticate,
   confirmSecondFactor,
@@ -32,7 +32,7 @@ export function accountRoutes(app: FastifyInstance): void {
   // Password and second factor together. The reply is the same whichever part
   // was wrong, except that a correct password with no code asks for the code.
   app.post("/api/session", { config: { public: true, account: true } }, async (request, reply) => {
-    if (!signInThrottle.allow(request.ip)) throw slowDown();
+    if (!allowSignIn(request.ip)) throw slowDown();
 
     const parsed = signInRequest.safeParse(request.body ?? {});
     if (!parsed.success) throw wrongCredentials();
@@ -59,7 +59,7 @@ export function accountRoutes(app: FastifyInstance): void {
   // account is confirmed these two routes refuse everything.
   app.post("/api/setup", { config: { public: true, account: true } }, async (request, reply) => {
     await requireNoOwner();
-    if (!setupThrottle.allow(request.ip)) throw slowDown();
+    if (!allowSetup(request.ip)) throw slowDown();
 
     const expected = config().setupToken;
     const given = String((request.body as { setup_token?: unknown } | undefined)?.setup_token ?? "");
@@ -95,7 +95,7 @@ export function accountRoutes(app: FastifyInstance): void {
 
   app.post("/api/setup/confirm", { config: { public: true, account: true } }, async (request, reply) => {
     await requireNoOwner();
-    if (!setupThrottle.allow(request.ip)) throw slowDown();
+    if (!allowSetup(request.ip)) throw slowDown();
 
     const parsed = setupConfirmRequest.safeParse(request.body ?? {});
     if (!parsed.success) throw missing("otp");

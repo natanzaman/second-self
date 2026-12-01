@@ -1,0 +1,86 @@
+# Render Blueprint: the whole of Second Self on Render.
+# https://render.com/docs/blueprint-spec (plan ids checked against it 2026-12-01)
+#
+# One Docker web service runs the API, the job worker inside it and the web app
+# it serves. Uploaded files go to a persistent disk; everything else to Render
+# Postgres. See "Production on Render" in apps/api/README.md before creating it.
+
+services:
+  - type: web
+    name: second-self
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: oregon
+    # 0.5 CPU, 512 MB: what Render used to call Starter.
+    plan: 0.5c-512mb
+    healthCheckPath: /up
+    # Deploy only by hand (Manual Deploy in the dashboard): with a disk every
+    # deploy is a short outage, so a merge to main must not start one.
+    autoDeployTrigger: "off"
+    # Migrations run once per deploy, before the new version starts, on separate
+    # compute that cannot see the disk (it does not need to). A failed migration
+    # stops the deploy and leaves the running version alone.
+    preDeployCommand: node apps/api/dist/migrate.js
+    # A disk means one instance and no zero-downtime deploys: Render stops the
+    # running instance before it starts the new one.
+    disk:
+      name: storage
+      mountPath: /var/data
+      sizeGB: 10
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: STORAGE_ROOT
+        value: /var/data/storage
+      - key: DATABASE_URL
+        fromDatabase:
+          name: second-self-db
+          property: connectionString
+      # Made by the owner (`openssl rand -hex 64`), typed in once, and kept
+      # somewhere safe. It also encrypts the second-factor secret (ENCRYPTION_KEY
+      # defaults to it): a new value locks the owner out. Not generateValue: if
+      # the variable were ever deleted, a Blueprint sync would silently make a
+      # new one.
+      - key: SECRET_KEY_BASE
+        sync: false
+      # Needed once, to create the account; read it in the dashboard. A new value
+      # after that changes nothing (setup is closed once the account exists), so
+      # letting Render generate it is safe.
+      - key: SETUP_TOKEN
+        generateValue: true
+      # Typed in by the owner in the dashboard when the Blueprint is created.
+      # Leave any of these blank to go without (see the README).
+      - key: SECOND_SELF_ANTHROPIC_API_KEY
+        sync: false
+      - key: SECOND_SELF_ANTHROPIC_WORKSPACE_ID
+        sync: false
+      - key: SECOND_SELF_OPENAI_API_KEY
+        sync: false
+      - key: SECOND_SELF_GEMINI_API_KEY
+        sync: false
+      - key: SECOND_SELF_ASSEMBLYAI_API_KEY
+        sync: false
+      - key: SECOND_SELF_DEEPGRAM_API_KEY
+        sync: false
+      - key: AI_SPEECH_TO_TEXT
+        sync: false
+      - key: AI_VISION
+        sync: false
+      - key: AI_LLM
+        sync: false
+      - key: AI_EMBEDDING
+        sync: false
+      - key: PUBLIC_URL
+        sync: false
+
+databases:
+  - name: second-self-db
+    region: oregon
+    # 0.1 CPU, 256 MB: what Render used to call Basic-256mb.
+    plan: 0.1c-256mb
+    postgresMajorVersion: "17"
+    databaseName: second_self
+    user: second_self
+    # Empty: reachable only over Render's private network, never from outside.
+    ipAllowList: []

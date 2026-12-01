@@ -21,3 +21,6 @@ dist/
 
 # agent worktrees (local only)
 /.claude/worktrees/
+
+# a local docker run disk for the production image
+tmp-disk/
