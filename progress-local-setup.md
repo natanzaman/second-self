@@ -290,3 +290,4 @@ Natan asked the cloud session to try three things it had listed as not verified 
 - README: pgvector fallback needs the owner's IP added to the database allow list for one step, then removed; manual deploys; throttling; local docker run disk outside the repository. tmp-disk/ in .gitignore and .dockerignore; *.p8, *.pem, *.key in .dockerignore.
 - Checks: npm test 363 passed (363) with TEST_DATABASE_URL=postgres:///second_self_render_test; typecheck exit 0; build exit 0.
 - Not verified: on Render itself (as before); the dashboard menu names in the README (Manual Deploy, Manual Sync, Networking) were written from Render's docs, not seen.
+- Correction to the line above: those dashboard menu names were written from memory, not checked against Render's docs.
