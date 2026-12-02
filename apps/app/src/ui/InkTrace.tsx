@@ -70,7 +70,7 @@ export function InkTrace({ level }: Props) {
         <Svg width={width} height={HEIGHT}>
           {/* Baseline: where ink has not reached yet. */}
           <Line x1={0} y1={mid} x2={width} y2={mid} stroke={colors.line} strokeWidth={1.5} />
-          {samples.length > 1 && <Polyline points={points} fill="none" stroke={colors.ink} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
+          {samples.length > 1 && <Polyline points={points} fill="none" stroke={colors.trace} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
           {/* The pen. */}
           <Circle cx={penX} cy={penY} r={level ? 5 : 4} fill={level ? colors.record : colors.ink} />
         </Svg>

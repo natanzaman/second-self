@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api, ApiError } from "../lib/api";
 import { dayAndMonth, weekday } from "../lib/dates";
-import { fonts, size, useTheme } from "../theme";
+import { displayType, size, useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
 import { Button, Choices, Field, LinkText, Notice, Row } from "../ui/controls";
 import { Screen, Section, useGo } from "../ui/Shell";
@@ -22,7 +22,8 @@ type Mode = "reading" | "editing" | "merging";
 export function Sheet() {
   const router = useRouter();
   const go = useGo();
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   const params = useLocalSearchParams<{ id: string }>();
   const id = Number(params.id);
 
@@ -101,7 +102,7 @@ export function Sheet() {
       <T variant="lead" soft>
         {entity.relation ? capitalise(entity.relation) : KIND_WORDS[entity.kind]}
       </T>
-      <T accessibilityRole="header" testID="sheet-name" style={{ fontFamily: fonts.bold, fontSize: size.display, lineHeight: size.display + 4, letterSpacing: -1.3 }}>
+      <T accessibilityRole="header" testID="sheet-name" style={displayType(theme, { fontSize: size.display, lineHeight: size.display + 4, letterSpacing: -1.3 })}>
         {entity.name}
       </T>
       <T variant="small" soft style={{ marginTop: 8 }}>

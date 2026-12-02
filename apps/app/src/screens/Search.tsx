@@ -4,13 +4,13 @@ import { useEffect, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { dayAndMonth, duration, weekday } from "../lib/dates";
-import { fonts, size, useTheme } from "../theme";
+import { size, useTheme } from "../theme";
 import { Screen } from "../ui/Shell";
 import { Mark, T } from "../ui/Text";
 
 export function Search() {
   const router = useRouter();
-  const { colors } = useTheme();
+  const { colors, fonts } = useTheme();
   const params = useLocalSearchParams<{ q?: string }>();
   const [query, setQuery] = useState(params.q ?? "");
   const [focused, setFocused] = useState(false);

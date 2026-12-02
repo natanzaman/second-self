@@ -4,7 +4,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, useWindowDimensi
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { refreshInboxCount, useInboxCount } from "../lib/inbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
-import { fonts, size, space, useTheme } from "../theme";
+import { displayType, size, space, useTheme } from "../theme";
 import { T } from "./Text";
 
 // A phone has room for five tabs. Inbox is reached from Today, and Settings from
@@ -27,6 +27,9 @@ const RAIL = [
   { href: "/search", name: "Search" },
   { href: "/settings", name: "Settings" },
 ] as const;
+
+/** The height of a skin's cover band below a phone's status bar. */
+const COVER_BAND = 10;
 
 export function useWide(): boolean {
   return useWindowDimensions().width >= space.wide;
@@ -57,6 +60,9 @@ export function useGo(): (place: Place) => void {
 /** The frame around every signed-in screen: tabs along the bottom on a phone, a rail on a wide screen. */
 export function Shell({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
+  // A journal skin's cover: around the page on a wide screen, a band across the top on a phone.
+  const cover = colors.cover;
+  const onCover = colors.onCover ?? colors.ink;
   const wide = useWide();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
@@ -96,12 +102,12 @@ export function Shell({ children }: { children: ReactNode }) {
       >
         {!wide && current && <View style={{ position: "absolute", top: -1, width: "44%", height: 3, backgroundColor: colors.ink, borderBottomLeftRadius: 3, borderBottomRightRadius: 3 }} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <T weight="medium" color={current ? colors.ink : colors.inkSoft}>
+          <T weight="medium" color={current ? colors.ink : wide && cover ? onCover : colors.inkSoft}>
             {place.name}
           </T>
           {count > 0 && (
-            <View style={{ minWidth: 20, paddingHorizontal: 5, borderRadius: 16, backgroundColor: colors.ink, alignItems: "center" }}>
-              <T style={{ fontSize: 12, lineHeight: 20 }} color={colors.paper}>
+            <View style={{ minWidth: 20, paddingHorizontal: 5, borderRadius: 16, backgroundColor: wide && cover && !current ? onCover : colors.ink, alignItems: "center" }}>
+              <T style={{ fontSize: 12, lineHeight: 20 }} color={wide && cover && !current ? cover : colors.paper}>
                 {count}
               </T>
             </View>
@@ -112,10 +118,13 @@ export function Shell({ children }: { children: ReactNode }) {
   });
 
   return (
-    <View style={{ flex: 1, flexDirection: wide ? "row" : "column", backgroundColor: colors.paper }}>
+    <View style={{ flex: 1, flexDirection: wide ? "row" : "column", backgroundColor: wide && cover ? cover : colors.paper }}>
       {wide && (
-        <View accessibilityRole={Platform.OS === "web" ? ("navigation" as never) : undefined} style={{ width: space.railWidth, paddingVertical: 32, paddingHorizontal: 20, gap: 2, borderRightWidth: 1, borderColor: colors.line }}>
-          <T weight="bold" style={{ fontSize: size.lead, letterSpacing: -0.2, marginBottom: 28, paddingLeft: 12 }}>
+        <View
+          accessibilityRole={Platform.OS === "web" ? ("navigation" as never) : undefined}
+          style={{ width: space.railWidth, paddingVertical: 32, paddingHorizontal: 20, gap: 2, borderRightWidth: cover ? 0 : 1, borderColor: colors.line }}
+        >
+          <T weight="bold" color={cover ? onCover : colors.ink} style={{ fontSize: size.lead, letterSpacing: -0.2, marginBottom: 28, paddingLeft: 12 }}>
             Second Self
           </T>
           {links}
@@ -123,6 +132,7 @@ export function Shell({ children }: { children: ReactNode }) {
       )}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         {children}
+        {!wide && cover && <View testID="cover" pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height: insets.top + COVER_BAND, backgroundColor: cover }} />}
       </KeyboardAvoidingView>
       {!wide && (
         <View
@@ -153,11 +163,13 @@ export function Screen({ children, contentContainerStyle, scrollRef, ...rest }: 
   const wide = useWide();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
+  // On a wide screen a skin's page lies on its cover; on a phone the cover is a band across the top.
+  const onCover = wide && !!colors.cover;
   return (
     <ScrollView
       ref={scrollRef}
       keyboardShouldPersistTaps="handled"
-      style={{ flex: 1, backgroundColor: colors.paper }}
+      style={{ flex: 1, backgroundColor: onCover ? colors.cover : colors.paper }}
       {...rest}
       contentContainerStyle={[
         {
@@ -165,10 +177,11 @@ export function Screen({ children, contentContainerStyle, scrollRef, ...rest }: 
           width: "100%",
           maxWidth: space.column + (wide ? 96 : 0),
           alignSelf: wide ? "flex-start" : "center",
-          paddingTop: (wide ? 40 : 20) + insets.top,
+          paddingTop: (wide ? 40 : 20) + insets.top + (!wide && colors.cover ? COVER_BAND : 0),
           paddingHorizontal: wide ? 48 : space.gutter,
           paddingBottom: wide ? 64 : 32,
         },
+        onCover && { backgroundColor: colors.paper, marginVertical: 24, marginLeft: 8, borderRadius: 4 },
         contentContainerStyle,
       ]}
     >
@@ -178,8 +191,9 @@ export function Screen({ children, contentContainerStyle, scrollRef, ...rest }: 
 }
 
 export function ScreenTitle({ children }: { children: string }) {
+  const theme = useTheme();
   return (
-    <T accessibilityRole="header" weight="bold" style={{ fontSize: size.h1, lineHeight: 36, letterSpacing: -0.64, fontFamily: fonts.bold, marginBottom: 10 }}>
+    <T accessibilityRole="header" weight="bold" style={[displayType(theme, { fontSize: size.h1, lineHeight: 36, letterSpacing: -0.64 }), { marginBottom: 10 }]}>
       {children}
     </T>
   );

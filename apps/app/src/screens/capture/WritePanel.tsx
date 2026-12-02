@@ -2,15 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { TextInput, type TextInputKeyPressEvent } from "react-native";
 import { enqueue, newId } from "../../lib/outbox";
 import { getItem, removeItem, setItem } from "../../lib/storage";
-import { fonts, size, space, useTheme } from "../../theme";
+import { readingType, space, useTheme } from "../../theme";
 import { CheckGlyph, Key } from "../../ui/Key";
+import { MARGIN_INDENT, MARGIN_RULE, Paper } from "../../ui/Paper";
 import { Hint, KeyArea, Stage, type PanelProps } from "./parts";
 
 const DRAFT = "draft";
+/** Space above the first line, which the paper's rules count from. */
+const PAD = 4;
 
 export function WritePanel({ date, ways }: PanelProps) {
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   const [text, setText] = useState("");
+  const [scrolled, setScrolled] = useState(0);
+  const type = readingType(theme);
+  // The margin rule sits a little inside the screen's gutter; the text starts past it.
+  const ruleX = space.gutter + 6;
   const loaded = useRef(false);
 
   // What you were writing is still here after the app is closed and reopened.
@@ -37,30 +45,32 @@ export function WritePanel({ date, ways }: PanelProps) {
   return (
     <>
       <Stage>
-        <TextInput
-          accessibilityLabel="Your entry"
-          placeholder="Start writing"
-          placeholderTextColor={colors.inkSoft}
-          multiline
-          autoFocus
-          textAlignVertical="top"
-          value={text}
-          onChangeText={setText}
-          onKeyPress={(event: TextInputKeyPressEvent) => {
-            const native = event.nativeEvent as { key: string; metaKey?: boolean; ctrlKey?: boolean };
-            if (native.key === "Enter" && (native.metaKey || native.ctrlKey)) void save();
-          }}
-          style={{
-            flex: 1,
-            minHeight: 192,
-            paddingVertical: 4,
-            paddingHorizontal: space.gutter,
-            color: colors.ink,
-            fontFamily: fonts.reading,
-            fontSize: size.lead,
-            lineHeight: Math.round(size.lead * 1.6),
-          }}
-        />
+        <Paper lineHeight={type.lineHeight} top={PAD} scrolled={scrolled} ruleX={ruleX} indent={false} style={{ flex: 1, minHeight: 192 }}>
+          <TextInput
+            accessibilityLabel="Your entry"
+            placeholder="Start writing"
+            placeholderTextColor={colors.inkSoft}
+            multiline
+            autoFocus
+            textAlignVertical="top"
+            value={text}
+            onChangeText={setText}
+            onScroll={(event) => setScrolled(event.nativeEvent.contentOffset.y)}
+            onKeyPress={(event: TextInputKeyPressEvent) => {
+              const native = event.nativeEvent as { key: string; metaKey?: boolean; ctrlKey?: boolean };
+              if (native.key === "Enter" && (native.metaKey || native.ctrlKey)) void save();
+            }}
+            style={{
+              flex: 1,
+              minHeight: 192,
+              paddingVertical: PAD,
+              paddingHorizontal: space.gutter,
+              paddingLeft: theme.paper === "margin" ? ruleX + MARGIN_INDENT - MARGIN_RULE : space.gutter,
+              color: colors.ink,
+              ...type,
+            }}
+          />
+        </Paper>
       </Stage>
       {ways}
       <KeyArea>
