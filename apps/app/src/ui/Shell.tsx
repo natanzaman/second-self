@@ -1,9 +1,11 @@
 import { usePathname, useRouter } from "expo-router";
 import { useCallback, useEffect, type ComponentRef, type ReactNode, type Ref } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, useWindowDimensions, View, type ScrollViewProps } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { refreshInboxCount, useInboxCount } from "../lib/inbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
+import { statusBarStyle } from "../looks";
 import { displayType, size, space, useTheme } from "../theme";
 import { T } from "./Text";
 
@@ -59,7 +61,8 @@ export function useGo(): (place: Place) => void {
 
 /** The frame around every signed-in screen: tabs along the bottom on a phone, a rail on a wide screen. */
 export function Shell({ children }: { children: ReactNode }) {
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   // A journal skin's cover: around the page on a wide screen, a band across the top on a phone.
   const cover = colors.cover;
   const onCover = colors.onCover ?? colors.ink;
@@ -122,6 +125,8 @@ export function Shell({ children }: { children: ReactNode }) {
       {wide && (
         <View
           accessibilityRole={Platform.OS === "web" ? ("navigation" as never) : undefined}
+          // Marks the rail as lying on a skin's cover, so the browser draws the focus ring in the cover's text colour (index.html).
+          {...(Platform.OS === "web" && cover ? ({ dataSet: { cover: "true" } } as object) : null)}
           style={{ width: space.railWidth, paddingVertical: 32, paddingHorizontal: 20, gap: 2, borderRightWidth: cover ? 0 : 1, borderColor: colors.line }}
         >
           <T weight="bold" color={cover ? onCover : colors.ink} style={{ fontSize: size.lead, letterSpacing: -0.2, marginBottom: 28, paddingLeft: 12 }}>
@@ -132,7 +137,13 @@ export function Shell({ children }: { children: ReactNode }) {
       )}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         {children}
-        {!wide && cover && <View testID="cover" pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height: insets.top + COVER_BAND, backgroundColor: cover }} />}
+        {!wide && cover && (
+          <>
+            <View testID="cover" pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height: insets.top + COVER_BAND, backgroundColor: cover }} />
+            {/* The band lies behind the status bar here, so its text follows the cover (the root layout's follows the paper). */}
+            <StatusBar style={statusBarStyle(theme, true)} />
+          </>
+        )}
       </KeyboardAvoidingView>
       {!wide && (
         <View

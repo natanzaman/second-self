@@ -261,7 +261,7 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
       {input.media_url && <InputMedia input={input} registerPlayer={registerPlayer} />}
 
       {input.status === "failed" && (
-        <T variant="small" weight="semibold" color={colors.record}>
+        <T variant="small" weight="semibold" color={colors.alert}>
           {input.status_detail}
         </T>
       )}
@@ -578,7 +578,7 @@ function markUncertain(text: string, offset: number, flagged: Uncertain[]): Reac
 }
 
 function Versions({ inputId, current }: { inputId: number; current: Transcript }) {
-  const { colors } = useTheme();
+  const { colors, readingScale } = useTheme();
   const [versions, setVersions] = useState<Transcript[] | null>(null);
   const names = { typed: "As you typed it", machine: "Machine reading", user: "Your correction" };
 
@@ -600,7 +600,7 @@ function Versions({ inputId, current }: { inputId: number; current: Transcript }
               <T variant="small" soft>
                 {names[version.source]}, {new Date(version.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
               </T>
-              <T variant="readingSmall" selectable style={{ fontSize: 16, lineHeight: 26 }}>
+              <T variant="readingSmall" selectable style={{ fontSize: Math.round(16 * readingScale), lineHeight: Math.round(26 * readingScale) }}>
                 {version.text}
               </T>
             </View>
@@ -726,7 +726,7 @@ function Runs({ entryId, refreshKey }: { entryId: number; refreshKey: string }) 
         <View key={run.id} testID="run" style={{ paddingVertical: 12, marginTop: 12, borderTopWidth: 1, borderStyle: "dashed", borderColor: colors.line }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 16 }}>
             <T weight="bold">{names[run.pass] ?? run.pass}</T>
-            <T variant="small" soft={run.status !== "failed"} color={run.status === "failed" ? colors.record : undefined}>
+            <T variant="small" soft={run.status !== "failed"} color={run.status === "failed" ? colors.alert : undefined}>
               {outcomes[run.status]}
             </T>
           </View>
@@ -738,7 +738,7 @@ function Runs({ entryId, refreshKey }: { entryId: number; refreshKey: string }) 
             {run.trigger === "rerun" ? ", after a re-run" : run.trigger === "addition" ? ", after an addition" : run.trigger === "correction" ? ", after a correction" : ""}
           </T>
           {run.error && (
-            <T variant="small" weight="semibold" color={colors.record}>
+            <T variant="small" weight="semibold" color={colors.alert}>
               {run.error}
             </T>
           )}

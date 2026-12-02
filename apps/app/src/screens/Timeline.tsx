@@ -204,7 +204,7 @@ function EntryRow({ entry, onOpen }: { entry: Entry; onOpen(): void }) {
         )}
         {status?.tone === "working" && <Working text={status.text} small />}
         {status?.tone === "failed" && (
-          <T variant="small" weight="semibold" color={colors.record}>
+          <T variant="small" weight="semibold" color={colors.alert}>
             {status.text}
           </T>
         )}

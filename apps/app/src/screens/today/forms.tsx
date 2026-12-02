@@ -41,7 +41,7 @@ function Problem({ text }: { text: string | null }) {
   const { colors } = useTheme();
   if (!text) return null;
   return (
-    <T variant="small" weight="semibold" color={colors.record} accessibilityRole="alert">
+    <T variant="small" weight="semibold" color={colors.alert} accessibilityRole="alert">
       {text}
     </T>
   );

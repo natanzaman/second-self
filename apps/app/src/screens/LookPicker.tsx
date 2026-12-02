@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pressable, useColorScheme, View } from "react-native";
+import { Platform, Pressable, useColorScheme, View } from "react-native";
 import { loadFonts } from "../lookFonts";
 import { LOOKS, originalDark, originalLight, type Look } from "../looks";
 import { displayType, useLooks, useTheme } from "../theme";
@@ -66,6 +66,16 @@ function Choice({ look, selected, loading, wide, onPress }: { look: Look; select
       aria-checked={selected}
       testID={`look-${look.id}`}
       onPress={onPress}
+      // In the browser Enter presses any pressable, but Space only a button: a radio takes Space too.
+      {...(Platform.OS === "web"
+        ? ({
+            onKeyDown: (event: { key: string; preventDefault(): void }) => {
+              if (event.key !== " " && event.key !== "Spacebar") return;
+              event.preventDefault();
+              onPress();
+            },
+          } as object)
+        : null)}
       style={({ pressed }) => ({
         width: wide ? "48.5%" : "100%",
         minHeight: 44,

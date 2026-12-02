@@ -59,10 +59,17 @@ and big titles go through `displayType()`.
 
 To add a look: add its object to `src/looks.ts` and to `LOOKS`, put any new
 font files in `src/lookFonts.ts` (installed with `npx expo install
-@expo-google-fonts/<family>`, one import per weight), and check its colour pairs
-for contrast (ink and soft ink on both papers 4.5:1, button text on the accent
-4.5:1, marker text on the marker 4.5:1, recording red on the paper 3:1).
-`e2e/looks.cjs` drives the picker.
+@expo-google-fonts/<family>`, one import per weight), then run
+`node apps/app/e2e/looks-data.cjs` (looks.cjs also runs it first). It checks,
+for every look: ink, soft ink, `ok` and `alert` on both papers 4.5:1; button
+text on the accent 4.5:1; marker text on the marker 4.5:1; recording red on the
+paper 3:1; ink against `line` 3:1 (a focused field turns its border to ink);
+the accent is neither the marker nor the recording red; on a skin, text and the
+focus ring on the cover; the status bar's text on the cover band; and that the
+phone's splash is the default look's paper. `alert` (error text) is derived
+from `record`, darkened or lightened until it reads; `record` itself is kept for
+the record key, its dot and the pen while recording. `e2e/looks.cjs` drives the
+picker in a browser.
 
 The choice is kept on the device (`lib/storage`), so a phone and a browser
 each have their own; a device with none starts on Afterhours. Only the active

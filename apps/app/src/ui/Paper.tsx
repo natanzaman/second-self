@@ -31,30 +31,31 @@ interface Props {
 export function Paper({ children, lineHeight, top = 0, scrolled = 0, ruleX = MARGIN_RULE, indent = true, style }: Props) {
   const { paper, colors } = useTheme();
   const id = `paper${useId().replace(/[^A-Za-z0-9]/g, "")}`;
-  if (paper === "plain") return <View style={style}>{children}</View>;
-
   // Each rule sits on the bottom of its line box, just under the descenders.
   const offset = (((top - scrolled) % lineHeight) + lineHeight) % lineHeight;
   const dot = lineHeight / 2;
+  // The same wrapper whatever the paper, so switching looks never rebuilds the text inside (a focused box keeps its focus).
   return (
     <View style={[style, paper === "margin" && indent && { paddingLeft: MARGIN_INDENT }]}>
-      <View pointerEvents="none" style={StyleSheet.absoluteFill} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Svg width="100%" height="100%">
-          <Defs>
-            {paper === "dots" ? (
-              <Pattern id={id} patternUnits="userSpaceOnUse" x={0} y={offset} width={dot} height={dot}>
-                <Circle cx={dot / 2} cy={dot - 1} r={1.15} fill={colors.line} />
-              </Pattern>
-            ) : (
-              <Pattern id={id} patternUnits="userSpaceOnUse" x={0} y={offset} width={8} height={lineHeight}>
-                <Line x1={0} y1={lineHeight - 0.5} x2={8} y2={lineHeight - 0.5} stroke={colors.line} strokeWidth={1} />
-              </Pattern>
+      {paper !== "plain" && (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Svg width="100%" height="100%">
+            <Defs>
+              {paper === "dots" ? (
+                <Pattern id={id} patternUnits="userSpaceOnUse" x={0} y={offset} width={dot} height={dot}>
+                  <Circle cx={dot / 2} cy={dot - 1} r={1.15} fill={colors.line} />
+                </Pattern>
+              ) : (
+                <Pattern id={id} patternUnits="userSpaceOnUse" x={0} y={offset} width={8} height={lineHeight}>
+                  <Line x1={0} y1={lineHeight - 0.5} x2={8} y2={lineHeight - 0.5} stroke={colors.line} strokeWidth={1} />
+                </Pattern>
             )}
           </Defs>
           <Rect x={0} y={0} width="100%" height="100%" fill={`url(#${id})`} />
           {paper === "margin" && <Line x1={ruleX} y1={0} x2={ruleX} y2="100%" stroke={colors.line} strokeWidth={1.5} />}
         </Svg>
       </View>
+      )}
       {children}
     </View>
   );

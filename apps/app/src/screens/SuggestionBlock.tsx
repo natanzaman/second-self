@@ -20,10 +20,10 @@ export function failureText(error: unknown): string {
 
 /** The words a suggestion, task or item came from, set as a quotation. */
 export function Quote({ children }: { children: string }) {
-  const { colors } = useTheme();
+  const { colors, readingScale } = useTheme();
   return (
     <View style={{ borderLeftWidth: 2, borderColor: colors.line, paddingLeft: 12 }}>
-      <T variant="readingSmall" soft testID="quote" style={{ fontSize: 16, lineHeight: 25 }}>
+      <T variant="readingSmall" soft testID="quote" style={{ fontSize: Math.round(16 * readingScale), lineHeight: Math.round(25 * readingScale) }}>
         {children}
       </T>
     </View>
@@ -158,7 +158,7 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
       )}
 
       {problem && (
-        <T variant="small" weight="semibold" color={colors.record} accessibilityRole="alert">
+        <T variant="small" weight="semibold" color={colors.alert} accessibilityRole="alert">
           {problem}
         </T>
       )}

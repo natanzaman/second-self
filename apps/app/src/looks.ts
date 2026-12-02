@@ -13,8 +13,10 @@ export interface Colors {
   ink: string;
   inkSoft: string;
   line: string;
-  /** Recording, and nothing else. */
+  /** Recording, and nothing else: the record key, its dot, the pen while recording. */
   record: string;
+  /** Error and alert text: the recording hue made dark (or light) enough to read as text on both papers. */
+  alert: string;
   /** An unsure word or a search hit, and nothing else. */
   marker: string;
   markerInk: string;
@@ -113,13 +115,53 @@ export function shade(hex: string, amount: number): string {
     .join("")}`;
 }
 
+/** A #rrggbb colour mixed toward white by `amount` (0..1). */
+export function tint(hex: string, amount: number): string {
+  return `#${[1, 3, 5]
+    .map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) + (255 - parseInt(hex.slice(i, i + 2), 16)) * amount))
+    .map((v) => v.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+/**
+ * A colour for text in `hex`'s hue that reads at 4.5:1 on each surface: the
+ * colour itself when it already does, else the least darkened (on a light look)
+ * or lightened (on a dark one) step that does.
+ */
+export function readableText(hex: string, surfaces: string[], dark: boolean): string {
+  for (let step = 0; step <= 100; step += 1) {
+    const candidate = dark ? tint(hex, step / 100) : shade(hex, step / 100);
+    if (surfaces.every((surface) => contrast(candidate, surface) >= 4.5)) return candidate;
+  }
+  return dark ? "#ffffff" : "#000000";
+}
+
+/**
+ * The keyboard focus ring's colour: ink on the page, and on a skin's cover
+ * (the rail of a wide screen) the colour drawn on the cover, since ink on a dark
+ * cover would not show.
+ */
+export function focusRing(look: Look, onCover: boolean): string {
+  return onCover && look.colors.onCover ? look.colors.onCover : look.colors.ink;
+}
+
+/**
+ * The phone status bar's text: light or dark to suit what lies behind it,
+ * which is the paper, or a skin's cover where the cover band is drawn.
+ */
+export function statusBarStyle(look: Look, coverBand: boolean): "light" | "dark" {
+  const cover = coverBand ? look.colors.cover : undefined;
+  if (cover) return contrast("#ffffff", cover) >= contrast("#000000", cover) ? "light" : "dark";
+  return look.dark ? "light" : "dark";
+}
+
 /** WCAG contrast ratio of two #rrggbb colours. */
 export function contrast(a: string, b: string): number {
   const [x, y] = [luminance(a), luminance(b)];
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-type Palette = Omit<Colors, "navBackdrop" | "keyShadow" | "trace" | "onCover"> & { trace?: string };
+type Palette = Omit<Colors, "navBackdrop" | "keyShadow" | "trace" | "onCover" | "alert"> & { trace?: string };
 
 function palette(dark: boolean, p: Palette): Colors {
   return {
@@ -127,6 +169,7 @@ function palette(dark: boolean, p: Palette): Colors {
     navBackdrop: rgba(p.paper, 0.94),
     keyShadow: dark ? "rgba(0, 0, 0, 0.55)" : "rgba(20, 16, 24, 0.3)",
     trace: p.trace ?? p.ink,
+    alert: readableText(p.record, [p.paper, p.paperRaised], dark),
     onCover: p.cover ? (contrast(p.ink, p.cover) >= contrast(p.paper, p.cover) ? p.ink : p.paper) : undefined,
   };
 }
@@ -172,9 +215,11 @@ export const originalLight: Look = {
     inkSoft: "#55608a",
     line: "#d3d8e6",
     record: "#e8452c",
+    alert: readableText("#e8452c", ["#edeff4", "#f8f9fc"], false),
     marker: "#ffe066",
     markerInk: "#1a2142",
-    ok: "#2c7a68",
+    // #2c7a68 before looks; a step darker to read at 4.5:1 as small text.
+    ok: "#2c7967",
     navBackdrop: "rgba(237, 239, 244, 0.94)",
     keyShadow: "rgba(26, 33, 66, 0.35)",
     accent: "#1a2142",
@@ -193,6 +238,7 @@ export const originalDark: Look = {
     inkSoft: "#9aa3c7",
     line: "#2a3157",
     record: "#ff5a3d",
+    alert: readableText("#ff5a3d", ["#10142a", "#181d38"], true),
     marker: "#ffe066",
     markerInk: "#10142a",
     ok: "#5cc2a8",
@@ -249,7 +295,8 @@ const mirror: Look = {
     record: "#E8452C",
     marker: "#FFE066",
     markerInk: "#15121F",
-    ok: "#2C7A68",
+    // #2C7A68 in the design; darkened to read at 4.5:1 as small text.
+    ok: "#2B7665",
     accent: "#4B1FE0",
     onAccent: "#FFFFFF",
   }),
@@ -272,7 +319,8 @@ const frontpage: Look = {
     paperRaised: "#F2F2F2",
     ink: "#0B0B0B",
     inkSoft: "#595959",
-    line: "#0B0B0B",
+    // A hard grey rule rather than ink, so a focused field (ink) differs from an unfocused one.
+    line: "#BDBDBD",
     record: "#E4002B",
     marker: "#FFE600",
     markerInk: "#0B0B0B",
@@ -304,7 +352,8 @@ const pocket: Look = {
     record: "#E5491A",
     marker: "#FFD60A",
     markerInk: "#1B1B1A",
-    ok: "#2C7A4B",
+    // #2C7A4B in the design; darkened to read at 4.5:1 as small text.
+    ok: "#297146",
     accent: "#1B1B1A",
     onAccent: "#F3F2EE",
   }),
@@ -332,7 +381,8 @@ const sunset: Look = {
     marker: "#F2B33D",
     markerInk: "#2B1810",
     ok: "#5CC2A8",
-    accent: "#F2B33D",
+    // Cream, not the marker's amber: the marker means only an unsure word.
+    accent: "#F7E7C6",
     onAccent: "#2B1810",
   }),
   fonts: { ...ui("DMSans"), display: "Fraunces_800ExtraBold", timer: "Fraunces_800ExtraBold", ...literata },
@@ -385,7 +435,8 @@ const lipstick: Look = {
     record: "#E3122D",
     marker: "#FFE066",
     markerInk: "#3A0B1E",
-    ok: "#2C7A68",
+    // #2C7A68 in the design; darkened to read at 4.5:1 as small text.
+    ok: "#297161",
     accent: "#3A0B1E",
     onAccent: "#F7DDE0",
     trace: "#E3122D",

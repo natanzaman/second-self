@@ -355,7 +355,7 @@ function MergeEntity({ entity, onMerged, onCancel }: { entity: Entity; onMerged(
         </>
       )}
       {problem && (
-        <T variant="small" weight="semibold" color={colors.record} accessibilityRole="alert">
+        <T variant="small" weight="semibold" color={colors.alert} accessibilityRole="alert">
           {problem}
         </T>
       )}

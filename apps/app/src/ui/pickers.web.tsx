@@ -11,8 +11,9 @@ function useInputStyle(focused: boolean): CSSProperties {
   const { colors, dark, fonts, radius } = useTheme();
   return {
     minHeight: 46,
-    padding: "10px 14px",
-    border: `1.5px solid ${focused ? colors.ink : colors.line}`,
+    // Focus shows as a heavier border in ink, whatever the look's line colour.
+    padding: focused ? "9px 13px" : "10px 14px",
+    border: `${focused ? 2.5 : 1.5}px solid ${focused ? colors.ink : colors.line}`,
     borderRadius: Math.min(radius.card, 23),
     backgroundColor: colors.paperRaised,
     color: colors.ink,

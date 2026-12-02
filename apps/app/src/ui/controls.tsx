@@ -96,9 +96,10 @@ export function Field({ label, hint, inputStyle, ...rest }: FieldProps) {
         style={[
           {
             minHeight: 46,
-            paddingVertical: 10,
-            paddingHorizontal: 14,
-            borderWidth: 1.5,
+            // Focus shows as a heavier border in ink, whatever the look's line colour; the padding gives back the extra width so nothing shifts.
+            paddingVertical: focused ? 9 : 10,
+            paddingHorizontal: focused ? 13 : 14,
+            borderWidth: focused ? 2.5 : 1.5,
             borderColor: focused ? colors.ink : colors.line,
             borderRadius: Math.min(radius.card, 23),
             backgroundColor: colors.paperRaised,
@@ -168,7 +169,7 @@ export function Notice({ children, problem, style }: { children: ReactNode; prob
           borderRadius: Math.min(radius.card, 18),
           backgroundColor: colors.paperRaised,
           borderWidth: 1.5,
-          borderColor: problem ? colors.record : colors.line,
+          borderColor: problem ? colors.alert : colors.line,
         },
         style,
       ]}

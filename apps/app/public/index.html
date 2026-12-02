@@ -53,6 +53,10 @@
         outline-offset: 3px;
         border-radius: 4px;
       }
+      /* On a journal skin's cover (the rail of a wide screen) the ring takes the cover's own text colour. */
+      [data-cover] :focus-visible {
+        outline-color: var(--ring-on-cover, var(--ink)) !important;
+      }
       input:focus-visible,
       textarea:focus-visible {
         outline: none !important;

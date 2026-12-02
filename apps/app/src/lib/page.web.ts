@@ -1,4 +1,4 @@
-import type { Look } from "../looks";
+import { focusRing, type Look } from "../looks";
 
 /**
  * Puts the look's colours on the page behind the app and on the browser's own
@@ -10,6 +10,8 @@ export function showPage(look: Look): void {
   const root = document.documentElement;
   root.style.setProperty("--paper", look.colors.paper);
   root.style.setProperty("--ink", look.colors.ink);
+  // The focus ring on a skin's cover (the wide screen's rail), where ink would not show.
+  root.style.setProperty("--ring-on-cover", focusRing(look, true));
   root.style.colorScheme = look.dark ? "dark" : "light";
   document.body.style.background = look.colors.paper;
   // Both metas (the page's light and dark ones) take the same colour: the look decides, not the system.

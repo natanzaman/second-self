@@ -9,6 +9,7 @@ import { prepareNotifications, syncLocalReminders, useNotificationTaps } from ".
 import { registerServiceWorker } from "../lib/serviceWorker";
 import { NotConfigured, SetUp, SignIn } from "../screens/Auth";
 import { SessionProvider, useSession } from "../session";
+import { statusBarStyle } from "../looks";
 import { ThemeProvider, useLooks, useTheme } from "../theme";
 import { Shell, useWide } from "../ui/Shell";
 
@@ -30,13 +31,13 @@ function Root() {
   // The fonts ship inside the app, so the journal reads the same with no
   // connection. Only the chosen look's are loaded; the splash stays until they are.
   const { ready: fontsReady } = useLooks();
-  const { colors, dark } = useTheme();
-  // A skin's cover lies behind the status bar, so the bar's text follows the cover.
-  const light = colors.cover ? colors.onCover === colors.paper : dark;
+  const theme = useTheme();
+  const { colors } = theme;
 
   return (
     <>
-      <StatusBar style={light ? "light" : "dark"} />
+      {/* The paper is behind the bar here; the Shell takes over where it draws a skin's cover band. */}
+      <StatusBar style={statusBarStyle(theme, false)} />
       <View style={{ flex: 1, backgroundColor: colors.paper }}>
         {apiConfigured ? (
           <SessionProvider>
