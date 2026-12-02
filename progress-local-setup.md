@@ -323,3 +323,41 @@ Not verified: no live call with the new names; Natan's Mac shell not tried.
 - Natan created the Blueprint himself and entered every value in Render's dashboard. Service second-self (srv-dc79kmmtlv9c73dpu09g), https://second-self-g6wk.onrender.com, first deploy of 023a965 live at 10:01Z. Pre-deploy migrate applied 001–006 (pgvector extension created without the manual fallback). Server listening on 10000, health check /up passing (seen in Render's logs through the connector).
 - apps/app/eas.json: preview and production EXPO_PUBLIC_API_URL set to that address; development still points at the Mac. HANDOFF.md updated.
 - Not verified: a request from outside (this cloud session's proxy refuses onrender.com), account setup, an entry going through the pipeline on Render, ffmpeg in the real image.
+
+## 2026-12-02: Switchable looks (themes and journal skins)
+
+What: twelve looks in the app, picked under Settings, Look. Original (the old
+look, following the system light/dark setting), seven directions (Afterhours,
+Mirror, Front Page, Pocket, Sunset Club, Conservatory, Lipstick) and four
+journal skins (Black Notebook, Field Book, Leather Diary, Composition Book).
+Each sets colours, fonts, corner radii, a record-key style, a paper pattern
+behind reading text (ruled, dots, margin) and, for skins, a cover colour. The
+choice is kept per device (`look` in lib/storage); a device with none starts on
+Afterhours. Only the active look's fonts load. Defined in apps/app/src/looks.ts
+and lookFonts.ts; see "Looks" in apps/app/README.md.
+
+Why: Natan asked for the design concepts on the canvas
+https://claude.ai/artifact/WJwGWXMe3TjhEesPj28cfU to be kept as looks he can
+switch between whenever he wants. Presentation only: no server or data change.
+
+How: implemented by an Opus subagent (medium) in its own worktree (4172d7d);
+reviewed by a fresh Opus high from a written brief and the diff (10 findings:
+Sunset's buttons in the marker colour, a web scroll error in the write box,
+status bar on light skins without a cover band, Front Page focus, rail focus
+ring on covers, small-text contrast for ok and error text, phone splash colour,
+remount on switching, and smaller ones). All fixed test-first in 37fd3b6 except
+one that did not reproduce in Chromium (48px scroll on wide skins), which keeps
+a test. New `colors.alert` carries error text; `record` stays for recording only.
+Original light's `ok` moved from #2c7a68 to #2c7967 for contrast.
+
+Checks run on this branch (claude/project-thread-gb6w9z): npm run typecheck 0;
+TEST_DATABASE_URL=postgres:///second_self_looks_test npm test 0 (370 tests);
+npm run build 0; e2e looks.cjs 0 (52 checks, includes looks-data.cjs colour
+checks), smoke.cjs 0, settings.cjs with AI_LLM_EXTRACT=openai:gpt-5.4-mini 0.
+
+Not verified: anything native (no simulator): fonts on a phone, the glow and
+raised keys, status bar over a cover, paper lines aligning on iOS (iOS places
+text lower in a line than a browser), the 48px scroll on a phone. The phone app
+now bundles about 63 font files. A browser set to a non-default look paints
+Afterhours colours until the app starts. Not merged to main: this session may
+only push its own branch.
