@@ -323,3 +323,11 @@ Not verified: no live call with the new names; Natan's Mac shell not tried.
 - Natan created the Blueprint himself and entered every value in Render's dashboard. Service second-self (srv-dc79kmmtlv9c73dpu09g), https://second-self-g6wk.onrender.com, first deploy of 023a965 live at 10:01Z. Pre-deploy migrate applied 001–006 (pgvector extension created without the manual fallback). Server listening on 10000, health check /up passing (seen in Render's logs through the connector).
 - apps/app/eas.json: preview and production EXPO_PUBLIC_API_URL set to that address; development still points at the Mac. HANDOFF.md updated.
 - Not verified: a request from outside (this cloud session's proxy refuses onrender.com), account setup, an entry going through the pipeline on Render, ffmpeg in the real image.
+
+## 2026-12-02: Full review; sign-in bypass found and fixed (not yet on main or Render)
+- Found in review: the sign-in and CSRF checks in apps/api/src/http/auth.ts ran only when the raw address started with /api/. The router decodes percent-encoding before matching, so /%61pi/export reached the export route with no session and no CSRF token. Every API route was open this way, reads and writes. Shown on a throwaway database with no session: /%61pi/entries, /status, /search 200; /%61pi/export returned the zip.
+- Fix (83eae38): the check goes by the matched route's pattern (request.routeOptions.url) and also still refuses any address spelled under /api/. Three tests in apps/api/test/auth.test.ts, the first two seen failing before the fix. Written by the reviewing session itself, not an Opus subagent (a two-line change already diagnosed); an Opus high review in a fresh context, given a brief and the diff, found no remaining way past and asked for the extra cases, which were added.
+- Checks: npm test 373 passed, typecheck clean, build clean.
+- Pushed to claude/project-thread-yccdn6 only (this session may not push to main). Natan merges and deploys by hand.
+- Not verified: the bypass on Render itself from outside (this session's proxy refuses onrender.com; his Chrome is signed in). Render's journal had 0 entries at the time of the check.
+- This container had no pgvector and no Postgres role on start (the cloud setup script had not run): apt-get update, postgresql-16-pgvector, CREATE ROLE root by hand.
