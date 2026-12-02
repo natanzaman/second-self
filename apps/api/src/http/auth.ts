@@ -72,7 +72,13 @@ export function registerAuth(app: FastifyInstance): void {
   // Runs once the body is parsed, since an account route's exemption depends on it.
   app.addHook("preHandler", async (request) => {
     const route = request.routeOptions.config;
-    if (!request.url.startsWith("/api/")) return;
+    // Which route this is comes from the router, never from how the address was
+    // spelled: the router decodes percent-encoding before it matches, so
+    // "/%61pi/entries" is the entries route too. The spelling still counts as
+    // well, so an address under /api/ that matched no API route (the static
+    // file route, or none at all) is refused like one that did.
+    const pattern = request.routeOptions.url;
+    if (!pattern?.startsWith("/api/") && !request.url.startsWith("/api/")) return;
 
     const changes = !["GET", "HEAD", "OPTIONS"].includes(request.method);
     if (changes && !route.tokenSigned && !bearer(request) && !(route.account && wantsTokenSession(request))) verifyCsrf(request);
