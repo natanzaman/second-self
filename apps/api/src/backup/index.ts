@@ -36,6 +36,17 @@ export { restoreBackup } from "./restore";
 
 export const BACKUP_JOB = "backup.nightly";
 
+/**
+ * A run stops itself after this long: an hour inside the job's expiry
+ * (expireInSeconds in src/pipeline/queue.ts), so it ends before the queue
+ * hands the job to a retry. A run still marked running after this (and a
+ * little more) died without saying so, and the status says it stopped.
+ */
+export const BACKUP_DEADLINE_MS = 11 * 60 * 60 * 1000;
+const STALE_RUN_MS = BACKUP_DEADLINE_MS + 10 * 60 * 1000;
+/** How long pg_dump waits for a table another session holds before it gives up. */
+const LOCK_WAIT_MS = 5 * 60 * 1000;
+
 /** One run at a time, whatever starts it. */
 const LOCK = 727275;
 const PAGE = 100;
@@ -80,16 +91,36 @@ function dumpTime(key: string): number | null {
  * job queue retries it; what was already uploaded stays recorded, and the
  * retry carries on from there.
  */
-export async function runBackup(options: { bucket?: BackupBucket; now?: Date } = {}): Promise<BackupResult | null> {
+export async function runBackup(
+  options: {
+    bucket?: BackupBucket;
+    now?: Date;
+    /** The job's own signal: aborted when the queue gives up on it. */
+    signal?: AbortSignal;
+    deadlineMs?: number;
+    lockWaitMs?: number;
+  } = {},
+): Promise<BackupResult | null> {
   const settings = config().backup;
   if (!settings) return null;
   const bucket = options.bucket ?? new S3BackupBucket(settings);
+  // One signal stops the run, whichever comes first: the lock's connection
+  // lost, the job queue giving up on the job, or the run's own deadline.
+  const stop = new AbortController();
+  const stopWith = (message: string) => () => stop.abort(new PlainError(message));
+  const onJobStop = stopWith("The backup was stopped by the job queue.");
+  if (options.signal?.aborted) onJobStop();
+  options.signal?.addEventListener("abort", onJobStop, { once: true });
+  const deadline = setTimeout(stopWith("The backup ran past its time limit and stopped."), options.deadlineMs ?? BACKUP_DEADLINE_MS);
   // The same care as the pipeline's entry lock (withEntryLock in src/pipeline/chain.ts):
   // a checked-out client with no listener takes the whole process down when its
   // connection drops, and the lock goes with that connection, so the run stops.
   const lock = await getPool().connect();
-  const lost = new AbortController();
-  const onError = () => lost.abort(new PlainError("The backup lost its database connection and stopped."));
+  let lost = false;
+  const onError = () => {
+    lost = true;
+    stopWith("The backup lost its database connection and stopped.")();
+  };
   lock.on("error", onError);
   let held = false;
   try {
@@ -98,9 +129,11 @@ export async function runBackup(options: { bucket?: BackupBucket; now?: Date } =
       console.info("backup: another run is under way; this one stops");
       return null;
     }
-    return await run(settings, bucket, options.now ?? new Date(), lost.signal);
+    return await run(settings, bucket, options.now ?? new Date(), stop.signal, options.lockWaitMs ?? LOCK_WAIT_MS);
   } finally {
-    let healthy = !lost.signal.aborted;
+    clearTimeout(deadline);
+    options.signal?.removeEventListener("abort", onJobStop);
+    let healthy = !lost;
     // If the unlock itself fails, drop the connection: closing it releases the lock.
     if (held && healthy) healthy = await lock.query("SELECT pg_advisory_unlock($1)", [LOCK]).then(() => true, () => false);
     lock.off("error", onError);
@@ -116,7 +149,7 @@ function throwIfStopped(signal: AbortSignal): void {
   throw signal.reason instanceof PlainError ? signal.reason : new PlainError("The backup was stopped.");
 }
 
-async function run(settings: BackupSettings, bucket: BackupBucket, now: Date, signal: AbortSignal): Promise<BackupResult> {
+async function run(settings: BackupSettings, bucket: BackupBucket, now: Date, signal: AbortSignal, lockWaitMs: number): Promise<BackupResult> {
   // Holding the lock, any run still marked running belongs to a process that died.
   await db()
     .updateTable("backup_runs")
@@ -130,15 +163,15 @@ async function run(settings: BackupSettings, bucket: BackupBucket, now: Date, si
 
   try {
     const key = dumpKey(now);
-    progress.bytes += await uploadDump(settings, bucket, key);
+    progress.bytes += await uploadDump(settings, bucket, key, signal, lockWaitMs);
     throwIfStopped(signal);
-    await bucket.upload(markerKey(key), Readable.from([Buffer.from(`${JSON.stringify({ dump: key, bytes: progress.bytes })}\n`)]));
+    await bucket.upload(markerKey(key), Readable.from([Buffer.from(`${JSON.stringify({ dump: key, bytes: progress.bytes })}\n`)]), signal);
     await db().updateTable("backup_runs").set({ dump_key: key, bytes: progress.bytes }).where("id", "=", id).execute();
 
     await uploadFiles(settings, bucket, id, progress, failures, signal);
     throwIfStopped(signal);
     // The dump is whole either way, so a partial run prunes too (keeping the newest fully good dump).
-    progress.dumps_pruned = await pruneDumps(bucket, key, now, settings.keepDays, await newestSucceededDump());
+    progress.dumps_pruned = await pruneDumps(bucket, key, now, settings.keepDays, await newestSucceededDump(), signal);
 
     const status = progress.files_failed > 0 ? "partial" : "succeeded";
     const error = status === "partial" ? describeFailures(progress.files_failed, failures) : null;
@@ -152,7 +185,8 @@ async function run(settings: BackupSettings, bucket: BackupBucket, now: Date, si
     else console.info(`backup: run ${id} succeeded: ${summary}`);
     return { id, status, dump_key: key, ...progress };
   } catch (error) {
-    const message = plainError(error);
+    // A stopped run says why it was stopped, not what the stop broke.
+    const message = signal.aborted ? plainError(signal.reason) : plainError(error);
     await db()
       .updateTable("backup_runs")
       .set({ status: "failed", finished_at: new Date(), error: message, ...progress })
@@ -181,10 +215,13 @@ async function newestSucceededDump(): Promise<string | null> {
   return row?.dump_key ?? null;
 }
 
-async function uploadDump(settings: BackupSettings, bucket: BackupBucket, key: string): Promise<number> {
-  const dump = dumpDatabase(config().databaseUrl, settings.pgDump);
+/** Streams pg_dump through age into the bucket. A dump that did not finish cleanly is removed again. */
+async function uploadDump(settings: BackupSettings, bucket: BackupBucket, key: string, signal: AbortSignal, lockWaitMs: number): Promise<number> {
+  const dump = dumpDatabase(config().databaseUrl, settings.pgDump, lockWaitMs);
+  const stopDump = () => dump.stop();
+  signal.addEventListener("abort", stopDump, { once: true });
   const uploading = encryptStream(dump.stream, settings.recipient)
-    .then((encrypted) => bucket.upload(key, encrypted))
+    .then((encrypted) => bucket.upload(key, encrypted, signal))
     .catch((error: unknown) => {
       // Nothing reads pg_dump's output any more: stop it, or it waits forever.
       dump.stop();
@@ -192,13 +229,16 @@ async function uploadDump(settings: BackupSettings, bucket: BackupBucket, key: s
     });
   // Wait for both: an upload that finishes after pg_dump failed is still removed.
   const [upload, finished] = await Promise.allSettled([uploading, dump.finished]);
+  signal.removeEventListener("abort", stopDump);
   if (upload.status === "fulfilled" && finished.status === "fulfilled") return upload.value;
   await bucket.remove(key).catch(() => undefined);
-  throw finished.status === "rejected" ? finished.reason : (upload as PromiseRejectedResult).reason;
+  throwIfStopped(signal);
+  // When the upload failed, pg_dump was stopped on purpose: the upload's error is the reason.
+  throw upload.status === "rejected" ? upload.reason : (finished as PromiseRejectedResult).reason;
 }
 
 async function uploadFiles(settings: BackupSettings, bucket: BackupBucket, runId: number, progress: Progress, failures: string[], signal: AbortSignal): Promise<void> {
-  await forgetMissingObjects(bucket);
+  await forgetMissingObjects(bucket, signal);
   let after = 0;
   let inARow = 0;
   for (;;) {
@@ -233,7 +273,7 @@ async function uploadFiles(settings: BackupSettings, bucket: BackupBucket, runId
           continue;
         }
         const objectKey = `files/${row.key}.age`;
-        const written = await uploadFile(settings, bucket, row.key, objectKey, size);
+        const written = await uploadFile(settings, bucket, row.key, objectKey, size, signal);
         await db()
           .insertInto("backup_files")
           .values({ endpoint: bucket.endpoint, bucket: bucket.name, file_key: row.key, object_key: objectKey, plain_size: size, encrypted_size: written, run_id: runId })
@@ -264,7 +304,7 @@ class FileChanged extends PlainError {
 }
 
 /** Uploads one file, encrypted, and checks that what was read is what the record says. */
-async function uploadFile(settings: BackupSettings, bucket: BackupBucket, key: string, objectKey: string, size: number): Promise<number> {
+async function uploadFile(settings: BackupSettings, bucket: BackupBucket, key: string, objectKey: string, size: number, signal: AbortSignal): Promise<number> {
   const source = await storage().read(key);
   let plain = 0;
   const counted = new PassThrough();
@@ -273,7 +313,7 @@ async function uploadFile(settings: BackupSettings, bucket: BackupBucket, key: s
   source.pipe(counted);
   let written: number;
   try {
-    written = await bucket.upload(objectKey, await encryptStream(counted, settings.recipient));
+    written = await bucket.upload(objectKey, await encryptStream(counted, settings.recipient), signal);
   } catch (error) {
     source.destroy();
     counted.destroy();
@@ -292,8 +332,8 @@ async function uploadFile(settings: BackupSettings, bucket: BackupBucket, key: s
  * deleted from the bucket (by hand, by a lifecycle rule) would otherwise never
  * go again. So each run lists files/ and forgets the rows whose object is gone.
  */
-async function forgetMissingObjects(bucket: BackupBucket): Promise<void> {
-  const present = new Set((await bucket.list("files/")).map((object) => object.key));
+async function forgetMissingObjects(bucket: BackupBucket, signal: AbortSignal): Promise<void> {
+  const present = new Set((await bucket.list("files/", signal)).map((object) => object.key));
   let after = "";
   let forgotten = 0;
   for (;;) {
@@ -325,9 +365,9 @@ const UNMARKED_DAYS = 1;
  * dump of a fully succeeded run (`keep`, however old: after a run of partial
  * nights it is the last one with every file), or anything outside db/.
  */
-async function pruneDumps(bucket: BackupBucket, current: string, now: Date, keepDays: number, keep: string | null): Promise<number> {
+async function pruneDumps(bucket: BackupBucket, current: string, now: Date, keepDays: number, keep: string | null, signal: AbortSignal): Promise<number> {
   const day = 24 * 60 * 60 * 1000;
-  const objects = await bucket.list("db/");
+  const objects = await bucket.list("db/", signal);
   const present = new Set(objects.map((object) => object.key));
   let pruned = 0;
   for (const object of objects) {
@@ -336,8 +376,8 @@ async function pruneDumps(bucket: BackupBucket, current: string, now: Date, keep
     if (time === null) continue;
     const marked = present.has(markerKey(object.key));
     if (time >= now.getTime() - (marked ? keepDays : UNMARKED_DAYS) * day) continue;
-    await bucket.remove(object.key);
-    if (marked) await bucket.remove(markerKey(object.key));
+    await bucket.remove(object.key, signal);
+    if (marked) await bucket.remove(markerKey(object.key), signal);
     pruned += 1;
   }
   return pruned;
@@ -376,7 +416,8 @@ export async function backupStatus(now: Date = new Date()): Promise<BackupStatus
     enabled: true,
     last_run: last
       ? {
-          status: last.status,
+          // A run still "running" long past its deadline died without saying so.
+          status: last.status === "running" && now.getTime() - new Date(last.started_at).getTime() > STALE_RUN_MS ? "failed" : last.status,
           started_at: new Date(last.started_at).toISOString(),
           finished_at: last.finished_at ? new Date(last.finished_at).toISOString() : null,
           files_failed: last.files_failed,

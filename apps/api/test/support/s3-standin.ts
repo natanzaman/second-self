@@ -19,6 +19,8 @@ export class S3StandIn {
   log: string[] = [];
   /** A key for which this answers true is refused with 403 AccessDenied. */
   refuse: (key: string) => boolean = () => false;
+  /** A key for which this answers true gets no answer at all to a write: the request hangs. */
+  hang: (key: string) => boolean = () => false;
   private uploads = new Map<string, { key: string; parts: Map<number, Buffer> }>();
   private server: Server | null = null;
   endpoint = "";
@@ -37,6 +39,7 @@ export class S3StandIn {
   }
 
   async stop(): Promise<void> {
+    this.server?.closeAllConnections();
     await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
   }
 
@@ -45,6 +48,8 @@ export class S3StandIn {
     this.uploads.clear();
     this.log = [];
     this.refuse = () => false;
+    this.hang = () => false;
+    this.server?.closeAllConnections();
   }
 
   /** Keys written by whole-object puts or completed multipart uploads, in order. */
@@ -60,6 +65,11 @@ export class S3StandIn {
     const url = new URL(request.url!, "http://local");
     const [, bucket, ...rest] = url.pathname.split("/");
     const key = decodeURIComponent(rest.join("/"));
+    if ((request.method === "PUT" || request.method === "POST") && this.hang(key)) {
+      this.log.push(`HANG ${key}`);
+      request.resume();
+      return;
+    }
     const body = await readBody(request);
     if (bucket !== this.bucket) return error(response, 404, "NoSuchBucket");
     const method = request.method!;

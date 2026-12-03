@@ -44,5 +44,9 @@ describe("backupLine", () => {
 
   it("says when one is running", () => {
     expect(backupLine(on({ last_run: run("running", "2026-12-03T03:17:00.000Z") }), format)).toBe("Backing up now");
+    // Running does not hide that the last good one is old.
+    expect(backupLine(on({ last_run: run("running", "2026-12-03T03:17:00.000Z"), last_success_at: "2026-11-30T03:17:00.000Z", overdue: true }), format)).toBe(
+      "Backing up now. Last backup: Nov 30, 3:17 AM. None has worked for over 48 hours.",
+    );
   });
 });

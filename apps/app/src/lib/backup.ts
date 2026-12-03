@@ -29,7 +29,7 @@ export function backupLine(backup: BackupStatus | undefined, format: LineFormat 
     const kept = parts.filter((part): part is string => Boolean(part));
     return kept.map((part, index) => (index < kept.length - 1 && !part.endsWith(".") ? `${part}.` : part)).join(" ");
   };
-  if (last.status === "running") return good ? `Backing up now. Last backup: ${good}` : "Backing up now";
+  if (last.status === "running") return say("Backing up now", good && `Last backup: ${good}`, warning);
   if (last.status === "failed") return say(`Last backup failed (${ended})`, good && `Last good one: ${good}`, warning);
   if (last.status === "partial") {
     const count = `${last.files_failed} file${last.files_failed === 1 ? "" : "s"}`;

@@ -58,6 +58,7 @@ function tlsEnvironment(parsed: Record<string, unknown>): NodeJS.ProcessEnv {
 /** A plain sentence for a pg tool's failure. Its own output can name tables and the server, so it is never passed on. */
 function plainFailure(tool: string, code: number | null, stderr: string): string {
   if (/server version mismatch|unsupported version/i.test(stderr)) return `The database dump failed: ${tool} is older than the database server.`;
+  if (/could not obtain lock|lock timeout|statement timeout[\s\S]*LOCK TABLE/i.test(stderr)) return `The database dump failed: ${tool} could not get a lock in time (a table was held by something else).`;
   if (/could not connect|connection to server|password authentication failed/i.test(stderr)) return `The database dump failed: ${tool} could not connect to the database.`;
   return `The database dump failed (${tool} exited with code ${code ?? "none"}).`;
 }
@@ -75,8 +76,9 @@ export interface Dump {
  * A full logical dump in pg_dump's custom format: compressed, and restorable
  * table by table with pg_restore. Streamed: nothing is held in memory or on disk.
  */
-export function dumpDatabase(databaseUrl: string, pgDump: string): Dump {
-  const child = spawn(pgDump, ["--format=custom", "--no-password"], { env: libpqEnvironment(databaseUrl), stdio: ["ignore", "pipe", "pipe"] });
+export function dumpDatabase(databaseUrl: string, pgDump: string, lockWaitMs: number): Dump {
+  // A table held by something else (a migration) fails the dump instead of making it wait all night.
+  const child = spawn(pgDump, ["--format=custom", "--no-password", `--lock-wait-timeout=${lockWaitMs}`], { env: libpqEnvironment(databaseUrl), stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (chunk: Buffer) => {
     if (stderr.length < 4000) stderr += chunk.toString();

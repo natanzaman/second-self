@@ -32,7 +32,7 @@ export async function boot(options: { work: boolean }): Promise<PgBossQueue> {
     // Every hour: clear away uploads that can never become an entry (never their landed bytes).
     await queue.schedule(UPLOAD_CLEANUP_JOB, UPLOAD_CLEANUP_CRON, () => sweepAbandonedUploads());
     // Nightly, when backups are set up: an encrypted database dump and every new file, to the owner's bucket.
-    if (settings.backup) await queue.schedule(BACKUP_JOB, settings.backup.cron, () => runBackup());
+    if (settings.backup) await queue.schedule(BACKUP_JOB, settings.backup.cron, ({ signal }) => runBackup({ signal }));
     else await queue.unschedule(BACKUP_JOB);
   }
   return queue;

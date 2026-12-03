@@ -50,7 +50,7 @@ export const HEARTBEAT_SECONDS = 60;
 const LONGER: Record<string, number> = {
   "pipeline.normalize": 3 * 3600,
   // The first backup uploads every stored file (up to the 10 GB disk); later ones only what is new.
-  "backup.nightly": 12 * 3600,
+  "backup.nightly": 12 * 3600, // a run stops itself an hour before this (BACKUP_DEADLINE_MS)
 };
 
 export function expireInSeconds(queue: string): number {
@@ -129,11 +129,12 @@ export class PgBossQueue implements JobQueue {
    * Runs `handler` on a cron schedule (to the minute). The schedule lives in
    * Postgres with the jobs, so several processes share it and each tick runs once.
    */
-  async schedule(name: string, cron: string, handler: () => Promise<unknown>): Promise<void> {
+  async schedule(name: string, cron: string, handler: (meta: { signal?: AbortSignal }) => Promise<unknown>): Promise<void> {
     await this.ready(name);
     await this.boss.schedule(name, cron);
-    await this.boss.work(name, { pollingIntervalSeconds: this.options.pollingIntervalSeconds ?? 1 }, async () => {
-      await handler();
+    await this.boss.work(name, { pollingIntervalSeconds: this.options.pollingIntervalSeconds ?? 1 }, async (jobs) => {
+      // The job's signal aborts when pg-boss gives up on it, so long work stops.
+      for (const job of jobs) await handler({ signal: job.signal });
     });
   }
 

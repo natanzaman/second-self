@@ -6,6 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { PgBossQueue } from "../src/pipeline/queue";
 import { BACKUP_JOB, backupStatus, decryptStream, encryptStream, restoreBackup, runBackup, S3BackupBucket } from "../src/backup";
 import { config, loadConfig, resetConfig } from "../src/config";
 import { db, getPool } from "../src/db";
@@ -417,6 +418,98 @@ describe("a backup run", () => {
   });
 });
 
+describe("stopping a run", () => {
+  function hangingPgDump(): { script: string; pidFile: string } {
+    const pidFile = path.join(scratch, "pg-dump.pid");
+    const script = path.join(scratch, "hanging-pg-dump.sh");
+    writeFileSync(script, `#!/bin/sh\necho $$ > ${pidFile}\nprintf PGDMP\nexec sleep 60\n`, { mode: 0o755 });
+    return { script, pidFile };
+  }
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  test("the job's signal stops pg_dump and the upload, and the run is recorded as stopped", async () => {
+    const { script, pidFile } = hangingPgDump();
+    turnOn({ BACKUP_PG_DUMP: script });
+    const stop = new AbortController();
+    const running = runBackup({ signal: stop.signal });
+    running.catch(() => undefined);
+    await vi.waitFor(() => expect(readFileSync(pidFile, "utf8")).toMatch(/\d+/), { timeout: 5000 });
+    const started = Date.now();
+    stop.abort();
+    await expect(running).rejects.toThrow(/stopped by the job queue/);
+    expect(Date.now() - started).toBeLessThan(5000);
+    await vi.waitFor(() => expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false), { timeout: 5000 });
+    expect(standIn.keys("db/")).toEqual([]);
+    const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
+    expect([run.status, run.error]).toEqual(["failed", "The backup was stopped by the job queue."]);
+  });
+
+  test("a run past its deadline stops", async () => {
+    const { script } = hangingPgDump();
+    turnOn({ BACKUP_PG_DUMP: script });
+    await expect(runBackup({ deadlineMs: 500 })).rejects.toThrow(/ran past its time limit/);
+  });
+
+  test("an upload that gets no answer is given up, not waited on forever", async () => {
+    turnOn();
+    await storedFile("one");
+    standIn.hang = (key) => key.startsWith("files/");
+    const bucket = new S3BackupBucket(config().backup!, { requestTimeoutMs: 300 });
+    const result = await runBackup({ bucket });
+    expect(result).toMatchObject({ status: "partial", files_failed: 1 });
+  });
+
+  test("a signal stops an upload under way", async () => {
+    turnOn();
+    await storedFile("one");
+    standIn.hang = (key) => key.startsWith("files/");
+    const stop = new AbortController();
+    const running = runBackup({ signal: stop.signal });
+    running.catch(() => undefined);
+    await vi.waitFor(() => expect(standIn.log.some((line) => line.startsWith("HANG files/"))).toBe(true), { timeout: 5000 });
+    stop.abort();
+    await expect(running).rejects.toThrow(/stopped by the job queue/);
+  });
+
+  test("pg_dump waits only so long for a table lock", async () => {
+    turnOn();
+    const holder = await getPool().connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("LOCK TABLE entries IN ACCESS EXCLUSIVE MODE");
+      await expect(runBackup({ lockWaitMs: 500 })).rejects.toThrow(/could not get a lock in time/);
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+  });
+
+  test("a scheduled job hands its stop signal to the handler", async () => {
+    const queue = new PgBossQueue(config().databaseUrl, { concurrency: 1, pollingIntervalSeconds: 0.5 });
+    try {
+      const seen = deferred();
+      let signal: AbortSignal | undefined;
+      await queue.schedule("test.scheduled-signal", "0 0 1 1 *", async (meta) => {
+        signal = meta.signal;
+        seen.resolve();
+      });
+      await queue.send("test.scheduled-signal", {});
+      await seen.promise;
+      expect(signal).toBeInstanceOf(AbortSignal);
+    } finally {
+      await queue.unschedule("test.scheduled-signal");
+      await queue.stop();
+    }
+  });
+});
+
 describe("backup status", () => {
   test("off, then the last run, the last success and a warning after 48 hours", async () => {
     expect((await backupStatus()).enabled).toBe(false);
@@ -440,6 +533,15 @@ describe("backup status", () => {
       overdue: false,
     });
     expect((await backupStatus(at("2026-12-03T03:20:00Z"))).overdue).toBe(true);
+  });
+
+  test("a run left running past its deadline shows as stopped", async () => {
+    turnOn();
+    const at = (iso: string) => new Date(iso);
+    await db().insertInto("backup_runs").values({ status: "running", started_at: at("2026-12-01T03:17:00Z") }).execute();
+    const stale = await backupStatus(at("2026-12-02T03:17:00Z"));
+    expect(stale.last_run).toEqual({ status: "failed", started_at: "2026-12-01T03:17:00.000Z", finished_at: null, files_failed: 0 });
+    expect((await backupStatus(at("2026-12-01T04:17:00Z"))).last_run?.status).toBe("running");
   });
 
   test("a partial run shows as partial, with its count, and does not count as fully good", async () => {
