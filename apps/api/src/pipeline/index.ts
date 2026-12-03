@@ -3,7 +3,7 @@ import { TransientError } from "../ai";
 import { db } from "../db";
 import type { AssetRow, TranscriptRow } from "../db/schema";
 import { entryAssets, refreshPreview, setStatus } from "../domain/entries";
-import { BudgetReached } from "./budget";
+import { BudgetReached, budgetStop } from "./budget";
 import { advanceChain, chainState, startChain, withEntryLock } from "./chain";
 import { fetchRulebook, rulebookLabel } from "../domain/rulebooks";
 import { currentTranscript } from "../domain/transcripts";
@@ -314,10 +314,13 @@ async function needsSegment(transcript: TranscriptRow, job: ChainJob): Promise<b
   const done = await db()
     .selectFrom("moments")
     .innerJoin("pipeline_runs", "pipeline_runs.id", "moments.pipeline_run_id")
-    .select("moments.id")
+    .select(["moments.id", "pipeline_runs.output"])
     .where("moments.transcript_id", "=", transcript.id)
     .where("moments.active", "=", true)
     .where("pipeline_runs.rule_version", "=", label)
     .executeTakeFirst();
-  return !done;
+  if (!done) return true;
+  // Split by the rules only for the budget: split again by the model once the budget allows.
+  if ((done.output as { for_budget?: boolean } | null)?.for_budget) return !(await budgetStop());
+  return false;
 }

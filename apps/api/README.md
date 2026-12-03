@@ -177,10 +177,14 @@ has reached it:
 - normalize does not send a recording to speech or a page to handwriting
   reading; the input says it is paused. Typed text needs no model and is read.
 - segment splits the entry by the rules instead, so the entry is still
-  captured; its run records why (force segment later for the model's split).
-- extract, resolve, connect's embeddings and summary sheets, and propose's
-  done-match wait: nothing is called and nothing is half-written. Suggestions
-  from intentions already read, and links, need no model and are still made.
+  captured; its run records why (`for_budget`), and a retry once the budget
+  allows splits it again by the model.
+- resolve still matches names it knows; names it would have asked the model
+  or the embeddings about are decided by name alone, and the unclear ones
+  become questions for you, as when no model is configured.
+- extract, connect's embeddings and summary sheets, and propose's done-match
+  wait: nothing is called and nothing is half-written. Suggestions from
+  intentions already read, and links, need no model and are still made.
 - The entry shows "Paused: this month's model budget of $25 is used up. Raise
   AI_MONTHLY_LIMIT_USD or wait until next month." Try again does what waited.
 
