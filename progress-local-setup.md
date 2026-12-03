@@ -381,3 +381,8 @@ commits, so the checks above stand). Render not redeployed yet.
 - Merges on this branch: 0fd8071, aa2ce2f, 45620d3, 254c74b, d4cb951, b59063f.
 - Checks run by me on the merged tree: npm test 456 API + 19 app passed (exit 0, private TMPDIR, second_self_final_test); typecheck 0; build 0; e2e account-security.cjs passed. Note `npm test` now also runs the app tests.
 - Not verified: CI on GitHub; TRUSTED_PROXY_HOPS=3 on Render; heartbeats on Render; native outbox file operations; export snapshot under a cancelled download; other settings screens in a browser. Behaviour choice for Natan: over the budget, resolve turns unclear names into owner questions instead of pausing.
+
+## 2026-12-03: Review fixes merged to main
+- Natan said "Merge it" in the thread. origin/main had moved to fee3fa4 (switchable looks), so I merged it into claude/project-thread-yccdn6 rather than rebasing (the branch was already pushed with merge commits). Conflicts: Auth.tsx (kept the shared RecoveryCodes component, which now takes the look's card radius as main's inline version did), Settings.tsx (both imports), this log (both entries kept).
+- Checks on the merged tree: npm test 456 API + 19 app passed; typecheck 0; build 0; e2e account-security.cjs and looks.cjs passed.
+- Then git merge --no-ff into main and pushed as a fast-forward. Not deployed: Natan runs the Manual Deploy on Render. After it: /%61pi/status signed out must answer 401; migrations 007 and 008 run on deploy.
