@@ -1,5 +1,6 @@
 import type { PassName } from "@second-self/shared";
 import { randomUUID } from "node:crypto";
+import { TransientError } from "../ai";
 import { db, json, lockPool } from "../db";
 import type { PipelineOwed } from "../db/schema";
 
@@ -49,26 +50,52 @@ export async function isCurrentChain(entryId: number, chain: string | undefined)
   return !!row && (row.pipeline_chain ?? null) === (chain ?? null);
 }
 
-/** Runs `work` holding the entry's lock, waiting for it if another job has it. */
-export async function withEntryLock<T>(entryId: number, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+/**
+ * The connection holding the entry's lock was lost mid-pass (a database
+ * restart, a dropped link), and with it the lock. The work was told to stop;
+ * the queue tries the job again under a fresh lock.
+ */
+export class LockLost extends TransientError {
+  constructor() {
+    super("The connection holding the entry's lock was lost; the job will be tried again.");
+  }
+}
+
+/**
+ * Runs `work` holding the entry's lock, waiting for it if another job has it.
+ * `work` gets a signal that aborts when the job's own signal does, or when the
+ * lock's connection is lost: work that goes on after that would be unlocked.
+ */
+export async function withEntryLock<T>(entryId: number, signal: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   for (;;) {
     if (signal?.aborted) throw new Error("The job was stopped while waiting for its entry");
     const client = await lockPool().connect();
+    // A checked-out client with no listener would take the whole process down on a lost connection.
+    const lost = new AbortController();
+    const onError = (error: Error) => lost.abort(error);
+    client.on("error", onError);
     let held = false;
     try {
       held = (await client.query<{ held: boolean }>("SELECT pg_try_advisory_lock($1::int, $2::int) AS held", [LOCK_CLASS, entryId])).rows[0]!.held;
-      if (held) return await work();
-    } finally {
       if (held) {
+        const result = await work(signal ? AbortSignal.any([signal, lost.signal]) : lost.signal);
+        if (lost.signal.aborted) throw new LockLost();
+        return result;
+      }
+    } catch (error) {
+      if (lost.signal.aborted && !(error instanceof LockLost)) throw new LockLost();
+      throw error;
+    } finally {
+      let healthy = !lost.signal.aborted;
+      if (held && healthy) {
         // If the unlock itself fails, drop the connection: closing it releases the lock.
-        const released = await client.query("SELECT pg_advisory_unlock($1::int, $2::int)", [LOCK_CLASS, entryId]).then(
+        healthy = await client.query("SELECT pg_advisory_unlock($1::int, $2::int)", [LOCK_CLASS, entryId]).then(
           () => true,
           () => false,
         );
-        client.release(!released);
-      } else {
-        client.release();
       }
+      client.off("error", onError);
+      client.release(!healthy);
     }
     await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
   }

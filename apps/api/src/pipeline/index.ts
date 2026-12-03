@@ -229,12 +229,14 @@ async function later(job: ChainJob, meta: JobMeta, pass: PassName, work: () => P
  */
 function guarded(handler: (job: ChainJob, meta: JobMeta) => Promise<void>): JobHandler {
   return async (payload: ChainJob, meta: JobMeta) =>
-    withEntryLock(payload.entryId, meta.signal, async () => {
+    withEntryLock(payload.entryId, meta.signal, async (signal) => {
       // A newer request has replaced this chain: stop quietly, queue nothing.
       if (!(await isCurrentChain(payload.entryId, payload.chain))) return;
       try {
-        await handler(payload, meta);
+        await handler(payload, { ...meta, signal });
       } catch (error) {
+        // Told to stop (the queue gave up on this attempt, or the lock was lost): the retry takes over.
+        if (signal.aborted) throw error;
         // An unfinished chain keeps what it owes, so the retry you start takes it over.
         if (error instanceof TransientError) {
           if (!meta.lastAttempt) throw error;

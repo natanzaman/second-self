@@ -6,12 +6,11 @@ import { enqueueProcessing } from "../src/pipeline";
 import { RoutedLlm, item } from "./support/fake-extraction";
 import { activeMoments, currentTranscriptOf, firstAsset, mediaEntry, reload, runsOf, textEntry } from "./support/helpers";
 import { mediaFiles } from "./support/media-files";
+import { GatedLlm, until, wait } from "./support/gated";
 import { queue } from "./support/setup";
 
 // Only one chain of jobs works on an entry at a time, and the newest wins.
 // The real queue runs several jobs at once; two drains side by side do the same here.
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Runs the queue the way two workers would: two jobs at a time. */
 async function drainTwoAtOnce(): Promise<void> {
@@ -39,34 +38,6 @@ class SlowSpeech {
       raw: { ok: true },
     };
   }
-}
-
-/** A language model whose extraction answers wait at a gate the test opens. */
-class GatedLlm extends RoutedLlm {
-  private open!: () => void;
-  gate = new Promise<void>((resolve) => (this.open = resolve));
-  waiting = 0;
-
-  release(): void {
-    this.open();
-  }
-
-  override async json(request: { input: string; name?: string; instructions?: string; schema?: unknown }) {
-    if (request.name === "extraction") {
-      this.waiting += 1;
-      await this.gate;
-    }
-    return super.json(request);
-  }
-}
-
-async function until(check: () => boolean, ms = 2000): Promise<boolean> {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (check()) return true;
-    await wait(10);
-  }
-  return check();
 }
 
 describe("one chain at a time per entry", () => {
