@@ -87,7 +87,7 @@ function check(what, ok, detail = "") {
   await page.getByRole("button", { name: "Start recording" }).waitFor();
   await page.waitForFunction(() => /7/.test(document.querySelector('[role="navigation"]')?.innerText ?? ""), null, { timeout: 15000 }).catch(() => undefined);
   const tabs = await page.getByRole("navigation").getByRole("link").allInnerTexts();
-  check("phone tabs are Capture, Today, Timeline, People, Search", tabs.map((t) => t.replace(/\s*\d+$/, "").trim()).join(", ") === "Capture, Today, Timeline, People, Search", JSON.stringify(tabs));
+  check("phone tabs are Capture, Today, Tracks, Timeline, People", tabs.map((t) => t.replace(/\s*\d+$/, "").trim()).join(", ") === "Capture, Today, Tracks, Timeline, People", JSON.stringify(tabs));
   check("the Today tab carries the inbox count", /7/.test(tabs[1]), tabs[1]);
   check("Capture has a Settings link at the top", (await page.getByRole("link", { name: "Settings" }).count()) === 1);
   await shot("p2-01-capture");
@@ -280,7 +280,7 @@ function check(what, ok, detail = "") {
   await page.goto(`${BASE}/today`);
   await tid("today-date").waitFor();
   const rail = await page.getByRole("navigation").getByRole("link").allInnerTexts();
-  check("the wide rail lists Capture, Today, Inbox, Timeline, People, Core memories, Search, Settings", rail.map((t) => t.replace(/\s*\d+$/, "").trim()).join(", ") === "Capture, Today, Inbox, Timeline, People, Core memories, Search, Settings", JSON.stringify(rail));
+  check("the wide rail lists Capture, Today, Inbox, Tracks, Timeline, People, Core memories, Search, Settings", rail.map((t) => t.replace(/\s*\d+$/, "").trim()).join(", ") === "Capture, Today, Inbox, Tracks, Timeline, People, Core memories, Search, Settings", JSON.stringify(rail));
   check("on a wide screen the count sits on Inbox, and the top links are not repeated", /\d/.test(rail[2]) && (await liveLink("Settings").count()) === 1, rail[2]);
   await shot("p2-11-wide-today");
   await page.goto(`${BASE}/inbox`);
