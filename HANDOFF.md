@@ -27,10 +27,21 @@ Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
   one Docker web service, Render Postgres 17, a 10 GB disk; manual deploys
   (see "Production on Render" in apps/api/README.md). Natan's existing journal is
   still the `second_self_development` database on his Mac.
+- **Review fixes waiting on Natan** (2026-12-03, branch
+  `claude/project-thread-yccdn6`, not yet on main or Render): the sign-in
+  bypass (`/%61pi/...`), session control (sign out other devices, change
+  password, new recovery codes), sign-in throttling, a monthly AI spend cap
+  (`AI_MONTHLY_LIMIT_USD`, default 25), pipeline runs that no longer overlap,
+  upload clean-up, streamed export, date checks, a safer phone outbox, and CI
+  in `.github/workflows/checks.yml`. New production setting:
+  `TRUSTED_PROXY_HOPS` (default 3, not checked against Render). Backups are
+  still open and need his decision. Review doc:
+  https://claude.ai/artifact/MyLkNi9cuT9UgWyP5ixTL1
 
 ## Verified
 
-- Backend: 361 tests (`npm test`), typecheck and build clean.
+- Backend: 456 API tests and 19 app tests (`npm test` runs both), typecheck
+  and build clean (2026-12-03, on the review branch).
 - Web build in Chromium against the built server (`apps/app/e2e`): first run,
   every capture kind, timeline, corrections, search, export, offline, the
   installed app, phase 2 screens and journey, core memories, settings.
@@ -58,6 +69,11 @@ Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
 - **Push delivery** to a browser or an iPhone (tested against stand-ins only).
 - **The S3 storage driver** against a real bucket.
 - The cloud environment's setup script on a fresh container.
+- **From the 2026-12-03 review fixes:** the CI workflow has never run on
+  GitHub; `TRUSTED_PROXY_HOPS=3` against Render's real proxy chain; pg-boss
+  heartbeats on Render; the phone outbox's file handling on a device; the
+  export's snapshot holding under a cancelled download; the settings screens
+  other than account security in a browser.
 
 ## Waiting on Natan
 
