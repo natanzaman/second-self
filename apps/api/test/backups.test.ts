@@ -434,6 +434,36 @@ describe("restore", () => {
     }
   });
 
+  test("files are restored by the restored database's list, each checked; every missing or wrong one is named", async () => {
+    turnOn();
+    const good = await storedFile("good bytes");
+    const missing = await storedFile("missing bytes");
+    const swapped = await storedFile("swapped bytes");
+    // An upload that never landed and never became an input: nothing to restore, and nothing wrong.
+    await db().insertInto("files").values({ key: "neverlanded02", filename: "a.m4a", content_type: "audio/mp4", byte_size: 10 }).execute();
+    await runBackup();
+    standIn.objects.delete(`files/${missing}.age`);
+    standIn.objects.set(`files/${swapped}.age`, standIn.objects.get(`files/${good}.age`)!);
+    // A file the bucket holds but the restored database does not know: left out.
+    standIn.objects.set("files/strangerkey01.age", standIn.objects.get(`files/${good}.age`)!);
+    await freshTarget();
+    const identityFile = path.join(scratch, "identity.txt");
+    writeFileSync(identityFile, `${identity}\n`);
+    const root = path.join(scratch, "restored");
+
+    const failure = await restoreBackup({ bucket: bucket(), identityFile, databaseUrl: targetUrl(), storageRoot: root }).then(
+      () => null,
+      (error: Error) => error,
+    );
+    expect(failure?.message).toMatch(/2 file\(s\) could not be restored/);
+    expect(failure?.message).toContain(`${missing}: not in the bucket`);
+    expect(failure?.message).toContain(`${swapped}: does not match its record`);
+    expect(failure?.message).not.toContain("neverlanded02");
+    const local = new LocalStorage(root);
+    expect(readFileSync(local.pathFor(good)).toString()).toBe("good bytes");
+    for (const key of [missing, swapped, "strangerkey01"]) expect(() => readFileSync(local.pathFor(key))).toThrow();
+  });
+
   test("takes the newest dump that is marked complete, never an unmarked one", async () => {
     turnOn();
     await storedFile("one");

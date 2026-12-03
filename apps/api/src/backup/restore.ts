@@ -1,6 +1,8 @@
-import { createWriteStream } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { Transform, Writable, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import pg from "pg";
 import { LocalStorage } from "../storage/local";
@@ -56,32 +58,116 @@ export async function restoreBackup(options: RestoreOptions): Promise<RestoreRes
   log(`Restoring ${dump} into the database`);
   await restoreDatabase(await open(options.bucket, dump, identities), options.databaseUrl, options.pgRestore ?? "pg_restore");
 
+  const files = await restoreFiles(options, identities);
+  return { dump, ...files };
+}
+
+interface FileRecord {
+  key: string;
+  byte_size: number;
+  checksum: string | null;
+  attached: boolean;
+}
+
+/**
+ * Restores the files the restored database lists, each checked against its
+ * record (length, and the MD5 checksum when it has one). Carries on past a
+ * file that is missing or wrong, then fails naming every one, so nothing is
+ * silently left out. Files the bucket holds that the database does not know
+ * (uploaded after the dump was taken) are left out.
+ */
+async function restoreFiles(options: RestoreOptions, identities: string[]): Promise<Omit<RestoreResult, "dump">> {
+  const log = options.log ?? (() => undefined);
   const local = new LocalStorage(path.resolve(options.storageRoot));
-  const files = (await options.bucket.list("files/")).map((object) => object.key).filter((key) => key.endsWith(".age"));
-  log(`Restoring ${files.length} file(s) into ${local.root}`);
+  const records = await fileRecords(options.databaseUrl);
+  const inBucket = new Set((await options.bucket.list("files/")).map((object) => object.key));
+  log(`Restoring ${records.length} file(s) into ${local.root}`);
+  const problems: string[] = [];
   let written = 0;
   let present = 0;
-  for (const objectKey of files) {
-    const key = objectKey.slice("files/".length, -".age".length);
-    const target = local.pathFor(key);
-    if (await stat(target).then(() => true, () => false)) {
-      present += 1;
-      continue;
-    }
-    await mkdir(path.dirname(target), { recursive: true });
-    const partial = `${target}.restoring`;
+  for (const record of records) {
+    const target = local.pathFor(record.key);
+    const objectKey = `files/${record.key}.age`;
     try {
-      await pipeline(await open(options.bucket, objectKey, identities), createWriteStream(partial));
-      await rename(partial, target);
+      if (await stat(target).then(() => true, () => false)) {
+        if (matches(record, await digest(createReadStream(target)))) present += 1;
+        else problems.push(`${record.key}: already in the folder but does not match its record`);
+        continue;
+      }
+      if (!inBucket.has(objectKey)) {
+        // An upload that never became an input may never have landed: nothing was lost.
+        if (record.attached) problems.push(`${record.key}: not in the bucket`);
+        continue;
+      }
+      await mkdir(path.dirname(target), { recursive: true });
+      const partial = `${target}.restoring`;
+      try {
+        const counted = new Counter();
+        await pipeline(await open(options.bucket, objectKey, identities), counted, createWriteStream(partial));
+        if (!matches(record, counted.result())) {
+          problems.push(`${record.key}: does not match its record (size or checksum)`);
+          await rm(partial, { force: true });
+          continue;
+        }
+        await rename(partial, target);
+      } catch (error) {
+        await rm(partial, { force: true });
+        throw error;
+      }
+      written += 1;
+      if (written % 100 === 0) log(`${written} file(s) restored`);
     } catch (error) {
-      await rm(partial, { force: true });
-      throw error;
+      problems.push(`${record.key}: ${(error as Error).message}`);
     }
-    written += 1;
-    if (written % 100 === 0) log(`${written} file(s) restored`);
   }
-  log(`Done: ${written} file(s) restored, ${present} already there`);
-  return { dump, files: written, present };
+  log(`${written} file(s) restored, ${present} already there`);
+  if (problems.length > 0) throw new RestoreIncomplete(problems);
+  return { files: written, present };
+}
+
+/** Some files could not be restored. `problems` names each, one line apiece. */
+export class RestoreIncomplete extends Error {
+  constructor(readonly problems: string[]) {
+    super(`${problems.length} file(s) could not be restored:\n${problems.join("\n")}`);
+  }
+}
+
+async function fileRecords(databaseUrl: string): Promise<FileRecord[]> {
+  const client = new pg.Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const { rows } = await client.query<{ key: string; byte_size: string; checksum: string | null; attached: boolean }>(
+      "SELECT key, byte_size, checksum, asset_id IS NOT NULL AS attached FROM files ORDER BY id",
+    );
+    return rows.map((row) => ({ ...row, byte_size: Number(row.byte_size) }));
+  } finally {
+    await client.end();
+  }
+}
+
+function matches(record: FileRecord, actual: { size: number; md5: string }): boolean {
+  return actual.size === record.byte_size && (!record.checksum || actual.md5 === record.checksum);
+}
+
+/** Counts and hashes what passes through. */
+class Counter extends Transform {
+  private size = 0;
+  private hash = createHash("md5");
+  override _transform(chunk: Buffer, _encoding: string, done: () => void): void {
+    this.size += chunk.length;
+    this.hash.update(chunk);
+    this.push(chunk);
+    done();
+  }
+  result(): { size: number; md5: string } {
+    return { size: this.size, md5: this.hash.digest("base64") };
+  }
+}
+
+async function digest(input: Readable): Promise<{ size: number; md5: string }> {
+  const counter = new Counter();
+  await pipeline(input, counter, new Writable({ write: (_chunk, _encoding, done) => done() }));
+  return counter.result();
 }
 
 async function open(bucket: BackupBucket, key: string, identities: string[]) {
