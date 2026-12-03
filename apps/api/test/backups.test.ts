@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { PgBossQueue } from "../src/pipeline/queue";
+import { PART_SIZE } from "../src/backup/bucket";
 import { BACKUP_JOB, backupStatus, decryptStream, encryptStream, restoreBackup, runBackup, S3BackupBucket } from "../src/backup";
 import { config, loadConfig, resetConfig } from "../src/config";
 import { db, getPool } from "../src/db";
@@ -97,6 +98,19 @@ function gatedBucket(at: (key: string) => boolean) {
     }
   })(config().backup!);
   return { bucket, reached: reached.promise, release: gate.resolve };
+}
+
+/** A stored file of `size` bytes, attached to a new input. */
+async function bigStoredFile(size: number): Promise<{ key: string; bytes: Buffer }> {
+  const entry = await textEntry(JOURNAL);
+  const asset = await addAsset(entry, { kind: "video" });
+  const bytes = Buffer.alloc(size);
+  for (let i = 0; i < size; i += 4096) bytes.writeUInt32BE(i, i);
+  const file = path.join(scratch, `big-${size}.mp4`);
+  writeFileSync(file, bytes);
+  await attachFile(asset, file, "video/mp4");
+  const row = await db().selectFrom("files").select("key").where("asset_id", "=", asset.id).executeTakeFirstOrThrow();
+  return { key: row.key, bytes };
 }
 
 async function decrypted(key: string): Promise<Buffer> {
@@ -290,6 +304,38 @@ describe("a backup run", () => {
     expect(standIn.objects.has(oldFile)).toBe(true);
     // A dump goes before its marker, so a marker never points at nothing it does not say is gone.
     expect(standIn.log.filter((line) => line.startsWith("DELETE"))).toEqual([`DELETE ${oldMarked}.dump.age`, `DELETE ${oldMarked}.ok`, `DELETE ${unmarkedTwoDays}`]);
+  });
+
+  test("a file over one part goes up in parts, and comes back whole", async () => {
+    turnOn();
+    const { key, bytes } = await bigStoredFile(PART_SIZE + 1024 * 1024);
+    expect(await runBackup()).toMatchObject({ status: "succeeded", files_added: 1 });
+    expect(standIn.log.filter((line) => line === `PART files/${key}.age`)).toHaveLength(2);
+    expect(standIn.writes("files/")).toEqual([`files/${key}.age`]);
+    expect((await decrypted(`files/${key}.age`)).equals(bytes)).toBe(true);
+  });
+
+  test("a part refused mid-upload aborts the multipart upload and leaves nothing behind", async () => {
+    turnOn();
+    const { key } = await bigStoredFile(PART_SIZE + 1024 * 1024);
+    standIn.refuseParts = (objectKey) => objectKey === `files/${key}.age`;
+    expect(await runBackup()).toMatchObject({ status: "partial", files_failed: 1 });
+    expect(standIn.log).toContain(`ABORT files/${key}.age`);
+    expect(standIn.openUploads()).toBe(0);
+    expect(standIn.objects.has(`files/${key}.age`)).toBe(false);
+    expect(await db().selectFrom("backup_files").selectAll().execute()).toEqual([]);
+  });
+
+  test("two runs at once: one works, the other stops at once", async () => {
+    turnOn();
+    await storedFile("one");
+    const { bucket, reached, release } = gatedBucket((key) => key.startsWith("files/"));
+    const first = runBackup({ bucket });
+    await reached;
+    expect(await runBackup()).toBeNull();
+    release();
+    expect(await first).toMatchObject({ status: "succeeded", files_added: 1 });
+    expect(await db().selectFrom("backup_runs").select("status").execute()).toEqual([{ status: "succeeded" }]);
   });
 
   test("a bucket lock that refuses a delete is logged and the run carries on", async () => {

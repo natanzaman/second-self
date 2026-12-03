@@ -19,6 +19,8 @@ export class S3StandIn {
   log: string[] = [];
   /** A key for which this answers true is refused with 403 AccessDenied. */
   refuse: (key: string) => boolean = () => false;
+  /** A key for which this answers true has its multipart parts refused (403), after the upload was begun. */
+  refuseParts: (key: string) => boolean = () => false;
   /** A key for which this answers true cannot be deleted, as under an R2 bucket lock (409 ObjectLockedByBucketPolicy). */
   locked: (key: string) => boolean = () => false;
   /** A key for which this answers true gets no answer at all to a write: the request hangs. */
@@ -52,12 +54,18 @@ export class S3StandIn {
     this.refuse = () => false;
     this.hang = () => false;
     this.locked = () => false;
+    this.refuseParts = () => false;
     this.server?.closeAllConnections();
   }
 
   /** Keys written by whole-object puts or completed multipart uploads, in order. */
   writes(prefix = ""): string[] {
     return this.log.filter((line) => line.startsWith("WRITE ")).map((line) => line.slice(6)).filter((key) => key.startsWith(prefix));
+  }
+
+  /** Multipart uploads begun and neither completed nor aborted. */
+  openUploads(): number {
+    return this.uploads.size;
   }
 
   keys(prefix = ""): string[] {
@@ -91,6 +99,10 @@ export class S3StandIn {
       const uploadId = randomUUID();
       this.uploads.set(uploadId, { key, parts: new Map() });
       return xml(response, `<InitiateMultipartUploadResult><Bucket>${this.bucket}</Bucket><Key>${escape(key)}</Key><UploadId>${uploadId}</UploadId></InitiateMultipartUploadResult>`);
+    }
+    if (method === "PUT" && query.has("uploadId") && this.refuseParts(key)) {
+      this.log.push(`REFUSED PART ${key}`);
+      return error(response, 403, "AccessDenied");
     }
     if (method === "PUT" && query.has("uploadId")) {
       const upload = this.uploads.get(query.get("uploadId")!);
