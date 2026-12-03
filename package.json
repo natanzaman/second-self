@@ -13,6 +13,8 @@
     "build": "npm run build --workspace @second-self/app && npm run build --workspace @second-self/api",
     "test": "npm run test --workspace @second-self/api && npm run test --workspace @second-self/app",
     "speech:compare": "npm run speech:compare --workspace @second-self/api --",
+    "backup:now": "npm run backup:now --workspace @second-self/api",
+    "backup:restore": "npm run backup:restore --workspace @second-self/api --",
     "typecheck": "npm run typecheck --workspaces --if-present"
   }
 }

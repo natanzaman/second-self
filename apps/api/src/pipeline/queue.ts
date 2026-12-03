@@ -47,7 +47,11 @@ export const HEARTBEAT_SECONDS = 60;
  * request, which may take up to SPEECH_BUDGET_MS (90 minutes) after the audio
  * copy is made; three hours keeps every attempt well inside its expiry.
  */
-const LONGER: Record<string, number> = { "pipeline.normalize": 3 * 3600 };
+const LONGER: Record<string, number> = {
+  "pipeline.normalize": 3 * 3600,
+  // The first backup uploads every stored file (up to the 10 GB disk); later ones only what is new.
+  "backup.nightly": 12 * 3600,
+};
 
 export function expireInSeconds(queue: string): number {
   return LONGER[queue] ?? EXPIRE_SECONDS;
@@ -131,6 +135,13 @@ export class PgBossQueue implements JobQueue {
     await this.boss.work(name, { pollingIntervalSeconds: this.options.pollingIntervalSeconds ?? 1 }, async () => {
       await handler();
     });
+  }
+
+  /** Removes a schedule an earlier boot made, so a job that is turned off stops being sent. */
+  async unschedule(name: string): Promise<void> {
+    this.started ??= this.boss.start();
+    await this.started;
+    await this.boss.unschedule(name);
   }
 
   async stop(): Promise<void> {

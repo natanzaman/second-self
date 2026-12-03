@@ -1,3 +1,4 @@
+import { backupStatus } from "../../backup";
 import type { SearchResponse, Status } from "@second-self/shared";
 import { ZipArchive } from "archiver";
 import type { FastifyInstance } from "fastify";
@@ -155,6 +156,7 @@ export function journalRoutes(app: FastifyInstance): void {
       spend_usd: Math.round(Number(spend.rows[0]!.total ?? 0) * 1e4) / 1e4,
       spend_month_usd: Math.round((await monthSpendUsd()) * 1e4) / 1e4,
       monthly_limit_usd: monthlyLimitUsd(),
+      backup: await backupStatus(),
     };
   });
 

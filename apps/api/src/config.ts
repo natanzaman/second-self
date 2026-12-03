@@ -1,3 +1,4 @@
+import { Encrypter } from "age-encryption";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -56,11 +57,83 @@ export interface Config {
    * There is no daily cap and there are no quiet hours.
    */
   reminders: { nudgeAfterMinutes: number; maxNudges: number };
+  /** Nightly backups to a bucket the owner controls (src/backup). Null when off. */
+  backup: BackupSettings | null;
   push: {
     /** Web push (VAPID). Null when the keys are not set. */
     web: { publicKey: string; privateKey: string; subject: string } | null;
     /** Apple Push Notification service, token-based. Null when the key is not set. */
     ios: { key: string; keyId: string; teamId: string; bundleId: string; host: string } | null;
+  };
+}
+
+/** Where backups go: any S3-compatible bucket (the owner uses Cloudflare R2). */
+export interface BackupBucketSettings {
+  endpoint: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  region: string;
+  forcePathStyle: boolean;
+}
+
+export interface BackupSettings extends BackupBucketSettings {
+  /** The owner's age public key (age1...). The server can encrypt to it, never decrypt. */
+  recipient: string;
+  /** When the nightly run starts, as cron in UTC. */
+  cron: string;
+  /** Database dumps older than this many days are deleted from the bucket. Files never are. */
+  keepDays: number;
+  /** The pg_dump to run. Its major version must be at least the server's. */
+  pgDump: string;
+}
+
+const BACKUP_BUCKET_REQUIRED = ["BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY"] as const;
+const BACKUP_REQUIRED = [...BACKUP_BUCKET_REQUIRED, "BACKUP_AGE_RECIPIENT"] as const;
+
+/**
+ * The bucket settings alone, for the restore command (which needs no recipient).
+ * Null when none of them is set; an error naming the missing ones when some are.
+ */
+export function backupBucketSettings(env: NodeJS.ProcessEnv = process.env, required: readonly string[] = BACKUP_BUCKET_REQUIRED): BackupBucketSettings | null {
+  const set = (name: string) => Boolean(env[name]?.trim());
+  if (!required.some(set)) return null;
+  const missing = required.filter((name) => !set(name));
+  // Names only, never a value: one of them is a secret.
+  if (missing.length > 0) throw new Error(`Backups are half set up: ${missing.join(", ")} must be set too (or every BACKUP_ setting left empty to turn backups off).`);
+  return {
+    endpoint: env.BACKUP_S3_ENDPOINT!.trim().replace(/\/+$/, ""),
+    bucket: env.BACKUP_S3_BUCKET!.trim(),
+    accessKeyId: env.BACKUP_S3_ACCESS_KEY_ID!.trim(),
+    secretAccessKey: env.BACKUP_S3_SECRET_ACCESS_KEY!.trim(),
+    region: env.BACKUP_S3_REGION?.trim() || "auto",
+    forcePathStyle: env.BACKUP_S3_FORCE_PATH_STYLE === "true",
+  };
+}
+
+/** A cron line pg-boss takes: five fields of digits and * , - / only. */
+const CRON = /^(\S+\s+){4}\S+$/;
+const CRON_FIELD = /^[\d*,\-/]+$/;
+
+function backupSettings(env: NodeJS.ProcessEnv): BackupSettings | null {
+  const bucket = backupBucketSettings(env, BACKUP_REQUIRED);
+  if (!bucket) return null;
+  const recipient = env.BACKUP_AGE_RECIPIENT!.trim();
+  // Never echo the value: an identity pasted here by mistake is a private key.
+  if (recipient.startsWith("AGE-SECRET-KEY-")) throw new Error("BACKUP_AGE_RECIPIENT holds a private age identity. Set the public key (age1...) instead, and keep the identity off the server.");
+  try {
+    new Encrypter().addRecipient(recipient);
+  } catch {
+    throw new Error("BACKUP_AGE_RECIPIENT must be an age public key (age1...), as age-keygen prints it.");
+  }
+  const cron = env.BACKUP_CRON?.trim() || "17 3 * * *";
+  if (!CRON.test(cron) || !cron.split(/\s+/).every((field) => CRON_FIELD.test(field))) throw new Error("BACKUP_CRON must be a five-field cron line, such as 17 3 * * *.");
+  return {
+    ...bucket,
+    recipient,
+    cron,
+    keepDays: wholeInRange("BACKUP_KEEP_DAYS", env.BACKUP_KEEP_DAYS, 30, 1, 3650),
+    pgDump: env.BACKUP_PG_DUMP?.trim() || "pg_dump",
   };
 }
 
@@ -152,6 +225,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       nudgeAfterMinutes: wholeInRange("REMINDER_NUDGE_MINUTES", env.REMINDER_NUDGE_MINUTES, 60, 5, 1440),
       maxNudges: wholeInRange("REMINDER_MAX_NUDGES", env.REMINDER_MAX_NUDGES, 3, 1, 10),
     },
+    backup: backupSettings(env),
     push: {
       web:
         env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY

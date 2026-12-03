@@ -1,0 +1,415 @@
+import * as age from "age-encryption";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import pg from "pg";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { BACKUP_JOB, backupStatus, decryptStream, encryptStream, restoreBackup, runBackup, S3BackupBucket } from "../src/backup";
+import { config, loadConfig, resetConfig } from "../src/config";
+import { db, getPool } from "../src/db";
+import { storage } from "../src/storage";
+import { LocalStorage } from "../src/storage/local";
+import { addAsset, attachFile, client, createOwner, textEntry } from "./support/helpers";
+import { S3StandIn } from "./support/s3-standin";
+
+// Nightly backups: an encrypted database dump and every stored file, once
+// each, to an S3-compatible bucket, and the restore that brings them back.
+
+const SECRET = "backup-secret-access-key-do-not-print-7f3a";
+const JOURNAL = "Dinner with Maya at the harbour, the secret about the new job.";
+const FILE_TEXT = "voice-memo-bytes: the words only the owner should ever hear";
+
+let standIn: S3StandIn;
+let identity: string;
+let recipient: string;
+let scratch: string;
+
+beforeAll(async () => {
+  standIn = new S3StandIn();
+  await standIn.start();
+  identity = await age.generateIdentity();
+  recipient = await age.identityToRecipient(identity);
+});
+
+afterAll(async () => {
+  await standIn.stop();
+});
+
+beforeEach(() => {
+  standIn.reset();
+  scratch = mkdtempSync(path.join(os.tmpdir(), "second-self-backup-test-"));
+});
+
+afterEach(() => {
+  for (const key of Object.keys(process.env)) if (key.startsWith("BACKUP_")) delete process.env[key];
+  resetConfig();
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+function settings(): Record<string, string> {
+  return {
+    BACKUP_S3_ENDPOINT: standIn.endpoint,
+    BACKUP_S3_BUCKET: standIn.bucket,
+    BACKUP_S3_ACCESS_KEY_ID: "backup-access-key-id",
+    BACKUP_S3_SECRET_ACCESS_KEY: SECRET,
+    BACKUP_S3_FORCE_PATH_STYLE: "true",
+    BACKUP_AGE_RECIPIENT: recipient,
+  };
+}
+
+function turnOn(extra: Record<string, string> = {}): void {
+  Object.assign(process.env, settings(), extra);
+  resetConfig();
+}
+
+/** A file on disk with known bytes, attached to a text entry's new input. */
+async function storedFile(text: string): Promise<string> {
+  const entry = await textEntry(JOURNAL);
+  const asset = await addAsset(entry, { kind: "audio" });
+  const file = path.join(scratch, `${createHash("md5").update(text).digest("hex")}.m4a`);
+  writeFileSync(file, text);
+  await attachFile(asset, file, "audio/mp4");
+  const row = await db().selectFrom("files").select("key").where("asset_id", "=", asset.id).executeTakeFirstOrThrow();
+  return row.key;
+}
+
+async function decrypted(key: string): Promise<Buffer> {
+  const body = standIn.objects.get(key)!.body;
+  const chunks: Buffer[] = [];
+  for await (const chunk of await decryptStream(Readable.from([body]), identity)) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks);
+}
+
+describe("backup settings", () => {
+  test("backups are off when nothing is set", async () => {
+    expect(loadConfig({ NODE_ENV: "test" }).backup).toBeNull();
+    expect(await runBackup()).toBeNull();
+    expect(standIn.log).toEqual([]);
+    expect(await backupStatus()).toEqual({ enabled: false, last_run: null, last_success_at: null, overdue: false });
+  });
+
+  test("a partial set refuses to start, naming what is missing and never a value", () => {
+    const partial = { NODE_ENV: "test", BACKUP_S3_BUCKET: "b", BACKUP_S3_SECRET_ACCESS_KEY: SECRET };
+    expect(() => loadConfig(partial)).toThrow(/BACKUP_S3_ENDPOINT, BACKUP_S3_ACCESS_KEY_ID, BACKUP_AGE_RECIPIENT/);
+    try {
+      loadConfig(partial);
+    } catch (error) {
+      expect((error as Error).message).not.toContain(SECRET);
+    }
+  });
+
+  test("a recipient that is not an age public key, or an identity in its place, is refused", () => {
+    expect(() => loadConfig({ NODE_ENV: "test", ...settings(), BACKUP_AGE_RECIPIENT: "age1nonsense" })).toThrow(/BACKUP_AGE_RECIPIENT/);
+    const asIdentity = () => loadConfig({ NODE_ENV: "test", ...settings(), BACKUP_AGE_RECIPIENT: identity });
+    expect(asIdentity).toThrow(/public key/);
+    try {
+      asIdentity();
+    } catch (error) {
+      expect((error as Error).message).not.toContain(identity);
+    }
+  });
+
+  test("defaults: R2's region, a nightly time, thirty days of dumps; bad values refuse to start", () => {
+    const loaded = loadConfig({ NODE_ENV: "test", ...settings() }).backup!;
+    expect([loaded.region, loaded.cron, loaded.keepDays]).toEqual(["auto", "17 3 * * *", 30]);
+    expect(() => loadConfig({ NODE_ENV: "test", ...settings(), BACKUP_KEEP_DAYS: "0" })).toThrow(/BACKUP_KEEP_DAYS/);
+    expect(() => loadConfig({ NODE_ENV: "test", ...settings(), BACKUP_CRON: "every night" })).toThrow(/BACKUP_CRON/);
+  });
+
+  test("the job has the long expiry a first upload of every file needs", async () => {
+    const { expireInSeconds } = await import("../src/pipeline/queue");
+    expect(expireInSeconds(BACKUP_JOB)).toBeGreaterThanOrEqual(6 * 3600);
+  });
+});
+
+describe("a backup run", () => {
+  test("uploads an encrypted dump and each landed file, and records the run", async () => {
+    turnOn();
+    const first = await storedFile(FILE_TEXT);
+    const second = await storedFile("second file");
+    // A file row whose bytes never landed is left for a later night.
+    const entry = await textEntry("x");
+    const asset = await addAsset(entry, { kind: "audio" });
+    await db().insertInto("files").values({ asset_id: asset.id, key: "neverlanded01", filename: "a.m4a", content_type: "audio/mp4", byte_size: 10 }).execute();
+
+    const result = await runBackup();
+    expect(result).toMatchObject({ status: "succeeded", files_added: 2 });
+
+    const dumps = standIn.keys("db/");
+    expect(dumps).toHaveLength(1);
+    expect(dumps[0]).toMatch(/^db\/\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ\.dump\.age$/);
+    expect(standIn.keys("files/")).toEqual([`files/${first}.age`, `files/${second}.age`].sort());
+
+    // Encrypted: an age header, no plain journal text or file bytes.
+    for (const key of standIn.keys()) {
+      const body = standIn.objects.get(key)!.body;
+      expect(body.subarray(0, 21).toString()).toBe("age-encryption.org/v1");
+      expect(body.includes(Buffer.from("Dinner with Maya"))).toBe(false);
+      expect(body.includes(Buffer.from("voice-memo-bytes"))).toBe(false);
+    }
+    expect((await decrypted(`files/${first}.age`)).toString()).toBe(FILE_TEXT);
+    // The dump is pg_dump's custom format.
+    expect((await decrypted(dumps[0]!)).subarray(0, 5).toString()).toBe("PGDMP");
+
+    const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
+    expect(run).toMatchObject({ status: "succeeded", files_added: 2, error: null, dump_key: dumps[0] });
+    expect(Number(run.bytes)).toBe([...standIn.objects.values()].reduce((sum, object) => sum + object.body.length, 0));
+    expect(run.finished_at).not.toBeNull();
+    const manifest = await db().selectFrom("backup_files").select("file_key").orderBy("file_key").execute();
+    expect(manifest.map((row) => row.file_key)).toEqual([first, second].sort());
+  });
+
+  test("a second run uploads no file twice, and a new file once", async () => {
+    turnOn();
+    await storedFile("one");
+    await runBackup();
+    const third = await storedFile("two");
+    standIn.log = [];
+
+    expect(await runBackup()).toMatchObject({ status: "succeeded", files_added: 1 });
+    expect(standIn.writes("files/")).toEqual([`files/${third}.age`]);
+    expect(standIn.writes("db/")).toHaveLength(1);
+
+    standIn.log = [];
+    expect(await runBackup()).toMatchObject({ status: "succeeded", files_added: 0 });
+    expect(standIn.writes("files/")).toEqual([]);
+  });
+
+  test("a different bucket gets every file again", async () => {
+    turnOn();
+    await storedFile("one");
+    await runBackup();
+    const other = new S3StandIn("another-bucket");
+    await other.start();
+    try {
+      turnOn({ BACKUP_S3_ENDPOINT: other.endpoint, BACKUP_S3_BUCKET: other.bucket });
+      expect(await runBackup()).toMatchObject({ files_added: 1 });
+      expect(other.keys("files/")).toHaveLength(1);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  test("dumps older than BACKUP_KEEP_DAYS are pruned; files and newer dumps stay", async () => {
+    turnOn({ BACKUP_KEEP_DAYS: "30" });
+    await storedFile("one");
+    const now = new Date("2026-12-03T03:17:00Z");
+    const old = "db/2026-10-01T03-17-00Z.dump.age";
+    const recent = "db/2026-11-20T03-17-00Z.dump.age";
+    const oldFile = "files/aaaaaaaaold1.age";
+    for (const key of [old, recent, oldFile]) standIn.objects.set(key, { body: Buffer.from("x"), lastModified: new Date("2026-10-01T03:17:00Z") });
+
+    const result = await runBackup({ now });
+    expect(result).toMatchObject({ status: "succeeded", dumps_pruned: 1 });
+    expect(standIn.objects.has(old)).toBe(false);
+    expect(standIn.objects.has(recent)).toBe(true);
+    expect(standIn.objects.has("db/2026-12-03T03-17-00Z.dump.age")).toBe(true);
+    expect(standIn.objects.has(oldFile)).toBe(true);
+    expect(standIn.log.filter((line) => line.startsWith("DELETE"))).toEqual([`DELETE ${old}`]);
+  });
+
+  test("a refused upload records a failed run, with no manifest entry for what did not land", async () => {
+    turnOn();
+    const good = await storedFile("good");
+    const refused = await storedFile(FILE_TEXT);
+    standIn.refuse = (key) => key === `files/${refused}.age`;
+
+    await expect(runBackup()).rejects.toThrow(/AccessDenied/);
+    const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
+    expect(run.status).toBe("failed");
+    expect(run.finished_at).not.toBeNull();
+    expect(run.error).toMatch(/AccessDenied/);
+    expect(run.error).not.toContain(SECRET);
+    expect(run.error).not.toContain("Maya");
+
+    const manifest = await db().selectFrom("backup_files").select(["file_key", "object_key"]).execute();
+    expect(manifest.map((row) => row.file_key)).toEqual([good]);
+    for (const row of manifest) expect(standIn.objects.has(row.object_key)).toBe(true);
+
+    // The next night picks up where this one stopped.
+    standIn.refuse = () => false;
+    standIn.log = [];
+    expect(await runBackup()).toMatchObject({ status: "succeeded", files_added: 1 });
+    expect(standIn.writes("files/")).toEqual([`files/${refused}.age`]);
+  });
+
+  test("a failed dump records a failed run and leaves no dump in the bucket", async () => {
+    turnOn({ BACKUP_PG_DUMP: "false" });
+    await expect(runBackup()).rejects.toThrow(/database dump failed/);
+    expect(standIn.keys("db/")).toEqual([]);
+    const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
+    expect([run.status, run.error]).toEqual(["failed", "The database dump failed (pg_dump exited with code 1)."]);
+  });
+
+  test("a run left 'running' by a process that died is closed as interrupted", async () => {
+    turnOn();
+    await db().insertInto("backup_runs").values({ status: "running", started_at: new Date("2026-12-01T03:17:00Z") }).execute();
+    await runBackup();
+    const runs = await db().selectFrom("backup_runs").select(["status", "error"]).orderBy("id").execute();
+    expect(runs).toEqual([
+      { status: "failed", error: "Interrupted before it finished." },
+      { status: "succeeded", error: null },
+    ]);
+  });
+
+  test("nothing it logs or records carries journal text, file bytes or a key", async () => {
+    turnOn();
+    const refused = await storedFile(FILE_TEXT);
+    const lines: string[] = [];
+    const spies = (["log", "info", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(" "))),
+    );
+    try {
+      await runBackup();
+      standIn.refuse = (key) => key.startsWith("db/");
+      await runBackup().catch(() => undefined);
+      standIn.refuse = () => false;
+      turnOn({ BACKUP_PG_DUMP: "false" });
+      await runBackup().catch(() => undefined);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    const runs = await db().selectFrom("backup_runs").select("error").execute();
+    const everything = [...lines, ...runs.map((run) => run.error ?? "")].join("\n");
+    for (const secret of [SECRET, "Maya", "voice-memo-bytes", identity, "backup-access-key-id"]) expect(everything).not.toContain(secret);
+    expect(refused).toBeTruthy();
+  });
+});
+
+describe("backup status", () => {
+  test("off, then the last run, the last success and a warning after 48 hours", async () => {
+    expect((await backupStatus()).enabled).toBe(false);
+    turnOn();
+    expect(await backupStatus()).toEqual({ enabled: true, last_run: null, last_success_at: null, overdue: false });
+
+    const at = (iso: string) => new Date(iso);
+    await db()
+      .insertInto("backup_runs")
+      .values([
+        { status: "succeeded", started_at: at("2026-12-01T03:17:00Z"), finished_at: at("2026-12-01T03:19:00Z") },
+        { status: "failed", started_at: at("2026-12-02T03:17:00Z"), finished_at: at("2026-12-02T03:18:00Z"), error: "AccessDenied" },
+      ])
+      .execute();
+
+    const fresh = await backupStatus(at("2026-12-02T12:00:00Z"));
+    expect(fresh).toEqual({
+      enabled: true,
+      last_run: { status: "failed", started_at: "2026-12-02T03:17:00.000Z", finished_at: "2026-12-02T03:18:00.000Z" },
+      last_success_at: "2026-12-01T03:19:00.000Z",
+      overdue: false,
+    });
+    expect((await backupStatus(at("2026-12-03T03:20:00Z"))).overdue).toBe(true);
+  });
+
+  test("the status route carries it", async () => {
+    turnOn();
+    await db().insertInto("backup_runs").values({ status: "succeeded", started_at: new Date(), finished_at: new Date() }).execute();
+    const api = await client();
+    await api.signIn(await createOwner());
+    const status = (await api.get("/api/status")).json;
+    expect(status.backup).toMatchObject({ enabled: true, overdue: false, last_run: { status: "succeeded" } });
+    expect(JSON.stringify(status.backup)).not.toContain(SECRET);
+  });
+});
+
+describe("restore", () => {
+  const TARGET = "second_self_backups_restore_target";
+  const admin = () => new pg.Client({ connectionString: config().databaseUrl.replace(/\/([^/?]+)(\?|$)/, "/postgres$2") });
+  const targetUrl = () => config().databaseUrl.replace(/\/([^/?]+)(\?|$)/, `/${TARGET}$2`);
+
+  async function freshTarget(): Promise<void> {
+    const client = admin();
+    await client.connect();
+    await client.query(`DROP DATABASE IF EXISTS ${TARGET}`);
+    await client.query(`CREATE DATABASE ${TARGET}`);
+    await client.end();
+  }
+
+  afterAll(async () => {
+    const client = admin();
+    await client.connect();
+    await client.query(`DROP DATABASE IF EXISTS ${TARGET}`);
+    await client.end();
+  });
+
+  function bucket(): S3BackupBucket {
+    return new S3BackupBucket(config().backup!);
+  }
+
+  test("round trip: the newest dump into an empty database and every file into a storage folder", async () => {
+    turnOn();
+    const key = await storedFile(FILE_TEXT);
+    const other = await storedFile("another one");
+    await runBackup();
+    await freshTarget();
+    const identityFile = path.join(scratch, "identity.txt");
+    writeFileSync(identityFile, `# created: 2026-12-03T00:00:00Z\n# public key: ${recipient}\n${identity}\n`);
+    const root = path.join(scratch, "restored");
+
+    const result = await restoreBackup({ bucket: bucket(), identityFile, databaseUrl: targetUrl(), storageRoot: root });
+    expect(result.files).toBe(2);
+
+    const restored = new pg.Pool({ connectionString: targetUrl() });
+    try {
+      for (const table of ["entries", "assets", "files"]) {
+        const original = (await getPool().query(`SELECT * FROM ${table} ORDER BY id`)).rows;
+        const copy = (await restored.query(`SELECT * FROM ${table} ORDER BY id`)).rows;
+        expect(copy).toEqual(original);
+      }
+      expect((await restored.query("SELECT body FROM assets WHERE body IS NOT NULL LIMIT 1")).rows[0].body).toBe(JOURNAL);
+    } finally {
+      await restored.end();
+    }
+    const local = new LocalStorage(root);
+    for (const fileKey of [key, other]) {
+      const original = await new Promise<Buffer>(async (resolve) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of await storage().read(fileKey)) chunks.push(chunk as Buffer);
+        resolve(Buffer.concat(chunks));
+      });
+      expect(readFileSync(local.pathFor(fileKey)).equals(original)).toBe(true);
+    }
+  });
+
+  test("refuses a database that is not empty, and changes nothing", async () => {
+    turnOn();
+    await storedFile("one");
+    await runBackup();
+    const before = (await getPool().query("SELECT count(*)::int AS n FROM entries")).rows[0].n;
+    const identityFile = path.join(scratch, "identity.txt");
+    writeFileSync(identityFile, `${identity}\n`);
+    await expect(
+      restoreBackup({ bucket: bucket(), identityFile, databaseUrl: config().databaseUrl, storageRoot: path.join(scratch, "r") }),
+    ).rejects.toThrow(/not empty/);
+    expect((await getPool().query("SELECT count(*)::int AS n FROM entries")).rows[0].n).toBe(before);
+  });
+
+  test("a wrong identity fails plainly and restores nothing", async () => {
+    turnOn();
+    await runBackup();
+    await freshTarget();
+    const identityFile = path.join(scratch, "identity.txt");
+    writeFileSync(identityFile, `${await age.generateIdentity()}\n`);
+    await expect(restoreBackup({ bucket: bucket(), identityFile, databaseUrl: targetUrl(), storageRoot: path.join(scratch, "r") })).rejects.toThrow(
+      /identity/i,
+    );
+    const target = new pg.Client({ connectionString: targetUrl() });
+    await target.connect();
+    const tables = (await target.query("SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")).rows[0].n;
+    await target.end();
+    expect(tables).toBe(0);
+  });
+});
+
+describe("age streams", () => {
+  test("encrypt and decrypt a stream larger than one chunk, piece by piece", async () => {
+    const big = Buffer.alloc(3 * 64 * 1024 + 123, 7);
+    const encrypted: Buffer[] = [];
+    for await (const chunk of await encryptStream(Readable.from([big.subarray(0, 1000), big.subarray(1000)]), recipient)) encrypted.push(Buffer.from(chunk));
+    const out: Buffer[] = [];
+    for await (const chunk of await decryptStream(Readable.from(encrypted), identity)) out.push(Buffer.from(chunk));
+    expect(Buffer.concat(out).equals(big)).toBe(true);
+  });
+});

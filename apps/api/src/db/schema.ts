@@ -367,6 +367,29 @@ export interface RemindersTable {
   updated_at: Timestamp;
 }
 
+/** One nightly backup (src/backup). bigint columns come back from pg as strings. */
+export interface BackupRunsTable {
+  id: Generated<number>;
+  status: Generated<"running" | "succeeded" | "failed">;
+  started_at: Timestamp;
+  finished_at: NullableTimestamp;
+  dump_key: string | null;
+  bytes: ColumnType<string, number | undefined, number>;
+  files_added: Generated<number>;
+  dumps_pruned: Generated<number>;
+  error: string | null;
+}
+
+/** A stored file already whole in a backup bucket. */
+export interface BackupFilesTable {
+  bucket: string;
+  file_key: string;
+  object_key: string;
+  byte_size: ColumnType<string, number, number>;
+  run_id: number | null;
+  created_at: Generated<Timestamp>;
+}
+
 export interface VendorTranscriptsTable {
   id: Generated<number>;
   provider: string;
@@ -403,6 +426,8 @@ export interface Database {
   events: EventsTable;
   reminders: RemindersTable;
   vendor_transcripts: VendorTranscriptsTable;
+  backup_runs: BackupRunsTable;
+  backup_files: BackupFilesTable;
 }
 
 export type User = Selectable<UsersTable>;

@@ -1,0 +1,109 @@
+import { createWriteStream } from "node:fs";
+import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import pg from "pg";
+import { LocalStorage } from "../storage/local";
+import { decryptStream, identitiesIn } from "./age";
+import type { BackupBucket } from "./bucket";
+import { restoreDatabase } from "./postgres";
+
+// Bringing a backup back: the newest database dump (or a chosen one) into an
+// empty database, and every file into a storage folder laid out the way the
+// server's disk keeps them (src/storage/local.ts). Run on the owner's own
+// machine, with his age identity file; the server never has that file.
+
+export interface RestoreOptions {
+  bucket: BackupBucket;
+  /** The owner's age identity file, as age-keygen wrote it. */
+  identityFile: string;
+  /** An empty database. Anything else is refused. */
+  databaseUrl: string;
+  /** Where the files go: STORAGE_ROOT for the restored server. */
+  storageRoot: string;
+  /** A dump's key (db/...dump.age). The newest when left out. */
+  dumpKey?: string;
+  pgRestore?: string;
+  /** Progress lines. Nothing from the journal is in them. */
+  log?: (line: string) => void;
+}
+
+export interface RestoreResult {
+  dump: string;
+  /** Files written. */
+  files: number;
+  /** Files already in the storage folder, left as they were. */
+  present: number;
+}
+
+export async function restoreBackup(options: RestoreOptions): Promise<RestoreResult> {
+  const log = options.log ?? (() => undefined);
+  const identities = identitiesIn(await readFile(options.identityFile, "utf8"));
+  if (identities.length === 0) throw new Error(`${options.identityFile} holds no age identity (a line starting AGE-SECRET-KEY-).`);
+
+  await assertEmpty(options.databaseUrl);
+
+  const dumps = (await options.bucket.list("db/")).map((object) => object.key).filter((key) => key.endsWith(".dump.age")).sort();
+  const dump = options.dumpKey ?? dumps.at(-1);
+  if (!dump) throw new Error(`The bucket ${options.bucket.name} holds no database dump.`);
+  if (!dumps.includes(dump)) throw new Error(`The bucket ${options.bucket.name} has no dump called ${dump}.`);
+
+  log(`Restoring ${dump} into the database`);
+  await restoreDatabase(await open(options.bucket, dump, identities), options.databaseUrl, options.pgRestore ?? "pg_restore");
+
+  const local = new LocalStorage(path.resolve(options.storageRoot));
+  const files = (await options.bucket.list("files/")).map((object) => object.key).filter((key) => key.endsWith(".age"));
+  log(`Restoring ${files.length} file(s) into ${local.root}`);
+  let written = 0;
+  let present = 0;
+  for (const objectKey of files) {
+    const key = objectKey.slice("files/".length, -".age".length);
+    const target = local.pathFor(key);
+    if (await stat(target).then(() => true, () => false)) {
+      present += 1;
+      continue;
+    }
+    await mkdir(path.dirname(target), { recursive: true });
+    const partial = `${target}.restoring`;
+    try {
+      await pipeline(await open(options.bucket, objectKey, identities), createWriteStream(partial));
+      await rename(partial, target);
+    } catch (error) {
+      await rm(partial, { force: true });
+      throw error;
+    }
+    written += 1;
+    if (written % 100 === 0) log(`${written} file(s) restored`);
+  }
+  log(`Done: ${written} file(s) restored, ${present} already there`);
+  return { dump, files: written, present };
+}
+
+async function open(bucket: BackupBucket, key: string, identities: string[]) {
+  try {
+    return await decryptStream(await bucket.download(key), identities);
+  } catch (error) {
+    if (/no identity matched/i.test((error as Error).message)) throw new Error(`This identity cannot open ${key}: it was encrypted to a different age key.`);
+    throw error;
+  }
+}
+
+/** Refuses a database that holds any table, view or sequence outside Postgres's own schemas. */
+async function assertEmpty(databaseUrl: string): Promise<void> {
+  const client = new pg.Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const { rows } = await client.query<{ count: number }>(
+      `SELECT count(*)::int AS count
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+          AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'
+          AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')`,
+    );
+    if (rows[0]!.count > 0) {
+      throw new Error(`The target database ${client.database} is not empty (${rows[0]!.count} tables, views or sequences). Restore only into a new, empty database (createdb).`);
+    }
+  } finally {
+    await client.end();
+  }
+}
