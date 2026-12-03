@@ -73,8 +73,17 @@ export interface EntriesTable {
   client_uid: string | null;
   processed_at: NullableTimestamp;
   archived_at: NullableTimestamp;
+  /** The chain of pipeline jobs that may work on this entry; null once it finished. */
+  pipeline_chain: string | null;
+  /** What that chain was asked to redo, carried into a newer chain that replaces it unfinished. */
+  pipeline_owed: ColumnType<PipelineOwed | null, string | null | undefined, string | null>;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+export interface PipelineOwed {
+  force: string[];
+  versions: Record<string, number>;
 }
 
 export interface AssetsTable {

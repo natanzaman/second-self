@@ -1,0 +1,75 @@
+import type { PassName } from "@second-self/shared";
+import { randomUUID } from "node:crypto";
+import { db, json, lockPool } from "../db";
+import type { PipelineOwed } from "../db/schema";
+
+// Only one chain of jobs works on an entry at a time, and the newest wins.
+//
+// Two things keep chains apart:
+//
+// - Each request to process an entry gives it a new chain id. A job carries the
+//   id of the chain it belongs to and, before it does anything, checks that it
+//   is still the entry's chain; if not, it stops quietly and queues nothing.
+//   A newer chain takes over any passes the older one was asked to redo and had
+//   not finished, so a retry never drops what a date change asked for.
+//
+// - Each job holds a per-entry Postgres advisory lock for as long as it works.
+//   A job of the newer chain waits for an older job already mid-pass (a long
+//   model call) to finish, then reads what that job wrote. So no two passes
+//   ever work on one entry at once, an older chain never writes after a newer
+//   one has started its work, and the newer chain always sees the newest data.
+//   The lock lives on a connection of its own and goes if the process dies.
+
+/** The advisory lock space for entries (the two-number form, apart from the migrator's lock). */
+const LOCK_CLASS = 4_210;
+/** How often a job waiting for the entry's lock tries again. */
+const LOCK_POLL_MS = 100;
+
+/** Starts a new chain for the entry, carrying forward what an unfinished one still owed. */
+export async function startChain(entryId: number, request: { force: PassName[]; versions: Partial<Record<PassName, number>> }): Promise<{ chain: string; owed: PipelineOwed }> {
+  const chain = randomUUID();
+  const owed = await db()
+    .transaction()
+    .execute(async (tx) => {
+      const row = await tx.selectFrom("entries").select(["pipeline_chain", "pipeline_owed"]).where("id", "=", entryId).forUpdate().executeTakeFirstOrThrow();
+      const before: PipelineOwed | null = row.pipeline_chain ? row.pipeline_owed : null;
+      const owed: PipelineOwed = {
+        force: [...new Set([...(before?.force ?? []), ...request.force])],
+        versions: { ...before?.versions, ...request.versions } as Record<string, number>,
+      };
+      await tx.updateTable("entries").set({ pipeline_chain: chain, pipeline_owed: json(owed) }).where("id", "=", entryId).execute();
+      return owed;
+    });
+  return { chain, owed };
+}
+
+/** Whether a job's chain is still the one that may work on the entry. Jobs queued before chains existed carry none. */
+export async function isCurrentChain(entryId: number, chain: string | undefined): Promise<boolean> {
+  const row = await db().selectFrom("entries").select("pipeline_chain").where("id", "=", entryId).executeTakeFirst();
+  return !!row && (row.pipeline_chain ?? null) === (chain ?? null);
+}
+
+/** Runs `work` holding the entry's lock, waiting for it if another job has it. */
+export async function withEntryLock<T>(entryId: number, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+  for (;;) {
+    if (signal?.aborted) throw new Error("The job was stopped while waiting for its entry");
+    const client = await lockPool().connect();
+    let held = false;
+    try {
+      held = (await client.query<{ held: boolean }>("SELECT pg_try_advisory_lock($1::int, $2::int) AS held", [LOCK_CLASS, entryId])).rows[0]!.held;
+      if (held) return await work();
+    } finally {
+      if (held) {
+        // If the unlock itself fails, drop the connection: closing it releases the lock.
+        const released = await client.query("SELECT pg_advisory_unlock($1::int, $2::int)", [LOCK_CLASS, entryId]).then(
+          () => true,
+          () => false,
+        );
+        client.release(!released);
+      } else {
+        client.release();
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+  }
+}

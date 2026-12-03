@@ -89,6 +89,16 @@ work that is missing and queues the next. A provider outage is retried up to
 five times with a growing delay. The entry and its files are already stored
 before the first job runs.
 
+Only one chain works on an entry at a time, and the newest request wins. Each
+request (an upload, a retry, a date change, an added input, a corrected
+transcript) gives the entry a new chain id (`entries.pipeline_chain`); a job of
+an older chain stops quietly at its next step. Each job holds a per-entry
+Postgres advisory lock while it works, on a small pool of its own, so a newer
+chain waits for an older job already mid-pass and then reads what it wrote.
+Passes an unfinished chain was asked to redo (`entries.pipeline_owed`) carry
+into the chain that replaces it, so a retry never drops what a date change
+asked for.
+
 An entry is captured once its inputs are read and split into moments. If
 normalize or segment cannot finish, the entry is marked failed. The passes
 after that only add to it: if one fails, its pipeline run says why, the entry
