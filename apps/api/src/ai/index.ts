@@ -5,6 +5,7 @@ import { ClaudeProvider, claudeKey } from "./providers/claude";
 import { DeepgramProvider, deepgramKey } from "./providers/deepgram";
 import { GeminiProvider, geminiKey, geminiModelName } from "./providers/gemini";
 import { OpenAiProvider, openAiKey } from "./providers/openai";
+import { metered } from "./metering";
 import { cost } from "./prices";
 import { NotConfigured, type Adapters, type Llm, type SpeechToText } from "./types";
 
@@ -179,14 +180,15 @@ export function speechProvider(name: string): SpeechToText {
 export const ai = {
   /** The adapter for a capability. A pass that uses the language model says which pass it is with `use`. */
   for<K extends AiCapability>(capability: K, options: Use = {}): Adapters[K] {
+    // Metered: inside a pipeline run each paid call is checked against the budget and its cost counted.
     const adapter = overridden(capability, options.use);
     if (adapter !== undefined) {
       if (!adapter) throw new NotConfigured(notConfigured(capability, options.use));
-      return adapter;
+      return metered(adapter);
     }
     const chosen = setting(capability, options.use);
     if (!chosen) throw new NotConfigured(notConfigured(capability, options.use));
-    return build(capability, chosen[0], chosen[1]);
+    return metered(build(capability, chosen[0], chosen[1]));
   },
 
   available(capability: AiCapability, options: Use = {}): boolean {

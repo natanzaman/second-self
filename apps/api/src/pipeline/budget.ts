@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { currentMeter, meterSpent } from "../ai/metering";
 import { db } from "../db";
 import { ownerTimeZone } from "../domain/extraction";
 
@@ -43,11 +44,15 @@ export function pausedSentence(limit: number): string {
   return `Paused: this month's model budget of ${dollars(limit)} is used up. Raise AI_MONTHLY_LIMIT_USD or wait until next month.`;
 }
 
-/** The reason a paid call may not be made now, or null when it may. */
+/**
+ * The reason a paid call may not be made now, or null when it may. Inside a
+ * pipeline run, what the run has spent so far counts too: it is not in
+ * pipeline_runs until the run ends.
+ */
 export async function budgetStop(): Promise<string | null> {
   const limit = monthlyLimitUsd();
   if (limit === null) return null;
-  return (await monthSpendUsd()) >= limit ? pausedSentence(limit) : null;
+  return (await monthSpendUsd()) + meterSpent(currentMeter()) >= limit ? pausedSentence(limit) : null;
 }
 
 /** Call before each paid model call: throws BudgetReached once this month's budget is used up. */

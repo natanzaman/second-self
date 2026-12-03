@@ -86,19 +86,19 @@ describe("configuration", () => {
     const main = new RoutedLlm();
     const small = new RoutedLlm({}, "fake-small");
     await ai.with({ llm: main, llm_by_pass: { extract: small } }, async () => {
-      expect(ai.for("llm", { use: "extract" })).toBe(small);
-      expect(ai.for("llm", { use: "propose" })).toBe(main);
-      expect(ai.for("llm")).toBe(main);
+      expect(ai.for("llm", { use: "extract" }).model).toBe("fake-small");
+      expect(ai.for("llm", { use: "propose" }).model).toBe("fake-llm");
+      expect(ai.for("llm").model).toBe("fake-llm"); // adapters come back metered, so compared by name
       expect(ai.llmByPass()).toEqual({ extract: { provider: "fake", model: "fake-small" } });
       // A later override for the whole model keeps the pass's own.
       await ai.with({ llm: new RoutedLlm({}, "fake-other") }, async () => {
-        expect(ai.for("llm", { use: "extract" })).toBe(small);
+        expect(ai.for("llm", { use: "extract" }).model).toBe("fake-small");
       });
     });
     // A fake for the main model alone wins over any per-pass setting in the environment.
     process.env.AI_LLM_EXTRACT = "openai:gpt-5.4-mini";
     await ai.with({ llm: main }, async () => {
-      expect(ai.for("llm", { use: "extract" })).toBe(main);
+      expect(ai.for("llm", { use: "extract" }).model).toBe("fake-llm");
       expect(ai.llmByPass()).toEqual({});
     });
     expect(ai.available("llm", { use: "extract" })).toBe(true);

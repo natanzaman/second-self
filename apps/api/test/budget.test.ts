@@ -1,7 +1,8 @@
 import { sql } from "kysely";
 import { describe, expect, test } from "vitest";
-import { ai } from "../src/ai";
-import { db } from "../src/db";
+import { AiError, ai } from "../src/ai";
+import { db, json } from "../src/db";
+import { currentRulebook } from "../src/domain/rulebooks";
 import { FakeEmbedding, FakeSpeech } from "./support/fake-ai";
 import { RoutedLlm, item } from "./support/fake-extraction";
 import { activeMoments, client, createOwner, firstAsset, mediaEntry, process as run, reload, runsOf, textEntry } from "./support/helpers";
@@ -115,5 +116,41 @@ describe("the monthly model budget", () => {
     const entry = await ai.with({ llm }, async () => run(await textEntry(LONG)));
     expect(llm.count("extraction")).toBe(1);
     expect((await reload(entry)).status).toBe("ready");
+  });
+
+  describe("within one pass", () => {
+    /** Reads each moment in a request of its own; the second request breaks. */
+    async function oneMomentPerRequest() {
+      const rulebook = await currentRulebook("extract");
+      await db().updateTable("rulebooks").set({ params: json({ ...rulebook.params, window_moments: 1 }) }).where("id", "=", rulebook.id).execute();
+    }
+
+    test("a pass that paid for some requests and then failed still records what it spent", async () => {
+      await oneMomentPerRequest();
+      let calls = 0;
+      const llm = new RoutedLlm({
+        extraction: () => {
+          calls += 1;
+          if (calls === 2) throw new AiError("The model's answer could not be read");
+          return { extractions: [] };
+        },
+      });
+      const entry = await ai.with({ llm }, async () => run(await textEntry(LONG)));
+      expect(calls).toBe(2);
+      const [extract] = await runsOf(entry, "extract");
+      expect(extract!.status).toBe("failed");
+      expect(Number(extract!.cost_usd)).toBeCloseTo(0.003, 6);
+    });
+
+    test("the budget is checked between the requests of one pass, counting what the pass has spent so far", async () => {
+      await oneMomentPerRequest();
+      process.env.AI_MONTHLY_LIMIT_USD = "1";
+      await spent(0.998);
+      const llm = new RoutedLlm();
+      const entry = await ai.with({ llm }, async () => run(await textEntry(LONG)));
+      expect(llm.count("extraction")).toBe(1); // 0.998 + 0.003 reached the ceiling before the second
+      expect([entry.status, entry.status_detail]).toEqual(["failed", PAUSED]);
+      expect(Number((await runsOf(entry, "extract"))[0]!.cost_usd)).toBeCloseTo(0.003, 6);
+    });
   });
 });

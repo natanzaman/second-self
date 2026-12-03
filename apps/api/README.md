@@ -186,8 +186,9 @@ has reached it:
 
 The settings screen and `GET /api/status` show the month's spend
 (`spend_month_usd`) and the ceiling (`monthly_limit_usd`, null for none). A
-single pass can go a little past the ceiling: it is checked before each call,
-not during one.
+pass checks before each of its paid calls, counting what it has spent so far,
+so it goes past the ceiling by at most one call. A run that fails part-way
+still records the cost of the calls it already paid for.
 
 Date words ("tomorrow", "by Friday") are classified by the model and turned
 into dates in code (`src/domain/when.ts`), counted from the day the entry is
