@@ -241,7 +241,7 @@ function check(what, ok, detail = "") {
   check("suggestions still pending from the entry are listed with the way to the inbox", (await tid("entry-suggestion").count()) === 1 && (await page.getByRole("link", { name: "Open the inbox" }).count()) === 1);
   await page.getByRole("button", { name: "What the AI did with this entry" }).click();
   await tid("run").first().waitFor();
-  check("the new passes are named in plain words", (await page.getByText("Find people, plans and things done").isVisible()) && (await page.getByText("Suggest tasks, reminders and plans").isVisible()));
+  check("the new passes are named in plain words", (await page.getByText("Find people, plans and things done").isVisible()) && (await page.getByText("Suggest tasks, reminders, plans and tracks").isVisible()));
   await tid("found").scrollIntoViewIfNeeded();
   await shot("p2-09-entry");
 

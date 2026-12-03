@@ -2,13 +2,13 @@ import { TRACK_KINDS, type CreateTrackGroupRequest, type CreateTrackRequest, typ
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Switch, View } from "react-native";
 import { api } from "../../lib/api";
-import { numberText, parseAmount, SHAPE_NAMES, WEEKDAY_LETTERS, WEEKDAY_NAMES } from "../../lib/tracks";
+import { numberText, parseAmount, SHAPE_NAMES } from "../../lib/tracks";
 import { useTheme } from "../../theme";
 import { Button, Field, LinkText, Row } from "../../ui/controls";
 import { DateInput, TimeInput } from "../../ui/pickers";
 import { T } from "../../ui/Text";
 import { failureText } from "../SuggestionBlock";
-import { Chip, GroupChips, Problem } from "./parts";
+import { Chip, GroupChips, Problem, WeekdayPicker } from "./parts";
 
 const SHAPE_HINTS: Record<TrackKind, string> = {
   daily: "Tick it daily",
@@ -158,27 +158,7 @@ export function TrackForm({ track, onSaved, onCancel }: Props) {
         <View style={{ gap: 8 }}>
           {label(byDays ? "Which days" : "How many days a week")}
           {byDays ? (
-            <View accessibilityLabel="Which days" style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-              {WEEKDAY_LETTERS.map((letter, index) => {
-                const day = index + 1;
-                const on = days.includes(day);
-                return (
-                  <Pressable
-                    key={day}
-                    accessibilityRole="checkbox"
-                    accessibilityLabel={WEEKDAY_NAMES[index]}
-                    accessibilityState={{ checked: on }}
-                    aria-checked={on}
-                    onPress={() => setDays(on ? days.filter((item) => item !== day) : [...days, day])}
-                    style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.line, backgroundColor: on ? colors.ink : "transparent", alignItems: "center", justifyContent: "center" }}
-                  >
-                    <T variant="small" weight="medium" color={on ? colors.paper : colors.inkSoft}>
-                      {letter}
-                    </T>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <WeekdayPicker days={days} onChange={setDays} />
           ) : (
             <View accessibilityRole="radiogroup" accessibilityLabel="How many days a week" style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
               {[1, 2, 3, 4, 5, 6, 7].map((number) => (

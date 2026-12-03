@@ -1,5 +1,7 @@
 import {
+  TRACK_OFFER_KINDS,
   trackShapeProblems,
+  type SuggestionProposal,
   type CreateTrackGroupRequest,
   type CreateTrackRequest,
   type CreateTrackStepRequest,
@@ -331,13 +333,21 @@ function checkShape(kind: TrackKind, fields: Parameters<typeof trackShapeProblem
   if (problem) throw invalid(problem.message);
 }
 
+/** The longest a track's title may be, as the shared contract says. */
+export const TITLE_MAX = 200;
+
+function checkTitle(title: string): void {
+  if (!title) throw invalid("Give it a title.");
+  if (title.length > TITLE_MAX) throw invalid(`Keep the title to ${TITLE_MAX} characters.`);
+}
+
 export async function createTrack(
   values: CreateTrackRequest & { suggestion_id?: number | null; core_memory_id?: number | null },
   today: string,
   conn: Db = db(),
 ): Promise<TrackRow> {
   const title = values.title.trim();
-  if (!title) throw invalid("Give it a title.");
+  checkTitle(title);
   checkShape(values.kind, values);
   const startedOn = values.started_on ?? today;
   checkStart(startedOn, today);
@@ -387,7 +397,7 @@ async function updateTrackIn(conn: Db, id: number, changes: UpdateTrackRequest, 
   const pick = <T>(change: T | undefined, current: T): T => (change === undefined ? current : change);
 
   const title = changes.title === undefined ? row.title : changes.title.trim();
-  if (!title) throw invalid("Give it a title.");
+  checkTitle(title);
   const shape = {
     target_per_day: pick(changes.target_per_day, num(row.target_per_day)),
     unit: changes.unit === undefined ? row.unit : changes.unit?.trim() || null,
@@ -576,28 +586,100 @@ export async function acceptGoalTrack(
   goal: { id: number; entry_id: number | null },
   values: { title: string; core_memory_id: number; today: string },
 ): Promise<TrackRow> {
-  const earlier = await tx.selectFrom("tracks").selectAll().where("suggestion_id", "=", goal.id).forUpdate().executeTakeFirst();
-  if (earlier) {
-    // Back to the status it had when the undo archived it. One the owner had
-    // archived themselves before the undo stays archived.
-    const status = earlier.status === "archived" && earlier.status_before_undo ? earlier.status_before_undo : earlier.status;
-    return tx
-      .updateTable("tracks")
-      .set({ status, status_before_undo: null, core_memory_id: values.core_memory_id, updated_at: new Date() })
-      .where("id", "=", earlier.id)
-      .returningAll()
-      .executeTakeFirstOrThrow();
-  }
+  const earlier = await restoreSuggestionTrack(tx, goal.id, { core_memory_id: values.core_memory_id });
+  if (earlier) return earlier;
   const entryDay = goal.entry_id !== null ? (await tx.selectFrom("entries").select("occurred_on").where("id", "=", goal.entry_id).executeTakeFirst())?.occurred_on : undefined;
   // An entry dated outside what a start may be (before 2000) starts the track today instead.
   const startedOn = entryDay && entryDay >= EARLIEST_DAY && entryDay <= values.today ? entryDay : values.today;
   return createTrack({ kind: "goal", title: values.title, started_on: startedOn, suggestion_id: goal.id, core_memory_id: values.core_memory_id }, values.today, tx);
 }
 
+/** The track a suggestion made before, locked, to bring back as it was when it is accepted again. */
+async function restoreSuggestionTrack(tx: Db, suggestionId: number, changes: Partial<Pick<TrackRow, "core_memory_id">> = {}): Promise<TrackRow | null> {
+  const earlier = await tx.selectFrom("tracks").selectAll().where("suggestion_id", "=", suggestionId).forUpdate().executeTakeFirst();
+  if (!earlier) return null;
+  // Back to the status it had when the undo archived it. One the owner had
+  // archived themselves before the undo stays archived.
+  const status = earlier.status === "archived" && earlier.status_before_undo ? earlier.status_before_undo : earlier.status;
+  return tx
+    .updateTable("tracks")
+    .set({ status, status_before_undo: null, ...changes, updated_at: new Date() })
+    .where("id", "=", earlier.id)
+    .returningAll()
+    .executeTakeFirstOrThrow();
+}
+
 /**
- * Undoing the goal puts its track aside: archived, never deleted, remembering
- * the status it had so accepting again restores it. Steps the owner added stay
- * as they are, open and on the track: they are the owner's tasks.
+ * The track an accepted track offer makes, made exactly as POST /api/tracks
+ * makes one (createTrack: the same shape rules, start and group checks), from
+ * the proposal with your changes over it. Undone and accepted again, the same
+ * track comes back as it was, as a goal's does.
+ */
+export async function acceptTrackOffer(
+  tx: Db,
+  offer: { id: number; title: string; proposal: SuggestionProposal },
+  final: SuggestionProposal & { title: string },
+  changes: SuggestionProposal,
+  today: string,
+): Promise<{ track: TrackRow; decision: Record<string, unknown> | null }> {
+  const earlier = await tx.selectFrom("tracks").selectAll().where("suggestion_id", "=", offer.id).forUpdate().executeTakeFirst();
+  if (earlier) {
+    // The shape is set when a track is made: a different one is refused, the track's own sent back is no change.
+    const days = (value: number[] | null | undefined) => JSON.stringify(value ? [...value].sort((a, b) => a - b) : null);
+    const reshaped =
+      (changes.track_kind !== undefined && changes.track_kind !== earlier.kind) ||
+      (changes.days_of_week !== undefined && days(changes.days_of_week) !== days(earlier.days_of_week)) ||
+      (changes.times_per_week !== undefined && (changes.times_per_week ?? null) !== earlier.times_per_week);
+    if (reshaped) throw invalid("A track's shape is set when it is made. Change it on the track's page, or make a new track.");
+    await restoreSuggestionTrack(tx, offer.id);
+    // A new title, group or nudge is applied as PATCH /api/tracks/:id applies it.
+    const update: UpdateTrackRequest = {};
+    if (changes.title !== undefined && changes.title.trim() !== earlier.title) update.title = changes.title;
+    if (changes.group_id !== undefined && changes.group_id !== earlier.group_id) update.group_id = changes.group_id;
+    if (changes.nudge_time !== undefined && changes.nudge_time !== earlier.nudge_time) update.nudge_time = changes.nudge_time;
+    const track = await updateTrackIn(tx, earlier.id, update, today);
+    return { track, decision: standingDecision(offer, track) };
+  }
+  const kind = final.track_kind;
+  if (!kind || !(TRACK_OFFER_KINDS as readonly string[]).includes(kind)) throw invalid("Choose every day, certain days or stop doing.");
+  const track = await createTrack(
+    {
+      kind,
+      title: final.title,
+      days_of_week: final.days_of_week ?? null,
+      times_per_week: final.times_per_week ?? null,
+      nudge_time: final.nudge_time ?? null,
+      group_id: final.group_id ?? null,
+      started_on: final.started_on ?? today,
+      suggestion_id: offer.id,
+    },
+    today,
+    tx,
+  );
+  return { track, decision: null };
+}
+
+/** How a track differs from the offer it came from, field by field, as the offer names them. */
+function standingDecision(offer: { title: string; proposal: SuggestionProposal }, track: TrackRow): Record<string, unknown> {
+  const proposed: Record<string, unknown> = { title: offer.title, ...offer.proposal };
+  const stands: Record<string, unknown> = {
+    title: track.title,
+    track_kind: track.kind,
+    days_of_week: track.days_of_week,
+    times_per_week: track.times_per_week,
+    group_id: track.group_id,
+    nudge_time: track.nudge_time,
+  };
+  const differing: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(stands)) if (JSON.stringify(value ?? null) !== JSON.stringify(proposed[key] ?? null)) differing[key] = value;
+  return differing;
+}
+
+/**
+ * Undoing a goal or a track offer puts its track aside: archived, never
+ * deleted, remembering the status it had so accepting again restores it.
+ * Steps the owner added to a goal stay as they are, open and on the track:
+ * they are the owner's tasks. Marked days stay too.
  */
 export async function archiveGoalTrack(tx: Db, suggestionId: number, now: Date): Promise<void> {
   await tx

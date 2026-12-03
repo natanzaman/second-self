@@ -716,7 +716,7 @@ function Runs({ entryId, refreshKey }: { entryId: number; refreshKey: string }) 
     extract: "Find people, plans and things done",
     resolve: "Match names to who you already know",
     connect: "Link what comes up together, and prepare for search",
-    propose: "Suggest tasks, reminders and plans",
+    propose: "Suggest tasks, reminders, plans and tracks",
   };
   const outcomes: Record<PipelineRun["status"], string> = { succeeded: "Done", skipped: "Skipped", failed: "Failed", running: "Running" };
 
