@@ -1,16 +1,21 @@
 -- Nightly backups to a bucket the owner controls (src/backup).
 --
--- backup_runs: one row per run. error is a short plain message (an error's
--- name or a fixed sentence): never journal text, a file's bytes or a key.
--- bytes counts what was uploaded, after encryption.
+-- backup_runs: one row per run. A run is partial when its dump is whole but
+-- some files could not be backed up (files_failed); files_skipped counts files
+-- whose upload had not fully landed yet. error is short plain text (an error's
+-- name, a fixed sentence, and for a partial run the storage keys of the files
+-- that failed, which are random ids): never journal text, file bytes or a
+-- secret. bytes counts what was uploaded, after encryption.
 CREATE TABLE backup_runs (
   id bigserial PRIMARY KEY,
-  status text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'succeeded', 'failed')),
+  status text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'succeeded', 'partial', 'failed')),
   started_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz,
   dump_key text,
   bytes bigint NOT NULL DEFAULT 0,
   files_added integer NOT NULL DEFAULT 0,
+  files_failed integer NOT NULL DEFAULT 0,
+  files_skipped integer NOT NULL DEFAULT 0,
   dumps_pruned integer NOT NULL DEFAULT 0,
   error text
 );

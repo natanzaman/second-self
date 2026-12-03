@@ -21,9 +21,19 @@ export function backupLine(backup: BackupStatus | undefined, format: LineFormat 
   if (!backup.enabled) return "Backups off";
   const last = backup.last_run;
   const good = backup.last_success_at ? when(backup.last_success_at, format) : null;
-  const overdue = backup.overdue ? (good ? ` None has worked for over ${BACKUP_OVERDUE_HOURS} hours.` : " None has worked yet.") : "";
+  const warning = backup.overdue ? (good ? `None has worked for over ${BACKUP_OVERDUE_HOURS} hours.` : "None has worked yet.") : null;
   if (!last) return "No backup yet";
+  const ended = when(last.finished_at ?? last.started_at, format);
+  // Sentences joined with ". ", the last one without a full stop unless it is the warning.
+  const say = (...parts: (string | null)[]) => {
+    const kept = parts.filter((part): part is string => Boolean(part));
+    return kept.map((part, index) => (index < kept.length - 1 && !part.endsWith(".") ? `${part}.` : part)).join(" ");
+  };
   if (last.status === "running") return good ? `Backing up now. Last backup: ${good}` : "Backing up now";
-  if (last.status === "failed") return `Last backup failed (${when(last.finished_at ?? last.started_at, format)}).${good ? ` Last good one: ${good}` : ""}${overdue && good ? "." : ""}${overdue}`;
-  return `Last backup: ${good ?? when(last.finished_at ?? last.started_at, format)}${overdue ? `.${overdue}` : ""}`;
+  if (last.status === "failed") return say(`Last backup failed (${ended})`, good && `Last good one: ${good}`, warning);
+  if (last.status === "partial") {
+    const count = `${last.files_failed} file${last.files_failed === 1 ? "" : "s"}`;
+    return say(`Last backup left ${count} out (${ended})`, good && `Last full one: ${good}`, warning);
+  }
+  return say(`Last backup: ${good ?? ended}`, warning);
 }

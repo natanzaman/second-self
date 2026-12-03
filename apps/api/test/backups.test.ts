@@ -1,6 +1,6 @@
 import * as age from "age-encryption";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -302,29 +302,76 @@ describe("a backup run", () => {
     expect([run.status, run.error, run.dump_key]).toEqual(["failed", "The database dump failed (pg_dump exited with code 3).", null]);
   });
 
-  test("a refused upload records a failed run, with no manifest entry for what did not land", async () => {
+  test("a refused or changed file is counted and named, the rest go on, and the run is partial", async () => {
     turnOn();
-    const good = await storedFile("good");
     const refused = await storedFile(FILE_TEXT);
+    const changed = await storedFile("changed between check and read");
+    const good = await storedFile("good");
+    await db().insertInto("files").values({ key: "neverlanded03", filename: "a.m4a", content_type: "audio/mp4", byte_size: 10 }).execute();
     standIn.refuse = (key) => key === `files/${refused}.age`;
-
-    await expect(runBackup()).rejects.toThrow(/AccessDenied/);
+    const changedPath = new LocalStorage(config().storage.root).pathFor(changed);
+    // The file grows after it was checked and before it is read.
+    const files = storage();
+    const read = files.read.bind(files);
+    const spy = vi.spyOn(files, "read").mockImplementation(async (key, range) => {
+      if (key === changed) appendFileSync(changedPath, " and more");
+      return read(key, range);
+    });
+    const bucket = new S3BackupBucket(config().backup!);
+    const result = await runBackup({ bucket }).finally(() => spy.mockRestore());
+    expect(result).toMatchObject({ status: "partial", files_added: 1, files_failed: 2, files_skipped: 1 });
     const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
-    expect(run.status).toBe("failed");
+    expect(run).toMatchObject({ status: "partial", files_added: 1, files_failed: 2, files_skipped: 1 });
     expect(run.finished_at).not.toBeNull();
-    expect(run.error).toMatch(/AccessDenied/);
+    expect(run.error).toContain("2 file(s) could not be backed up");
+    expect(run.error).toContain(`${refused}: The backup bucket refused a request: AccessDenied (HTTP 403).`);
+    expect(run.error).toContain(`${changed}: its bytes did not match its record`);
     expect(run.error).not.toContain(SECRET);
     expect(run.error).not.toContain("Maya");
-
+    // The dump is whole and marked, and only the file that went whole is in the manifest.
+    expect(standIn.keys("db/").filter((key) => key.endsWith(".ok"))).toHaveLength(1);
     const manifest = await db().selectFrom("backup_files").select(["file_key", "object_key"]).execute();
     expect(manifest.map((row) => row.file_key)).toEqual([good]);
-    for (const row of manifest) expect(standIn.objects.has(row.object_key)).toBe(true);
+    // A changed file's object is not left behind as if it were good.
+    expect(standIn.objects.has(`files/${changed}.age`)).toBe(false);
 
-    // The next night picks up where this one stopped.
+    // The next night picks up the one the bucket refused.
     standIn.refuse = () => false;
     standIn.log = [];
-    expect(await runBackup()).toMatchObject({ status: "succeeded", files_added: 1 });
+    expect(await runBackup()).toMatchObject({ files_added: 1 });
     expect(standIn.writes("files/")).toEqual([`files/${refused}.age`]);
+  });
+
+  test("a bucket that refuses file after file fails the run instead of trying every one", async () => {
+    turnOn();
+    for (let i = 0; i < 12; i += 1) await storedFile(`file ${i}`);
+    standIn.refuse = (key) => key.startsWith("files/");
+    await expect(runBackup()).rejects.toThrow(/AccessDenied/);
+    expect(standIn.log.filter((line) => line.startsWith("REFUSED files/"))).toHaveLength(10);
+    const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
+    expect([run.status, run.files_failed]).toEqual(["failed", 10]);
+  });
+
+  test("after a partial run, old dumps are pruned but the newest fully good one is kept", async () => {
+    turnOn({ BACKUP_KEEP_DAYS: "30" });
+    const refused = await storedFile("refused");
+    standIn.refuse = (key) => key === `files/${refused}.age`;
+    const put = (key: string) => standIn.objects.set(key, { body: Buffer.from("x"), lastModified: new Date() });
+    // The last fully good run was long ago; one partial run since, also old.
+    const good = "db/2026-09-01T03-17-00Z";
+    const olderPartial = "db/2026-10-01T03-17-00Z";
+    for (const key of [`${good}.dump.age`, `${good}.ok`, `${olderPartial}.dump.age`, `${olderPartial}.ok`]) put(key);
+    await db()
+      .insertInto("backup_runs")
+      .values([
+        { status: "succeeded", started_at: new Date("2026-09-01T03:17:00Z"), finished_at: new Date("2026-09-01T03:20:00Z"), dump_key: `${good}.dump.age` },
+        { status: "partial", started_at: new Date("2026-10-01T03:17:00Z"), finished_at: new Date("2026-10-01T03:20:00Z"), dump_key: `${olderPartial}.dump.age` },
+      ])
+      .execute();
+    const result = await runBackup({ now: new Date("2026-12-03T03:17:00Z") });
+    expect(result).toMatchObject({ status: "partial", dumps_pruned: 1 });
+    expect(standIn.objects.has(`${good}.dump.age`)).toBe(true);
+    expect(standIn.objects.has(`${olderPartial}.dump.age`)).toBe(false);
   });
 
   test("a failed dump records a failed run and leaves no dump in the bucket", async () => {
@@ -388,11 +435,26 @@ describe("backup status", () => {
     const fresh = await backupStatus(at("2026-12-02T12:00:00Z"));
     expect(fresh).toEqual({
       enabled: true,
-      last_run: { status: "failed", started_at: "2026-12-02T03:17:00.000Z", finished_at: "2026-12-02T03:18:00.000Z" },
+      last_run: { status: "failed", started_at: "2026-12-02T03:17:00.000Z", finished_at: "2026-12-02T03:18:00.000Z", files_failed: 0 },
       last_success_at: "2026-12-01T03:19:00.000Z",
       overdue: false,
     });
     expect((await backupStatus(at("2026-12-03T03:20:00Z"))).overdue).toBe(true);
+  });
+
+  test("a partial run shows as partial, with its count, and does not count as fully good", async () => {
+    turnOn();
+    const at = (iso: string) => new Date(iso);
+    await db()
+      .insertInto("backup_runs")
+      .values({ status: "partial", started_at: at("2026-12-02T03:17:00Z"), finished_at: at("2026-12-02T03:20:00Z"), files_failed: 2, dump_key: "db/x.dump.age" })
+      .execute();
+    expect(await backupStatus(at("2026-12-02T12:00:00Z"))).toEqual({
+      enabled: true,
+      last_run: { status: "partial", started_at: "2026-12-02T03:17:00.000Z", finished_at: "2026-12-02T03:20:00.000Z", files_failed: 2 },
+      last_success_at: null,
+      overdue: false,
+    });
   });
 
   test("the status route carries it", async () => {

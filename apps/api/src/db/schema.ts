@@ -370,12 +370,14 @@ export interface RemindersTable {
 /** One nightly backup (src/backup). bigint columns come back from pg as strings. */
 export interface BackupRunsTable {
   id: Generated<number>;
-  status: Generated<"running" | "succeeded" | "failed">;
+  status: Generated<"running" | "succeeded" | "partial" | "failed">;
   started_at: Timestamp;
   finished_at: NullableTimestamp;
   dump_key: string | null;
   bytes: ColumnType<string, number | undefined, number>;
   files_added: Generated<number>;
+  files_failed: Generated<number>;
+  files_skipped: Generated<number>;
   dumps_pruned: Generated<number>;
   error: string | null;
 }

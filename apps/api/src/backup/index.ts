@@ -1,6 +1,6 @@
 import { BACKUP_OVERDUE_HOURS, type BackupStatus } from "@second-self/shared";
 import { sql } from "kysely";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { config, type BackupSettings } from "../config";
 import { db, getPool } from "../db";
 import { storage } from "../storage";
@@ -40,14 +40,27 @@ export const BACKUP_JOB = "backup.nightly";
 const LOCK = 727275;
 const PAGE = 100;
 
-export interface BackupResult {
-  id: number;
-  status: "succeeded";
-  dump_key: string;
+export interface Progress {
   bytes: number;
   files_added: number;
+  /** Files that could not be backed up this run: they go again next time. */
+  files_failed: number;
+  /** Files whose upload had not fully landed: they wait for a later run. */
+  files_skipped: number;
   dumps_pruned: number;
 }
+
+export interface BackupResult extends Progress {
+  id: number;
+  /** partial: the dump is whole and marked, but some files could not be backed up. */
+  status: "succeeded" | "partial";
+  dump_key: string;
+}
+
+/** After this many files in a row fail, the bucket is taken to be refusing everything, and the run fails. */
+const MAX_FAILURES_IN_A_ROW = 10;
+/** How many failed files a partial run names in its error. */
+const NAMED_FAILURES = 5;
 
 /** db/2026-12-03T03-17-00Z.dump.age: sortable, and the time it was taken is in the name. */
 function dumpKey(at: Date): string {
@@ -111,7 +124,8 @@ async function run(settings: BackupSettings, bucket: BackupBucket, now: Date, si
     .where("status", "=", "running")
     .execute();
   const { id } = await db().insertInto("backup_runs").values({ started_at: now }).returning("id").executeTakeFirstOrThrow();
-  const progress = { bytes: 0, files_added: 0, dumps_pruned: 0 };
+  const progress: Progress = { bytes: 0, files_added: 0, files_failed: 0, files_skipped: 0, dumps_pruned: 0 };
+  const failures: string[] = [];
   console.info(`backup: run ${id} started`);
 
   try {
@@ -121,17 +135,22 @@ async function run(settings: BackupSettings, bucket: BackupBucket, now: Date, si
     await bucket.upload(markerKey(key), Readable.from([Buffer.from(`${JSON.stringify({ dump: key, bytes: progress.bytes })}\n`)]));
     await db().updateTable("backup_runs").set({ dump_key: key, bytes: progress.bytes }).where("id", "=", id).execute();
 
-    await uploadFiles(settings, bucket, id, progress, signal);
+    await uploadFiles(settings, bucket, id, progress, failures, signal);
     throwIfStopped(signal);
-    progress.dumps_pruned = await pruneDumps(bucket, key, now, settings.keepDays);
+    // The dump is whole either way, so a partial run prunes too (keeping the newest fully good dump).
+    progress.dumps_pruned = await pruneDumps(bucket, key, now, settings.keepDays, await newestSucceededDump());
 
+    const status = progress.files_failed > 0 ? "partial" : "succeeded";
+    const error = status === "partial" ? describeFailures(progress.files_failed, failures) : null;
     await db()
       .updateTable("backup_runs")
-      .set({ status: "succeeded", finished_at: new Date(), ...progress })
+      .set({ status, finished_at: new Date(), error, ...progress })
       .where("id", "=", id)
       .execute();
-    console.info(`backup: run ${id} succeeded: ${progress.files_added} new file(s), ${progress.bytes} bytes, ${progress.dumps_pruned} old dump(s) deleted`);
-    return { id, status: "succeeded", dump_key: key, ...progress };
+    const summary = `${progress.files_added} new file(s), ${progress.files_failed} failed, ${progress.files_skipped} not yet landed, ${progress.bytes} bytes, ${progress.dumps_pruned} old dump(s) deleted`;
+    if (status === "partial") console.warn(`backup: run ${id} partly done: ${summary}`);
+    else console.info(`backup: run ${id} succeeded: ${summary}`);
+    return { id, status, dump_key: key, ...progress };
   } catch (error) {
     const message = plainError(error);
     await db()
@@ -144,7 +163,24 @@ async function run(settings: BackupSettings, bucket: BackupBucket, now: Date, si
   }
 }
 
-/** Streams pg_dump through age into the bucket. A dump that did not finish cleanly is removed again. */
+/** Storage keys are random ids, so naming them says nothing of the journal. */
+function describeFailures(count: number, failures: string[]): string {
+  const named = failures.slice(0, NAMED_FAILURES).join("; ");
+  return `${count} file(s) could not be backed up and will be tried again: ${named}${count > NAMED_FAILURES ? `; and ${count - NAMED_FAILURES} more` : ""}.`;
+}
+
+async function newestSucceededDump(): Promise<string | null> {
+  const row = await db()
+    .selectFrom("backup_runs")
+    .select("dump_key")
+    .where("status", "=", "succeeded")
+    .where("dump_key", "is not", null)
+    .orderBy("started_at", "desc")
+    .limit(1)
+    .executeTakeFirst();
+  return row?.dump_key ?? null;
+}
+
 async function uploadDump(settings: BackupSettings, bucket: BackupBucket, key: string): Promise<number> {
   const dump = dumpDatabase(config().databaseUrl, settings.pgDump);
   const uploading = encryptStream(dump.stream, settings.recipient)
@@ -161,15 +197,10 @@ async function uploadDump(settings: BackupSettings, bucket: BackupBucket, key: s
   throw finished.status === "rejected" ? finished.reason : (upload as PromiseRejectedResult).reason;
 }
 
-async function uploadFiles(
-  settings: BackupSettings,
-  bucket: BackupBucket,
-  runId: number,
-  progress: { bytes: number; files_added: number },
-  signal: AbortSignal,
-): Promise<void> {
+async function uploadFiles(settings: BackupSettings, bucket: BackupBucket, runId: number, progress: Progress, failures: string[], signal: AbortSignal): Promise<void> {
   await forgetMissingObjects(bucket);
   let after = 0;
+  let inARow = 0;
   for (;;) {
     const rows = await db()
       .selectFrom("files")
@@ -193,22 +224,67 @@ async function uploadFiles(
     for (const row of rows) {
       throwIfStopped(signal);
       after = row.id;
-      // Only bytes that fully landed: an upload still under way waits for a later night.
-      const landed = await storage().statStrict(row.key);
-      if (!landed || landed.size !== Number(row.byte_size)) continue;
-      const objectKey = `files/${row.key}.age`;
-      const written = await bucket.upload(objectKey, await encryptStream(await openFile(row.key), settings.recipient));
-      await db()
-        .insertInto("backup_files")
-        .values({ endpoint: bucket.endpoint, bucket: bucket.name, file_key: row.key, object_key: objectKey, plain_size: Number(row.byte_size), encrypted_size: written, run_id: runId })
-        .onConflict((conflict) => conflict.columns(["endpoint", "bucket", "file_key"]).doNothing())
-        .execute();
-      progress.files_added += 1;
-      progress.bytes += written;
-      throwIfStopped(signal);
+      const size = Number(row.byte_size);
+      try {
+        // Only bytes that fully landed: an upload still under way waits for a later night.
+        const landed = await storage().statStrict(row.key);
+        if (!landed || landed.size !== size) {
+          progress.files_skipped += 1;
+          continue;
+        }
+        const objectKey = `files/${row.key}.age`;
+        const written = await uploadFile(settings, bucket, row.key, objectKey, size);
+        await db()
+          .insertInto("backup_files")
+          .values({ endpoint: bucket.endpoint, bucket: bucket.name, file_key: row.key, object_key: objectKey, plain_size: size, encrypted_size: written, run_id: runId })
+          .onConflict((conflict) => conflict.columns(["endpoint", "bucket", "file_key"]).doNothing())
+          .execute();
+        progress.files_added += 1;
+        progress.bytes += written;
+        inARow = 0;
+      } catch (error) {
+        throwIfStopped(signal);
+        progress.files_failed += 1;
+        inARow += 1;
+        const reason = plainError(error);
+        failures.push(`${row.key}: ${reason}`);
+        console.warn(`backup: file ${row.id} could not be backed up: ${reason}`);
+        if (inARow >= MAX_FAILURES_IN_A_ROW) throw new PlainError(`${inARow} files in a row could not be backed up; the last: ${reason}`);
+      }
     }
     await db().updateTable("backup_runs").set(progress).where("id", "=", runId).execute();
   }
+}
+
+/** The file's bytes changed between the check and the read: what was uploaded is not what the record says. */
+class FileChanged extends PlainError {
+  constructor() {
+    super("its bytes did not match its record");
+  }
+}
+
+/** Uploads one file, encrypted, and checks that what was read is what the record says. */
+async function uploadFile(settings: BackupSettings, bucket: BackupBucket, key: string, objectKey: string, size: number): Promise<number> {
+  const source = await storage().read(key);
+  let plain = 0;
+  const counted = new PassThrough();
+  counted.on("data", (chunk: Buffer) => (plain += chunk.length));
+  source.on("error", (error) => counted.destroy(error));
+  source.pipe(counted);
+  let written: number;
+  try {
+    written = await bucket.upload(objectKey, await encryptStream(counted, settings.recipient));
+  } catch (error) {
+    source.destroy();
+    counted.destroy();
+    throw error;
+  }
+  if (plain !== size) {
+    // Not left in the bucket as if it were the file (a bucket lock may refuse; the manifest still says nothing).
+    await bucket.remove(objectKey).catch(() => undefined);
+    throw new FileChanged();
+  }
+  return written;
 }
 
 /**
@@ -240,25 +316,22 @@ async function forgetMissingObjects(bucket: BackupBucket): Promise<void> {
   if (forgotten > 0) console.warn(`backup: ${forgotten} file(s) were missing from the bucket and will be uploaded again`);
 }
 
-function openFile(key: string): Promise<Readable> {
-  return storage().read(key);
-}
-
 /** An unmarked dump this old belongs to a run that died; a running one would have its marker by now. */
 const UNMARKED_DAYS = 1;
 
 /**
  * Deletes marked dumps older than `keepDays` (each dump before its marker),
- * unmarked dumps older than a day, and never the dump just made or anything
- * outside db/.
+ * unmarked dumps older than a day, and never the dump just made, the newest
+ * dump of a fully succeeded run (`keep`, however old: after a run of partial
+ * nights it is the last one with every file), or anything outside db/.
  */
-async function pruneDumps(bucket: BackupBucket, current: string, now: Date, keepDays: number): Promise<number> {
+async function pruneDumps(bucket: BackupBucket, current: string, now: Date, keepDays: number, keep: string | null): Promise<number> {
   const day = 24 * 60 * 60 * 1000;
   const objects = await bucket.list("db/");
   const present = new Set(objects.map((object) => object.key));
   let pruned = 0;
   for (const object of objects) {
-    if (object.key === current || !object.key.endsWith(".dump.age")) continue;
+    if (object.key === current || object.key === keep || !object.key.endsWith(".dump.age")) continue;
     const time = dumpTime(object.key);
     if (time === null) continue;
     const marked = present.has(markerKey(object.key));
@@ -282,21 +355,32 @@ function plainError(error: unknown): string {
 /** The last backup, for the status screen. */
 export async function backupStatus(now: Date = new Date()): Promise<BackupStatus> {
   if (!config().backup) return { enabled: false, last_run: null, last_success_at: null, overdue: false };
-  const last = await db().selectFrom("backup_runs").select(["status", "started_at", "finished_at"]).orderBy("started_at", "desc").orderBy("id", "desc").executeTakeFirst();
-  const success = await db()
+  const last = await db()
     .selectFrom("backup_runs")
-    .select(sql<Date | null>`max(finished_at)`.as("at"))
-    .where("status", "=", "succeeded")
+    .select(["status", "started_at", "finished_at", "files_failed"])
+    .orderBy("started_at", "desc")
+    .orderBy("id", "desc")
     .executeTakeFirst();
+  const finished = (statuses: ("succeeded" | "partial")[]) =>
+    db().selectFrom("backup_runs").select(sql<Date | null>`max(finished_at)`.as("at")).where("status", "in", statuses).executeTakeFirst();
+  const success = await finished(["succeeded"]);
+  // A partial run's dump is whole: the journal's records are safe, so it is not overdue.
+  const dumped = await finished(["succeeded", "partial"]);
   const first = await db().selectFrom("backup_runs").select(sql<Date | null>`min(started_at)`.as("at")).executeTakeFirst();
   const limit = now.getTime() - BACKUP_OVERDUE_HOURS * 60 * 60 * 1000;
   const lastSuccess = success?.at ? new Date(success.at) : null;
-  // Overdue: the last good one is too old, or none has worked since runs began long enough ago.
-  const overdue = lastSuccess ? lastSuccess.getTime() < limit : Boolean(first?.at && new Date(first.at).getTime() < limit);
+  const lastDump = dumped?.at ? new Date(dumped.at) : null;
+  // Overdue: the last whole dump is too old, or none has been made since runs began long enough ago.
+  const overdue = lastDump ? lastDump.getTime() < limit : Boolean(first?.at && new Date(first.at).getTime() < limit);
   return {
     enabled: true,
     last_run: last
-      ? { status: last.status, started_at: new Date(last.started_at).toISOString(), finished_at: last.finished_at ? new Date(last.finished_at).toISOString() : null }
+      ? {
+          status: last.status,
+          started_at: new Date(last.started_at).toISOString(),
+          finished_at: last.finished_at ? new Date(last.finished_at).toISOString() : null,
+          files_failed: last.files_failed,
+        }
       : null,
     last_success_at: lastSuccess ? lastSuccess.toISOString() : null,
     overdue,
