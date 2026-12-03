@@ -19,10 +19,9 @@ import QRCode from "qrcode";
 import { endOtherSessions, endSession, listSessions } from "../../auth/sessions";
 import { allowSetup, allowSignIn, recordSignInFailure, signInGuarded } from "../../auth/throttle";
 import {
-  authenticate,
+  checkCredentials,
   checkPassword,
   confirmSecondFactor,
-  consumeRecoveryCode,
   createUser,
   findOwner,
   findUser,
@@ -67,17 +66,18 @@ export function accountRoutes(app: FastifyInstance): void {
     if (!parsed.success) throw fail(wrongCredentials());
     const body = parsed.data;
 
+    // The same work whichever secret is wrong (src/auth/users.ts), so the time
+    // a reply takes says no more than the reply does.
     const user = await findUserByEmail(body.email);
-    if (!user || !secondFactorConfirmed(user) || !(await authenticate(user, body.password))) throw fail(wrongCredentials());
+    const verdict = await checkCredentials(user?.id ?? null, { password: body.password, otp: body.otp, recovery_code: body.recovery_code });
+    if (!verdict.ok) {
+      if (verdict.passwordRight && !verdict.codeGiven) throw fail(new HttpError(401, "otp_required", "Enter the code from your authenticator app."));
+      throw fail(wrongCredentials());
+    }
 
-    const code = body.otp ?? "";
-    const recovery = body.recovery_code ?? "";
-    if (!code.trim() && !recovery.trim()) throw fail(new HttpError(401, "otp_required", "Enter the code from your authenticator app."));
-    if (!((code.trim() && (await verifyOtp(user, code))) || (recovery.trim() && (await consumeRecoveryCode(user, recovery))))) throw fail(wrongCredentials());
-
-    const token = await signIn(request, reply, (await findUser(user.id)) ?? user, body.session);
+    const token = await signIn(request, reply, (await findUser(user!.id)) ?? user!, body.session);
     // A full sign-in can always sign every other device out, so a stolen session can never keep the owner out.
-    if (body.end_other_sessions) await endOtherSessions(user.id, request.auth.session!.id);
+    if (body.end_other_sessions) await endOtherSessions(user!.id, request.auth.session!.id);
     return sessionState(request, reply, token);
   });
 
@@ -216,11 +216,8 @@ export function accountSecurityRoutes(app: FastifyInstance): void {
     if (!allowSignIn(request.ip)) throw slowDown();
 
     const user = request.auth.user!;
-    const code = body.otp?.trim() ?? "";
-    const recovery = body.recovery_code?.trim() ?? "";
-    const passwordRight = await authenticate(user, body.current_password);
-    const secondFactorRight = passwordRight && ((code !== "" && (await verifyOtp(user, code))) || (recovery !== "" && (await consumeRecoveryCode(user, recovery))));
-    if (!secondFactorRight) {
+    const verdict = await checkCredentials(user.id, { password: body.current_password, otp: body.otp, recovery_code: body.recovery_code });
+    if (!verdict.ok) {
       recordSignInFailure();
       throw wrongCredentials();
     }
@@ -233,7 +230,7 @@ export function accountSecurityRoutes(app: FastifyInstance): void {
     const parsed = newRecoveryCodesRequest.safeParse(request.body ?? {});
     if (!allowSignIn(request.ip)) throw slowDown();
     const user = request.auth.user!;
-    if (!parsed.success || !(await verifyOtp(user, parsed.data.otp))) {
+    if (!(await checkCredentials(user.id, { otp: parsed.success ? parsed.data.otp : "" })).ok) {
       recordSignInFailure();
       throw wrongCredentials();
     }
@@ -244,10 +241,7 @@ export function accountSecurityRoutes(app: FastifyInstance): void {
 /** A current app code or a recovery code (spent), throttled like signing in. */
 async function requireSecondFactor(request: FastifyRequest, body: { otp?: string; recovery_code?: string }): Promise<void> {
   if (!allowSignIn(request.ip)) throw slowDown();
-  const user = request.auth.user!;
-  const code = body.otp?.trim() ?? "";
-  const recovery = body.recovery_code?.trim() ?? "";
-  if ((code !== "" && (await verifyOtp(user, code))) || (recovery !== "" && (await consumeRecoveryCode(user, recovery)))) return;
+  if ((await checkCredentials(request.auth.user!.id, body)).ok) return;
   recordSignInFailure();
   throw wrongCredentials();
 }
