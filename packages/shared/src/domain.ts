@@ -211,6 +211,26 @@ export interface Status {
   spend_month_usd?: number;
   /** The monthly model budget in dollars (AI_MONTHLY_LIMIT_USD), or null when there is none. */
   monthly_limit_usd?: number | null;
+  /** Nightly backups. Optional so an older server still satisfies the type. */
+  backup?: BackupStatus;
+}
+
+/** partial: the database dump is whole, but some files could not be backed up. */
+export const BACKUP_RUN_STATUSES = ["running", "succeeded", "partial", "failed"] as const;
+export type BackupRunStatus = (typeof BACKUP_RUN_STATUSES)[number];
+
+/** How many hours without a successful backup before the status warns. */
+export const BACKUP_OVERDUE_HOURS = 48;
+
+export interface BackupStatus {
+  /** False when the server has no backup settings: nothing is backed up. */
+  enabled: boolean;
+  /** The newest run, whatever became of it. Times are ISO 8601. */
+  last_run: { status: BackupRunStatus; started_at: string; finished_at: string | null; files_failed: number } | null;
+  /** When the newest fully successful run finished (a partial one does not count). */
+  last_success_at: string | null;
+  /** On, and no whole database dump (a succeeded or partial run) in the last BACKUP_OVERDUE_HOURS hours though there should be. */
+  overdue: boolean;
 }
 
 export interface SessionState {
