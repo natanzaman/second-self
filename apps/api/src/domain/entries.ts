@@ -6,6 +6,7 @@ import { HttpError, invalid, notFound } from "../errors";
 import { ownerTimeZone, refreshEntitiesForEntry } from "./extraction";
 import { confirmUpload } from "./files";
 import { preview } from "./text";
+import { isDate } from "./time";
 import { dayIn } from "./when";
 
 // One journal entry. Every entry is a session: started live in the app or
@@ -111,6 +112,11 @@ export async function entryAssets(entryId: number, conn: Db = db()): Promise<Ass
 export async function createEntry(params: EntryParams): Promise<{ entry: EntryRow; created: boolean }> {
   const existing = params.client_uid ? await db().selectFrom("entries").selectAll().where("client_uid", "=", params.client_uid).executeTakeFirst() : undefined;
   if (existing) return { entry: existing, created: false };
+  // The phone's outbox sends an addition to an entry with its item id as the
+  // input's client_uid. If the phone lost track of having sent it, the same id
+  // comes back as a new entry: that capture is already saved, on that entry.
+  const addition = params.client_uid ? await db().selectFrom("assets").select("entry_id").where("client_uid", "=", params.client_uid).executeTakeFirst() : undefined;
+  if (addition) return { entry: await findEntry(addition.entry_id), created: false };
   if (params.inputs.length === 0) throw new HttpError(400, "missing", "An entry needs at least one input.");
 
   try {
@@ -220,7 +226,7 @@ export async function timeline(query: TimelineQuery, conn: Db = db()): Promise<{
   if (query.on) scope = scope.where("occurred_on", "=", query.on);
   if (query.cursor) {
     const [date, id] = query.cursor.split("_");
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(Number(id))) throw invalid("That cursor is not valid.");
+    if (!isDate(date) || !Number.isInteger(Number(id))) throw invalid("That cursor is not valid.");
     scope = scope.where(sql<boolean>`(occurred_on, id) < (${date}::date, ${Number(id)})`);
   }
 

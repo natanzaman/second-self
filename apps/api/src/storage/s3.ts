@@ -1,4 +1,4 @@
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
@@ -58,6 +58,11 @@ export class S3Storage implements Storage {
     }
   }
 
+  /** `stat` already throws on anything but a missing object. */
+  statStrict(key: string): Promise<{ size: number } | null> {
+    return this.stat(key);
+  }
+
   async read(key: string, range?: ByteRange): Promise<Readable> {
     const object = await this.client.send(
       new GetObjectCommand({ Bucket: this.bucket, Key: key, Range: range ? `bytes=${range.start}-${range.end}` : undefined }),
@@ -87,6 +92,10 @@ export class S3Storage implements Storage {
         ContentType: contentType,
       }),
     );
+  }
+
+  async discardIncomplete(key: string): Promise<void> {
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
 
   async link(key: string, options: LinkOptions): Promise<string> {

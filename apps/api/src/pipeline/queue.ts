@@ -27,6 +27,22 @@ export interface JobMeta {
 const EXPIRE_SECONDS = 3600;
 
 /**
+ * How long a job's worker may go quiet before pg-boss counts it dead. While a
+ * worker runs a job, pg-boss refreshes the job's heartbeat every half of this,
+ * however long the job takes, so a live transcription keeps its claim until
+ * its expiry. A worker that died (a crash, a restart mid-job) stops refreshing,
+ * and pg-boss's supervisor (every minute) fails the job into a retry: within
+ * about two minutes instead of at the expiry. If pg-boss itself finds the
+ * claim gone, it aborts the job's signal, so long work stops; and a retry
+ * waits on the entry's lock (./chain.ts) while an older attempt still works.
+ *
+ * Nothing is done at boot about jobs still active: on Render a deploy starts
+ * the new instance while the old one is still finishing its jobs, and those
+ * are alive. The heartbeat tells the two cases apart.
+ */
+export const HEARTBEAT_SECONDS = 60;
+
+/**
  * The normalize pass sends a whole recording to a speech service in one
  * request, which may take up to SPEECH_BUDGET_MS (90 minutes) after the audio
  * copy is made; three hours keeps every attempt well inside its expiry.
@@ -53,9 +69,16 @@ export class PgBossQueue implements JobQueue {
 
   constructor(
     connectionString: string,
-    private options: { concurrency: number; pollingIntervalSeconds?: number } = { concurrency: 2 },
+    private options: {
+      concurrency: number;
+      pollingIntervalSeconds?: number;
+      /** Tests only: a shorter heartbeat (at least 10) and a faster supervisor. */
+      heartbeatSeconds?: number;
+      superviseIntervalSeconds?: number;
+    } = { concurrency: 2 },
   ) {
-    this.boss = new PgBoss({ connectionString, max: 4 });
+    const supervise = options.superviseIntervalSeconds;
+    this.boss = new PgBoss({ connectionString, max: 4, ...(supervise ? { superviseIntervalSeconds: supervise, monitorIntervalSeconds: supervise } : {}) });
     // Journal content can sit in job payloads; never print the error objects whole.
     this.boss.on("error", (error) => console.error(`job queue error: ${(error as Error).name}`));
   }
@@ -71,6 +94,8 @@ export class PgBossQueue implements JobQueue {
       retryDelayMax: 600,
       // Transcribing a long recording takes a while; do not hand the job to someone else mid-way.
       expireInSeconds: expireInSeconds(name),
+      // But a job whose worker died is retried within minutes.
+      heartbeatSeconds: this.options.heartbeatSeconds ?? HEARTBEAT_SECONDS,
     };
     await this.boss.createQueue(name, options);
     // A queue made by an earlier version keeps its old settings unless they are updated.
@@ -137,6 +162,8 @@ export class MemoryQueue implements JobQueue {
   errors: Error[] = [];
   /** The stop signal handed to each job run, in order. */
   signals: AbortSignal[] = [];
+  /** What aborts each of those signals, so a test can give up on an attempt. */
+  stoppers: AbortController[] = [];
 
   async send(name: string, payload: object): Promise<void> {
     // Through JSON, as a real queue would carry it.
@@ -159,18 +186,30 @@ export class MemoryQueue implements JobQueue {
         this.retryNow();
         continue;
       }
-      const handler = this.handlers[job.name];
-      if (!handler) throw new Error(`No handler for ${job.name}`);
+      await this.run(job);
+    }
+  }
 
-      this.ran.push(job.name);
-      const signal = new AbortController().signal;
-      this.signals.push(signal);
-      try {
-        await handler(job.payload, { attempt: job.attempt, lastAttempt: job.attempt >= RETRY_LIMIT, signal });
-      } catch (error) {
-        this.errors.push(error as Error);
-        if (job.attempt < RETRY_LIMIT) this.retrying.push({ ...job, attempt: job.attempt + 1 });
-      }
+  /** Runs only the next ready job, so a test can step through a chain. */
+  async drainOne(): Promise<void> {
+    const job = this.ready.shift();
+    if (job) await this.run(job);
+  }
+
+  private async run(job: MemoryJob): Promise<void> {
+    const handler = this.handlers[job.name];
+    if (!handler) throw new Error(`No handler for ${job.name}`);
+
+    this.ran.push(job.name);
+    const stopper = new AbortController();
+    const signal = stopper.signal;
+    this.stoppers.push(stopper);
+    this.signals.push(signal);
+    try {
+      await handler(job.payload, { attempt: job.attempt, lastAttempt: job.attempt >= RETRY_LIMIT, signal });
+    } catch (error) {
+      this.errors.push(error as Error);
+      if (job.attempt < RETRY_LIMIT) this.retrying.push({ ...job, attempt: job.attempt + 1 });
     }
   }
 

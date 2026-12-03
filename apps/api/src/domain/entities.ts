@@ -4,6 +4,7 @@ import { db, json, type Db } from "../db";
 import type { EntityRow } from "../db/schema";
 import { invalid, notFound } from "../errors";
 import { recomputeLinks } from "./extraction";
+import { isDate } from "./time";
 
 // People, places, projects and interests: the read and edit side.
 //
@@ -138,7 +139,7 @@ export async function entityMentions(entityId: number, cursor?: string | null, c
   let after = sql``;
   if (cursor) {
     const [date, id] = cursor.split("_");
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(Number(id))) throw invalid("That page does not exist.");
+    if (!isDate(date) || !Number.isInteger(Number(id))) throw invalid("That page does not exist.");
     after = sql`AND (e.occurred_on, m.id) < (${date}::date, ${Number(id)})`;
   }
   const result = await sql<MentionRecord>`

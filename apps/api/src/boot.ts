@@ -3,8 +3,10 @@ import { closeDb } from "./db";
 import { migrate } from "./db/migrate";
 import { REMINDERS_JOB, fireDueReminders } from "./domain/reminder-engine";
 import { syncRulebooks } from "./domain/rulebooks";
+import { UPLOAD_CLEANUP_CRON, UPLOAD_CLEANUP_JOB, sweepAbandonedUploads } from "./domain/upload-cleanup";
 import { VENDOR_CLEANUP_CRON, VENDOR_CLEANUP_JOB, sweepVendorTranscripts } from "./domain/vendor-transcripts";
 import { pipelineHandlers, setQueue } from "./pipeline";
+import { monthlyLimitUsd } from "./pipeline/budget";
 import { PgBossQueue } from "./pipeline/queue";
 
 // What every process does before it can work: bring the schema and rulebooks
@@ -12,6 +14,8 @@ import { PgBossQueue } from "./pipeline/queue";
 
 export async function boot(options: { work: boolean }): Promise<PgBossQueue> {
   const settings = config();
+  // A mistyped budget refuses to start rather than spending without a ceiling.
+  monthlyLimitUsd();
   // In production, migrations are a deliberate step (`npm run migrate`).
   if (settings.env !== "production" || process.env.MIGRATE_ON_BOOT === "true") await migrate();
   await syncRulebooks();
@@ -24,6 +28,8 @@ export async function boot(options: { work: boolean }): Promise<PgBossQueue> {
     await queue.schedule(REMINDERS_JOB, "* * * * *", () => fireDueReminders());
     // Every fifteen minutes: delete at the speech service any transcript a job could not.
     await queue.schedule(VENDOR_CLEANUP_JOB, VENDOR_CLEANUP_CRON, () => sweepVendorTranscripts());
+    // Every hour: clear away uploads that can never become an entry (never their landed bytes).
+    await queue.schedule(UPLOAD_CLEANUP_JOB, UPLOAD_CLEANUP_CRON, () => sweepAbandonedUploads());
   }
   return queue;
 }

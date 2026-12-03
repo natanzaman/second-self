@@ -158,7 +158,10 @@ describe("review fixes", () => {
     await ai.with({ speech_to_text: speech }, () => process(entry));
     const signal = speech.options[0]!.signal;
     expect(signal).toBeInstanceOf(AbortSignal);
-    expect(queue.signals).toContain(signal);
+    // The job's own signal reaches it (through the entry lock's, which also stops on a lost lock).
+    expect(signal!.aborted).toBe(false);
+    queue.stoppers[0]!.abort();
+    expect(signal!.aborted).toBe(true);
     expect(speech.options[0]!.ledger).toBeDefined(); // somewhere to record what it leaves at the vendor
     expect((await runsOf(entry, "normalize"))[0]!.output).toMatchObject({ language: "en" });
   });

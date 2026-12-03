@@ -310,3 +310,47 @@ describe("the iPhone app's session", () => {
     }
   });
 });
+
+// The router decodes percent-encoding before it matches a route, so "/%61pi/entries"
+// is "/api/entries" to it. The sign-in and CSRF checks must go by the route that
+// matched, never by how the address was spelled.
+describe("an API route reached by another spelling of its address", () => {
+  const SPELLINGS = ["/%61pi/entries", "/a%70i/entries", "/ap%69/entries", "/%61%70%69/entries", "/%61pi/export", "/%61pi/status", "/%61pi/search?q=walk", "/%61pi/suggestions", "/%61pi/memories"];
+
+  test("still needs a sign-in", async () => {
+    await createOwner();
+    await textEntry("Walked by the river.");
+    const api = await client();
+
+    for (const url of SPELLINGS) expect([url, (await api.get(url)).status]).toEqual([url, 401]);
+
+    const write = await api.post("/%61pi/entries", { inputs: [{ kind: "text", text: "From a stranger." }] });
+    expect(write.status).toBe(401);
+    expect(await count("entries")).toBe(1);
+  });
+
+  test("still needs the CSRF token on a change", async () => {
+    const owner = await createOwner();
+    const api = await client();
+    await api.signIn(owner);
+
+    const forged = await api.post("/%61pi/entries", { inputs: [{ kind: "text", text: "From another site." }] }, { csrf: false });
+    expect([forged.status, forged.json.error]).toEqual([403, "csrf"]);
+    expect(await count("entries")).toBe(0);
+
+    // Signed in and with the token, the odd spelling works like the plain one.
+    expect((await api.get("/%61pi/entries")).status).toBe(200);
+  });
+
+  test("every way in is covered: HEAD, an address that matches no route, a signed link", async () => {
+    await createOwner();
+    const api = await client();
+    const head = await api.app.inject({ method: "HEAD", url: "/%61pi/entries" });
+    expect(head.statusCode).toBe(401);
+    expect((await api.get("/api/nothing")).status).toBe(401);
+    expect((await api.get("/api/nothing.txt")).status).toBe(401);
+    // A signed link needs no session under either spelling, and a bad one is simply not found.
+    expect((await api.get("/api/files/not-a-token")).status).toBe(404);
+    expect((await api.get("/%61pi/files/not-a-token")).status).toBe(404);
+  });
+});

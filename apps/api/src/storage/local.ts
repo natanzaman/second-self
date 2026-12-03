@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { copyFile, mkdir, stat } from "node:fs/promises";
+import { copyFile, mkdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { signToken, verifyToken } from "../crypto";
@@ -26,7 +26,8 @@ export interface FileToken {
   disposition: "inline" | "attachment";
 }
 
-const UPLOAD_SECONDS = 24 * 60 * 60;
+/** How long a local upload link stays valid. A bucket's presigned link lasts an hour (src/storage/s3.ts). */
+export const UPLOAD_SECONDS = 24 * 60 * 60;
 
 export class LocalStorage implements Storage {
   readonly name = "local" as const;
@@ -62,6 +63,15 @@ export class LocalStorage implements Storage {
     }
   }
 
+  async statStrict(key: string): Promise<{ size: number } | null> {
+    try {
+      return { size: (await stat(this.pathFor(key))).size };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
   async read(key: string, range?: ByteRange): Promise<Readable> {
     return createReadStream(this.pathFor(key), range);
   }
@@ -78,6 +88,10 @@ export class LocalStorage implements Storage {
     const target = this.pathFor(key);
     await mkdir(path.dirname(target), { recursive: true });
     await copyFile(source, target);
+  }
+
+  async discardIncomplete(key: string): Promise<void> {
+    await rm(this.pathFor(key), { force: true });
   }
 
   async link(key: string, options: LinkOptions): Promise<string> {

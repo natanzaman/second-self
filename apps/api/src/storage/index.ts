@@ -34,6 +34,12 @@ export interface Storage {
   uploadTarget(file: { key: string; content_type: string | null; byte_size: number; checksum: string | null }, baseUrl: string): Promise<UploadTarget>;
   /** The stored object's size, or null if nothing has landed under this key. */
   stat(key: string): Promise<{ size: number } | null>;
+  /**
+   * Like `stat`, but null only when the store says plainly that nothing is
+   * there; any other failure (permissions, a disk or network error) throws.
+   * For anything that would act on "not landed", such as the upload clean-up.
+   */
+  statStrict(key: string): Promise<{ size: number } | null>;
   read(key: string, range?: ByteRange): Promise<Readable>;
   /** Runs `work` with a path to the object on local disk. The file must only be read. */
   withLocalFile<T>(key: string, work: (path: string) => Promise<T>): Promise<T>;
@@ -41,6 +47,11 @@ export interface Storage {
   put(key: string, path: string, contentType: string): Promise<void>;
   /** A private link to the object that stops working after a few minutes. */
   link(key: string, options: LinkOptions): Promise<string>;
+  /**
+   * Removes an object that never became whole (an upload that landed short).
+   * Raw files are never removed: nothing else may call this.
+   */
+  discardIncomplete(key: string): Promise<void>;
 }
 
 let current: Storage | null = null;

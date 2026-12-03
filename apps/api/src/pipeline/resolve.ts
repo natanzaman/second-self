@@ -8,6 +8,7 @@ import { mergeEntities } from "../domain/entities";
 import { createEntity, learnAbout, liveEntities, liveEntity, nameKey, nameSimilarity, supersedeMoments } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
 import { activeMomentsOf, type ExtractOutput, type MentionCandidate } from "./extract";
+import { BudgetReached, budgetStop } from "./budget";
 import { recordRun, type Outcome, type PassContext } from "./pass";
 
 // Pass 4. Decides who or what each mention is. An exact name or alias settles
@@ -330,7 +331,8 @@ async function askModel(
       accounting: { provider: result.provider, model: result.model, usage: result.usage, cost_usd: result.cost_usd },
     };
   } catch (error) {
-    if (error instanceof TransientError || !(error instanceof AiError)) throw error;
+    // Over the month's budget the model is not asked, as when it cannot answer.
+    if (!(error instanceof BudgetReached) && (error instanceof TransientError || !(error instanceof AiError))) throw error;
     // The model could not answer. Nothing is guessed: each of these becomes a question for you.
     return { decisions, nearby, record: { asked: unclear.length, failed: error.message }, accounting: null };
   }
@@ -370,7 +372,8 @@ async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<
       if (close.length > 0) found.set(index, close);
     }
   } catch (error) {
-    if (error instanceof TransientError || !(error instanceof AiError)) throw error;
+    // Over the month's budget, as without embeddings: the names alone decide.
+    if (!(error instanceof BudgetReached) && (error instanceof TransientError || !(error instanceof AiError))) throw error;
     // Without embeddings the names alone decide.
   }
   return found;
@@ -436,6 +439,8 @@ export async function embedEntities(ids: number[], conn: Db = db()): Promise<num
   if (ids.length === 0 || !ai.available("embedding")) return 0;
   const entities = await conn.selectFrom("entities").selectAll().where("id", "in", ids).where("merged_into_id", "is", null).execute();
   if (entities.length === 0) return 0;
+  // Over this month's budget entities wait for their next change to be embedded.
+  if (await budgetStop()) return 0;
   const result = await ai.for("embedding").embed(entities.map(entityText), { purpose: "document" });
   for (const [index, entity] of entities.entries()) {
     await conn.updateTable("entities").set({ embedding: vector(result.vectors[index]!), embedding_model: result.model }).where("id", "=", entity.id).execute();

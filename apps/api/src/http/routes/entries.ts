@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodType } from "zod";
 import { tokenExpiry } from "../../crypto";
 import { db } from "../../db";
+import { isDate } from "../../domain/time";
 import { addInput, createEntry, findAsset, findEntry, setArchived, setStatus, timeline } from "../../domain/entries";
 import { findFile } from "../../domain/files";
 import { entryDetail, entrySummaries, pipelineRun, transcript } from "../../domain/present";
@@ -21,6 +22,7 @@ function parse<T>(schema: ZodType<T>, body: unknown): T {
   const parsed = schema.safeParse(body ?? {});
   if (parsed.success) return parsed.data;
   const issue = parsed.error.issues[0];
+  if (issue?.path[0] === "occurred_on") throw invalid("That is not a date. Write it like 2026-11-30.");
   throw invalid(`${issue?.path.join(".") || "The request"}: ${issue?.message ?? "is not valid"}`);
 }
 
@@ -30,7 +32,7 @@ export function entryRoutes(app: FastifyInstance): void {
   // The timeline: every entry in order of the date it is about.
   app.get<{ Querystring: { limit?: string; cursor?: string; archived?: string; on?: string } }>("/api/entries", async (request): Promise<EntryList> => {
     const { limit, cursor, archived, on } = request.query;
-    if (on && !/^\d{4}-\d{2}-\d{2}$/.test(on)) throw invalid("That is not a date.");
+    if (on && !isDate(on)) throw invalid("That is not a date. Write it like 2026-11-30.");
     const page = await timeline({ archived: !!archived, on, cursor, limit: Math.min(100, Math.max(1, Number.parseInt(limit ?? "", 10) || PAGE)) });
     return { entries: await entrySummaries(page.entries), next_cursor: page.nextCursor };
   });
@@ -51,7 +53,7 @@ export function entryRoutes(app: FastifyInstance): void {
     const body = (request.body ?? {}) as { occurred_on?: unknown };
     if (body.occurred_on === undefined || body.occurred_on === null) throw missing("occurred_on");
     const parsed = updateEntryRequest.safeParse(body);
-    if (!parsed.success || Number.isNaN(Date.parse(parsed.data.occurred_on))) throw invalid("That is not a date.");
+    if (!parsed.success) throw invalid("That is not a date. Write it like 2026-11-30.");
 
     if (parsed.data.occurred_on === entry.occurred_on) return respond(entry.id);
     await db().updateTable("entries").set({ occurred_on: parsed.data.occurred_on, updated_at: new Date() }).where("id", "=", entry.id).execute();

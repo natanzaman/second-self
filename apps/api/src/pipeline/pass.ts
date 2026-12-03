@@ -1,7 +1,9 @@
 import type { PassName, RunTrigger } from "@second-self/shared";
+import { withMeter, type Meter } from "../ai/metering";
 import { db, json } from "../db";
 import type { PipelineRunRow, Rulebook } from "../db/schema";
 import { fetchRulebook, rulebookLabel } from "../domain/rulebooks";
+import { checkBudget } from "./budget";
 
 // Shared bookkeeping: every pass records a pipeline run with what it was given,
 // what it produced, which model answered, what it cost and which rules applied.
@@ -12,6 +14,8 @@ export interface PassContext {
   versions: Partial<Record<PassName, number>>;
   /** The job's stop signal: aborted when the queue has given up on this attempt. */
   signal?: AbortSignal;
+  /** Called when a pass left paid work undone because this month's model budget is used up. */
+  onBudgetReached?: (reason: string) => void;
 }
 
 export interface Outcome {
@@ -56,8 +60,10 @@ export async function recordRun(
       .executeTakeFirstOrThrow();
   };
 
+  // Each paid call is checked against the budget first and counted as it returns.
+  const meter: Meter = { costs: [], gate: checkBudget };
   try {
-    const outcome = await work(row, rulebook);
+    const outcome = await withMeter(meter, () => work(row, rulebook));
     return await finish({
       status: outcome.status ?? "succeeded",
       output: json(outcome.output),
@@ -67,7 +73,10 @@ export async function recordRun(
       cost_usd: outcome.cost_usd ?? null,
     });
   } catch (error) {
-    await finish({ status: "failed", error: `${(error as Error).constructor.name}: ${(error as Error).message}` });
+    // A run that fails still records what it paid for, so the budget sees it.
+    const known = meter.costs.filter((cost): cost is number => cost !== null);
+    const spent = known.length > 0 ? Math.round(known.reduce((sum, cost) => sum + cost, 0) * 1e6) / 1e6 : null;
+    await finish({ status: "failed", cost_usd: spent, error: `${(error as Error).constructor.name}: ${(error as Error).message}` });
     throw error;
   }
 }

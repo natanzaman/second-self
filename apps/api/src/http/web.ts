@@ -1,9 +1,10 @@
-import fastifyStatic from "@fastify/static";
+import fastifyStatic, { type FastifyStaticOptions } from "@fastify/static";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { config } from "../config";
 import { notFound } from "../errors";
+import { isApiAddress } from "./auth";
 
 // The API also serves the built web app. Every path that is not a file or an
 // API route is one of the app's screens and gets its shell.
@@ -33,7 +34,7 @@ export function registerWeb(app: FastifyInstance): void {
   const built = () => existsSync(path.join(root, "index.html"));
 
   if (existsSync(root)) {
-    app.register(fastifyStatic, {
+    const files: FastifyStaticOptions = {
       root,
       index: false,
       cacheControl: false,
@@ -46,6 +47,17 @@ export function registerWeb(app: FastifyInstance): void {
           response.header("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()");
         }
       },
+    };
+    // reply.sendFile, for the shell below. Serves nothing by itself.
+    app.register(fastifyStatic, { ...files, serve: false });
+    // The built files are public: they hold no journal content. Routes need a
+    // sign-in unless they say otherwise, so every route the plugin adds is
+    // marked, inside a scope of its own so the mark reaches nothing else.
+    app.register(async (scope) => {
+      scope.addHook("onRoute", (route) => {
+        route.config = { ...route.config, public: true };
+      });
+      await scope.register(fastifyStatic, { ...files, decorateReply: false });
     });
   }
 
@@ -59,9 +71,12 @@ export function registerWeb(app: FastifyInstance): void {
   // The static file handler refuses a bare directory, so the front door is answered here.
   app.get("/", { config: { public: true } }, async (_request, reply) => shell(reply));
 
+  // Public (src/http/auth.ts counts the not-found handler so), since it only
+  // ever serves the shell or "not found". An address under /api/ that lands
+  // here still needs a sign-in, so it answers 401 signed out and 404 signed in.
   app.setNotFoundHandler(async (request, reply) => {
     const pathname = request.url.split("?")[0]!;
-    const screen = (request.method === "GET" || request.method === "HEAD") && !pathname.startsWith("/api/") && path.extname(pathname) === "";
+    const screen = (request.method === "GET" || request.method === "HEAD") && !isApiAddress(request.url) && path.extname(pathname) === "";
     if (!screen) throw notFound();
     return shell(reply);
   });

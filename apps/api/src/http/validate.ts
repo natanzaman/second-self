@@ -33,11 +33,19 @@ const SENTENCES: Record<string, string> = {
   options: "Choices are a list of answers.",
 };
 
+/** A day written right that does not exist (2026-02-31). */
+const NO_SUCH_DAY: Record<string, string> = {
+  due_on: "The due date is not a real date.",
+  date: "Pick a real day for it.",
+};
+
 export function parseBody<T>(schema: ZodType<T>, body: unknown): T {
   const parsed = schema.safeParse(body ?? {});
   if (parsed.success) return parsed.data;
-  const path = parsed.error.issues[0]?.path ?? [];
+  const issue = parsed.error.issues[0];
+  const path = issue?.path ?? [];
   const field = [...path].reverse().find((segment): segment is string => typeof segment === "string" && segment in SENTENCES);
+  if (field && issue?.code === "custom" && NO_SUCH_DAY[field]) throw invalid(NO_SUCH_DAY[field]);
   throw invalid(field ? SENTENCES[field]! : "That request could not be understood.");
 }
 

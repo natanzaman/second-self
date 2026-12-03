@@ -1,5 +1,5 @@
 import type { SessionState } from "@second-self/shared";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyContextConfig, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createSession, csrfToken, destroySession, findSession, type SessionKind } from "../auth/sessions";
 import { findOwner, secondFactorConfirmed } from "../auth/users";
 import { config } from "../config";
@@ -54,6 +54,8 @@ function wantsTokenSession(request: FastifyRequest): boolean {
   return (request.body as { session?: unknown } | undefined)?.session === "token";
 }
 
+const NOT_FOUND_ROUTE: FastifyContextConfig = { public: true };
+
 export function registerAuth(app: FastifyInstance): void {
   app.decorateRequest("auth", null as unknown as Auth);
 
@@ -70,17 +72,50 @@ export function registerAuth(app: FastifyInstance): void {
   });
 
   // Runs once the body is parsed, since an account route's exemption depends on it.
+  //
+  // Fails closed: every route needs a signed-in owner (and, for a change from a
+  // browser, the CSRF token) unless its config says otherwise, wherever it is
+  // mounted. A route opts out with `public: true` or `tokenSigned: true`.
   app.addHook("preHandler", async (request) => {
-    const route = request.routeOptions.config;
-    if (!request.url.startsWith("/api/")) return;
+    // The not-found handler (src/http/web.ts) serves only the app's shell or
+    // "not found", so it is public. (Fastify gives it no route config of its own.)
+    const route = request.is404 ? NOT_FOUND_ROUTE : request.routeOptions.config;
+    const exempt = (flag: boolean | undefined) => !!flag && !apiAddressServedElsewhere(request);
 
     const changes = !["GET", "HEAD", "OPTIONS"].includes(request.method);
-    if (changes && !route.tokenSigned && !bearer(request) && !(route.account && wantsTokenSession(request))) verifyCsrf(request);
+    // The not-found handler changes nothing, so outside /api/ it needs no CSRF token either.
+    const changesNothing = request.is404 && exempt(true);
+    if (changes && !changesNothing && !exempt(route.tokenSigned) && !bearer(request) && !(route.account && wantsTokenSession(request))) verifyCsrf(request);
 
-    if (!route.public && !route.tokenSigned && !(request.auth.user && secondFactorConfirmed(request.auth.user))) {
+    if (!exempt(route.public) && !exempt(route.tokenSigned) && !(request.auth.user && secondFactorConfirmed(request.auth.user))) {
       throw new HttpError(401, "signed_out", "Sign in to continue.");
     }
   });
+}
+
+/**
+ * True for an address under /api/ that no API route matched: the static file
+ * route or the shell for screens caught it instead. Those are public, but an
+ * API address must answer the same whether or not it exists (401 signed out,
+ * 404 signed in), so it is never served as public. Which route matched comes
+ * from the router; the address is read decoded, as the router reads it, so
+ * "/%61pi/x" counts as "/api/x".
+ */
+function apiAddressServedElsewhere(request: FastifyRequest): boolean {
+  if (request.routeOptions.url?.startsWith("/api/")) return false;
+  return isApiAddress(request.url);
+}
+
+/** Whether an address is under /api/, read decoded as the router reads it. One that cannot be decoded counts as one. */
+export function isApiAddress(url: string): boolean {
+  const pathname = url.split("?")[0]!;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return true; // cannot be read: refuse rather than guess
+  }
+  return decoded === "/api" || decoded.startsWith("/api/");
 }
 
 function expectedCsrfToken(request: FastifyRequest): string | null {

@@ -11,6 +11,7 @@ import { MissingFile } from "../storage/local";
 import { recordRun, totalCost, type Outcome, type PassContext } from "./pass";
 import { assembleSpeech, clean } from "./speech-text";
 import { assetLedger } from "../domain/vendor-transcripts";
+import { BudgetReached } from "./budget";
 
 export { assemble, assembleWords, clean } from "./speech-text";
 
@@ -43,6 +44,8 @@ export async function normalize(asset: AssetRow, context: PassContext): Promise<
     return run;
   } catch (error) {
     if (error instanceof TransientError) await setAssetStatus(asset, "stored");
+    // Paused, not broken: the input says why, and a retry reads it once the budget allows.
+    else if (error instanceof BudgetReached) await setAssetStatus(asset, "failed", error.message);
     else if (isInputFailure(error)) await setAssetStatus(asset, "failed", (error as Error).message);
     throw error;
   }

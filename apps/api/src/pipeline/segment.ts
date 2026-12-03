@@ -5,6 +5,7 @@ import type { PipelineRunRow, Rulebook, TranscriptRow } from "../db/schema";
 import { param } from "../domain/rulebooks";
 import { squish } from "../domain/text";
 import { timeRangeFor } from "../domain/transcripts";
+import { BudgetReached } from "./budget";
 import { recordRun, totalCost, type PassContext } from "./pass";
 import { splitSentences, type Sentence } from "./sentences";
 
@@ -22,6 +23,8 @@ interface Plan {
   spans: Span[];
   method: "empty" | "single" | "rules" | "model";
   fallback_reason?: string;
+  /** Split by the rules only because the month's budget was used up: a later run splits it by the model. */
+  for_budget?: boolean;
   provider?: string;
   model?: string;
   usage?: Record<string, number>;
@@ -62,6 +65,10 @@ export async function segment(transcript: TranscriptRow, context: PassContext): 
 
     const output: Record<string, unknown> = { method: plan.method };
     if (plan.fallback_reason) output.fallback_reason = plan.fallback_reason;
+    if (plan.for_budget) {
+      output.for_budget = true;
+      context.onBudgetReached?.(plan.fallback_reason!);
+    }
     output.moments = moments.map(({ start_char, end_char, start_ms, end_ms, label }) => ({ start_char, end_char, start_ms, end_ms, label }));
     return { output, provider: plan.provider ?? null, model: plan.model ?? null, usage: plan.usage ?? {}, cost_usd: plan.cost_usd ?? null };
   });
@@ -77,6 +84,8 @@ async function planMoments(sentences: Sentence[], transcript: TranscriptRow, rul
   try {
     return await byModel(sentences, rulebook);
   } catch (error) {
+    // Over this month's budget the rules split the entry, so it is still captured; the run says why.
+    if (error instanceof BudgetReached) return { spans: byRules(sentences, transcript, rulebook), method: "rules", fallback_reason: error.message, for_budget: true };
     if (error instanceof TransientError || !(error instanceof AiError)) throw error;
     // A model failure never blocks an entry: fall back to the rules and say so.
     return { spans: byRules(sentences, transcript, rulebook), method: "rules", fallback_reason: error.message };

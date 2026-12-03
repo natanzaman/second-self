@@ -1,13 +1,14 @@
 import type { SetupResponse } from "@second-self/shared";
 import * as Clipboard from "expo-clipboard";
 import { useState, type ReactNode } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApiError, confirmSetup, OfflineError, signIn, startSetup } from "../lib/api";
 import { useSession } from "../session";
 import { displayType, size, space, useTheme } from "../theme";
 import { Button, Field, LinkText, Notice, Row } from "../ui/controls";
 import { QrCode } from "../ui/QrCode";
+import { RecoveryCodes } from "../ui/RecoveryCodes";
 import { T } from "../ui/Text";
 
 function describe(error: unknown): string {
@@ -62,6 +63,7 @@ export function SignIn() {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"password" | "code" | "recovery">("password");
+  const [endOthers, setEndOthers] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -75,11 +77,18 @@ export function SignIn() {
         password,
         otp: step === "code" ? code : undefined,
         recovery_code: step === "recovery" ? code : undefined,
+        end_other_sessions: step !== "password" && endOthers ? true : undefined,
       });
       await session.refresh();
     } catch (error) {
       if (error instanceof ApiError && error.code === "otp_required") {
         setStep("code");
+      } else if (error instanceof ApiError && error.code === "guarded") {
+        // After many wrong attempts from anywhere, the journal no longer says
+        // whether a password alone was right: it wants both at once.
+        setProblem(error.message);
+        if (step === "password") setStep("code");
+        else setCode("");
       } else {
         setProblem(describe(error));
         if (step !== "password") setCode("");
@@ -121,6 +130,8 @@ export function SignIn() {
         <Field key="recovery" label="Recovery code" value={code} onChangeText={setCode} autoFocus autoCapitalize="none" autoCorrect={false} autoComplete="off" returnKeyType="go" onSubmitEditing={() => void submit()} />
       )}
 
+      {step !== "password" && <EndOthers on={endOthers} onChange={setEndOthers} />}
+
       <Problem text={problem} />
 
       <Row>
@@ -132,9 +143,25 @@ export function SignIn() {
   );
 }
 
+/** For a lost or stolen device: signing in with the password and a code can always sign every other device out. */
+function EndOthers({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  const { colors } = useTheme();
+  const label = "Sign out everywhere else";
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+      <View style={{ flex: 1 }}>
+        <T>{label}</T>
+        <T variant="small" soft>
+          Every other browser and phone signed in to the journal is signed out.
+        </T>
+      </View>
+      <Switch accessibilityLabel={label} value={on} onValueChange={onChange} trackColor={{ true: colors.ink, false: colors.line }} />
+    </View>
+  );
+}
+
 export function SetUp() {
   const session = useSession();
-  const { colors, radius } = useTheme();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState("");
@@ -175,13 +202,7 @@ export function SetUp() {
           Each recovery code signs you in once if you lose your phone. They are shown only now. Without your authenticator app or one of these codes, the
           journal cannot be opened.
         </T>
-        <View accessibilityRole="list" style={{ flexDirection: "row", flexWrap: "wrap", padding: 16, rowGap: 6, borderRadius: Math.min(radius.card, 18), backgroundColor: colors.paperRaised, borderWidth: 1.5, borderColor: colors.line }}>
-          {recoveryCodes.map((recovery) => (
-            <T key={recovery} selectable weight="semibold" style={{ width: "50%", letterSpacing: 0.6 }}>
-              {recovery}
-            </T>
-          ))}
-        </View>
+        <RecoveryCodes codes={recoveryCodes} />
         <Row>
           <Button label="I've saved them" onPress={() => void session.refresh()} />
           <LinkText label="Copy the codes" onPress={() => void Clipboard.setStringAsync(recoveryCodes.join("\n"))} />

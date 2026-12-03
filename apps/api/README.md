@@ -42,6 +42,7 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | `SECRET_KEY_BASE` | Signs CSRF tokens, upload ids and local media links. Required in production. Keep it stable. |
 | `ENCRYPTION_KEY` | Encrypts the second-factor secret. Defaults to `SECRET_KEY_BASE`, so changing either locks the owner out. |
 | `SETUP_TOKEN` | Must be given to create the account. Always required in production. |
+| `TRUSTED_PROXY_HOPS` | How many proxies forward requests to the server, each appending to `X-Forwarded-For`; the caller's address is read that many entries from the right. Default 3 in production (Render, see [Production on Render](#production-on-render)), 0 elsewhere (no proxy; forwarded headers ignored). 0 to 10. Behind a proxy that terminates TLS it must be at least 1, or every request looks like plain HTTP. |
 | `FORCE_SSL=false` | Only for trying a production build on localhost: drops the HTTPS redirect, HSTS and the cookies' Secure flag. |
 | `PUBLIC_URL` | The address clients reach this server at, when it cannot be read off the request. |
 | `CORS_ORIGINS` | Comma-separated origins allowed to call the API with credentials (the Expo web dev server). |
@@ -59,6 +60,7 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | `SPEECH_LANGUAGES` | The languages speech detection is guided toward, as codes separated by commas. Default `en,he`. |
 | `AI_SPEECH_TO_TEXT`, `AI_VISION`, `AI_LLM`, `AI_EMBEDDING` | `provider:model`, or `none`. Defaults follow from the keys present: speech `assemblyai:assemblyai-stt-3-7`, else `deepgram:nova-3`, else `openai:whisper-1`; handwriting and language `claude:claude-opus-5-5`, else `openai:gpt-5.5`; embedding `gemini:gemini-embedding-2@1536`, else `openai:text-embedding-3-small`. A Gemini model may end in `@size` (128 to 3072, default 1536); the size is part of the name stored with each vector, so after a change of model or size, search by meaning ignores older entries until they are re-embedded with `npm run pipeline:rerun -- --passes connect` (it queues the work; the server or `npm run worker` does it). With an OpenAI key already set, adding a Gemini key is such a change: it switches the default to Gemini, and search by meaning ignores every older entry until that command is run. Each embedding model sets its own cut-off for how close a meaning must be. |
 | `AI_LLM_SEGMENT`, `AI_LLM_EXTRACT`, `AI_LLM_RESOLVE`, `AI_LLM_SUMMARY`, `AI_LLM_PROPOSE` | A language model for one pass only, `provider:model` or `none`: splitting into moments (segment), reading people and plans (extract), matching unclear names (resolve), connect's summary sheets (summary), and propose's done-match (propose). Unset, the pass uses `AI_LLM` and its defaults. `none` is "no language model" for that pass alone: segment falls back to the rules, extract records a skipped run, resolve leaves unclear names to you, no summary sheets are written, and nothing is marked done from the evening entry. Each pipeline run records the model that answered; the settings screen lists the passes whose model differs from `AI_LLM`. |
+| `AI_MONTHLY_LIMIT_USD` | The monthly model budget in dollars. Default `25`; `none` or `0` switches it off. A value that is not a number stops the server from starting. See [The monthly budget](#the-monthly-budget). |
 | `REMINDER_NUDGE_MINUTES`, `REMINDER_MAX_NUDGES` | The server's defaults for how long an unanswered reminder waits before nudging again (default 60), and how many notifications in a row go unanswered before it becomes a check-in (default 3). The owner's own settings, made in the app, take their place when set. Each must be a whole number in the range the app offers (5 to 1440 minutes, 1 to 10 notifications), or the server refuses to start. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push. Make a key pair once with `npx web-push generate-vapid-keys`. The subject is a `mailto:` or `https:` address the push service can contact; it defaults to `PUBLIC_URL`. |
 | `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID` | iPhone push. The key is the contents of the `.p8` file from the Apple developer account (line breaks may be written as `\n`); the bundle id is the app's. |
@@ -80,6 +82,39 @@ Two forms, chosen by `session` in the sign-in and setup requests.
 - `token` (the iPhone app): the response carries a bearer token once; send it as
   `Authorization: Bearer …`. No cookies are set and no CSRF token is needed.
 
+Every route needs a signed-in owner unless its route config says `public: true`
+(the session and setup routes, `/up`, `/`, the web app's files and its shell
+for screens) or `tokenSigned: true` (upload and media links signed by this
+server). A new route is behind the sign-in, wherever it is mounted, until it
+says otherwise (`src/http/auth.ts`). An unknown address under `/api/`, however
+it is spelled, answers 401 signed out and 404 signed in.
+
+A session lasts 30 days from its last use. The owner manages them in Settings
+(`src/http/routes/account.ts`, behind the sign-in like everything else):
+
+- `GET /api/account/sessions` lists every signed-in browser and phone: kind,
+  user agent, when it signed in and was last used, and which one is asking.
+  Never the token or its digest.
+- `DELETE /api/account/sessions/:id` ends one; `DELETE /api/account/sessions`
+  ends every one but the one asking. Ending another session needs a current
+  code from the authenticator app or a recovery code (spent) in the body, so a
+  stolen session cannot sign the owner out over and over; ending one's own is
+  signing out and needs nothing. For a lost phone: end its session, then
+  change the password.
+- `POST /api/session` with `end_other_sessions: true` (the sign-in screen's
+  "Sign out everywhere else") signs every other device out once the password
+  and code are right, so a full sign-in is always a way back in.
+- `POST /api/account/password` needs the current password and a code from the
+  authenticator app or a recovery code (spent), and ends every other session.
+- `POST /api/account/recovery-codes` needs a current code from the app; it
+  replaces the old codes and returns the new ones once.
+
+Wrong passwords and codes on these count against the same throttle as signing
+in. Replacing the second-factor secret itself (a new authenticator app) is not
+offered yet, so a thief who holds the authenticator app as well (often the
+same phone) is not stopped by any of this: they can sign the owner's sessions
+out as the owner can theirs, and change the password.
+
 ## Jobs
 
 One job per pipeline pass: `pipeline.normalize` and `pipeline.segment` per
@@ -89,10 +124,45 @@ work that is missing and queues the next. A provider outage is retried up to
 five times with a growing delay. The entry and its files are already stored
 before the first job runs.
 
+A job may run for an hour (three for normalize, which can wait on a long
+transcription) before pg-boss gives it to a retry. Each pipeline queue also
+asks for a heartbeat every 30 seconds (`heartbeatSeconds: 60`): pg-boss sends
+it for as long as the worker runs the job, so a live job keeps its claim, but a
+job whose worker died (a crash, a restart mid-job) is retried within about two
+minutes, and the entry stops showing "processing" for an hour. Nothing is
+failed at boot, since a Render deploy starts the new instance while the old
+one is still finishing its jobs.
+
+Only one chain works on an entry at a time, and the newest request wins. Each
+request (an upload, a retry, a date change, an added input, a corrected
+transcript) gives the entry a new chain id (`entries.pipeline_chain`); a job of
+an older chain stops quietly at its next step. Each job holds a per-entry
+Postgres advisory lock while it works, on a small pool of its own, so a newer
+chain waits for an older job already mid-pass and then reads what it wrote.
+Passes an unfinished chain was asked to redo (`entries.pipeline_owed`) carry
+into the chain that replaces it, so a retry never drops what a date change
+asked for; a forced pass is dropped from it once done, so a later retry does
+not pay for it again. The entry also records how many of the chain's steps are
+done (`entries.pipeline_step`), marked before the next job is queued: a job the
+queue hands out twice, or late, does its work once and the chain never splits.
+If the lock's connection is lost mid-pass, the work is told to stop and the
+job is retried under a fresh lock. Whatever goes wrong around a pass (waiting
+for the lock, the database) is retried too; on the last attempt the entry is
+marked failed, so it never stays "processing" with no job left. A new chain is
+committed only once its first job is queued; if that cannot be queued, the
+entry says processing could not start.
+
 An entry is captured once its inputs are read and split into moments. If
 normalize or segment cannot finish, the entry is marked failed. The passes
 after that only add to it: if one fails, its pipeline run says why, the entry
 is still ready, and the pass can be run again.
+
+Every hour the `uploads.cleanup` job clears away uploads that can never
+become an entry: a file record with no input whose bytes never landed (or
+landed short) a day after its upload link expired, and a local `.part` file
+untouched for a day. An upload whose bytes fully landed is never removed, even
+with no entry yet: the phone's offline outbox may make the entry days later. A file
+that cannot be checked (anything but "not there") is left for the next round.
 
 ## The passes
 
@@ -104,6 +174,38 @@ is still ready, and the pass can be run again.
 | resolve | Matches each mention to a known entity by name, alias or relation; asks the model when a name only resembles one; asks you (a question in the inbox) when it cannot tell | language model, only for unclear names |
 | connect | Embeds moments; links entities mentioned together and recounts them; keeps each entity's summary sheet current | embedding; language model for sheets |
 | propose | Turns intentions into suggestions (task, reminder, schedule item, goal) by the rules in its rulebook; marks an open task or planned item done when an entry certainly says it is | language model, only for the done-match |
+
+### The monthly budget
+
+`AI_MONTHLY_LIMIT_USD` (default $25) is a ceiling on what the passes spend on
+models in a month. This month's spend is the sum of `pipeline_runs.cost_usd`
+since the first of the month in the owner's time zone. A run whose model has
+no price in `config/ai_prices.yml` records no cost (`cost_usd` is null), so it
+cannot be counted: with such a model the ceiling does not hold. Search's query
+embeddings are not pipeline runs and are not counted or stopped.
+
+Before each paid model call a pass checks the ceiling. Once the month's spend
+has reached it:
+
+- normalize does not send a recording to speech or a page to handwriting
+  reading; the input says it is paused. Typed text needs no model and is read.
+- segment splits the entry by the rules instead, so the entry is still
+  captured; its run records why (`for_budget`), and a retry once the budget
+  allows splits it again by the model.
+- resolve still matches names it knows; names it would have asked the model
+  or the embeddings about are decided by name alone, and the unclear ones
+  become questions for you, as when no model is configured.
+- extract, connect's embeddings and summary sheets, and propose's done-match
+  wait: nothing is called and nothing is half-written. Suggestions from
+  intentions already read, and links, need no model and are still made.
+- The entry shows "Paused: this month's model budget of $25 is used up. Raise
+  AI_MONTHLY_LIMIT_USD or wait until next month." Try again does what waited.
+
+The settings screen and `GET /api/status` show the month's spend
+(`spend_month_usd`) and the ceiling (`monthly_limit_usd`, null for none). A
+pass checks before each of its paid calls, counting what it has spent so far,
+so it goes past the ceiling by at most one call. A run that fails part-way
+still records the cost of the calls it already paid for.
 
 Date words ("tomorrow", "by Friday") are classified by the model and turned
 into dates in code (`src/domain/when.ts`), counted from the day the entry is
@@ -311,6 +413,25 @@ The payload is the reminder's id and its title, nothing else. A device the push
 service says is gone is forgotten. `GET /api/push` says which channels the
 server has credentials for.
 
+## Export
+
+`GET /api/export` streams a zip of everything, one entry at a time, so memory
+stays bounded however large the journal grows. All its reads run in one
+read-only, repeatable-read transaction, so the zip is the journal as it was
+when the export began, even if entries are added or processed meanwhile; it
+holds one database connection until the download ends.
+
+- `entries/<date>-entry-<id>/`: each original file (`01-audio.m4a`,
+  `02-text.txt`, ...), `transcript.txt` (the entry as it reads now), and
+  `entry.json`: the entry with its inputs, every transcript version, every
+  moment (inactive ones too) and every pipeline run with its full input and
+  output.
+- `journal.json`, written last and streamed: `exported_at`, `entries` (each
+  entry's small record with `folder` and `details`, the path of its
+  `entry.json`), `rulebooks`, and every row of `entities` (without the
+  embedding), `mentions`, `extracted_items`, `links`, `suggestions`, `tasks`,
+  `events`, `reminders`, `core_memories`, `evidence` and `level_changes`.
+
 ## Production on Render
 
 `render.yaml` at the repository root is a Render Blueprint for the whole app:
@@ -381,14 +502,42 @@ extension", create it once by hand. The database accepts no outside connections
 3. Remove the address again, so the list is empty, then redeploy.
 
 **Behind Render's proxy.** Render terminates TLS and forwards plain HTTP with
-`X-Forwarded-Proto`. In production Fastify trusts the forwarded scheme and host
-(`trustProxy`), so `https` requests are recognised, plain ones are redirected,
-and cookies are `Secure`. `FORCE_SSL` must stay unset there. The client's
-address is then read from `X-Forwarded-For`, which a client can fill in itself,
-so sign-in and setup are limited both per address (8 and 10 tries in 5 minutes)
-and across all addresses together (20 and 30 in 15 minutes,
-`src/auth/throttle.ts`). A flood of guesses keeps the owner out while it lasts,
-and no longer than 15 minutes after it stops.
+`X-Forwarded-Proto`. Fastify trusts the forwarded scheme and host from the
+proxies (`trustProxy` in `src/http/app.ts`), so `https` requests are
+recognised, plain ones are redirected, and cookies are `Secure`. `FORCE_SSL`
+must stay unset there.
+
+The caller's address comes from `X-Forwarded-For`, counted from the right:
+each proxy appends the address it saw, and the entries a caller writes itself
+stay to the left of them, so they are never taken. `TRUSTED_PROXY_HOPS` says how
+many proxies there are (the one that connects to the server counting as the
+first); default 3 in production and 0 elsewhere (no proxy: the header is
+ignored). Every web service's traffic goes through Cloudflare and then Render's
+load balancers ([Render on DDoS](https://render.com/articles/how-render-handles-ddos-attacks));
+Render does not publish how many, and 3 is what others have measured on Render
+([community thread](https://community.render.com/t/what-number-of-proxies-sit-in-front-of-an-express-app-deployed-on-render/35981)).
+**Not yet checked on this service.** If it is wrong: too high, and a caller who
+writes `X-Forwarded-For` can choose its own address (the limit on failures from
+everywhere still holds); too low, and everyone shares a proxy's address, so the
+per-address limit becomes one limit for everyone and others' guessing can hold
+the owner off for five minutes at a time. Too high is the safer mistake.
+
+Sign-in is limited in two ways (`src/auth/throttle.ts`): 8 attempts in 5
+minutes per address, right or wrong (an IPv6 address counts by its /64, and
+IPv4 written as IPv6 as the IPv4 address); and, from everywhere together, once 30
+sign-ins have failed in 15 minutes, every failure gets the same `429 guarded`
+reply (the password alone is never confirmed then), while the right password
+and code together still sign in. The app asks for both at once when it sees
+`guarded`. So no one else's guessing keeps the owner out. Each attempt is
+counted before its check and taken back if it succeeds, so attempts made at
+once cannot all slip in under the limit, and a check takes the same work
+whichever secret was wrong, so its timing says no more than its reply.
+Changing the password, making new recovery codes and signing other devices
+out count the same way, and since they need a session already, they also stop
+outright (429) after 10 failures in 15 minutes from one session or from all
+sessions together. Setup keeps 10 per address in
+5 minutes and 30 from everywhere in 15. The counters live in the process, keep
+at most 10,000 addresses each, and forget an address once its window passes.
 
 **The container** keeps the repository's layout under `/app` (`apiRoot()` finds
 `migrations/`, `rulebooks/` and `config/` next to `apps/api/dist`) and has
