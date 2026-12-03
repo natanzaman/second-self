@@ -13,12 +13,13 @@ import { MemoryQueue } from "../../src/pipeline/queue";
 //
 // Nothing from the developer's shell chooses a model or carries a key into a
 // test: every AI setting, vendor key and vendor address is cleared before each
-// test and put back after it, and a test that wants one sets it itself. And no
+// test and put back after it, and a test that wants one sets it itself. The
+// same goes for backup settings, so no test can reach a real bucket. And no
 // request may leave this machine: fetch refuses any host that is not local.
 
 export let queue: MemoryQueue;
 
-const VENDOR_SETTING = /^(AI_|SPEECH_LANGUAGES$|(SECOND_SELF_)?(OPENAI|ASSEMBLYAI|DEEPGRAM|GEMINI|ANTHROPIC)_API_KEY$|SECOND_SELF_.*_(BASE_URL|WORKSPACE_ID)$|(OPENAI|GEMINI|ANTHROPIC)_BASE_URL$|ANTHROPIC_(AUTH_TOKEN|WORKSPACE_ID)$)/;
+const VENDOR_SETTING = /^(AI_|BACKUP_|SPEECH_LANGUAGES$|(SECOND_SELF_)?(OPENAI|ASSEMBLYAI|DEEPGRAM|GEMINI|ANTHROPIC)_API_KEY$|SECOND_SELF_.*_(BASE_URL|WORKSPACE_ID)$|(OPENAI|GEMINI|ANTHROPIC)_BASE_URL$|ANTHROPIC_(AUTH_TOKEN|WORKSPACE_ID)$)/;
 let shell: Record<string, string> = {};
 
 const LOCAL = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -39,7 +40,7 @@ beforeEach(async () => {
   }
 
   await getPool().query(
-    "TRUNCATE track_days, tracks, track_groups, reminders, events, tasks, suggestions, links, mentions, extracted_items, entities, level_changes, evidence, core_memories, moments, transcripts, pipeline_runs, vendor_transcripts, files, assets, entries, devices, sessions, users, rulebooks RESTART IDENTITY CASCADE",
+    "TRUNCATE track_days, tracks, track_groups, reminders, events, tasks, suggestions, links, mentions, extracted_items, entities, level_changes, evidence, core_memories, moments, transcripts, pipeline_runs, vendor_transcripts, backup_files, backup_runs, files, assets, entries, devices, sessions, users, rulebooks RESTART IDENTITY CASCADE",
   );
   await syncRulebooks();
   await rm(config().storage.root, { recursive: true, force: true });

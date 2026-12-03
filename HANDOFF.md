@@ -34,9 +34,14 @@ Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
   (`AI_MONTHLY_LIMIT_USD`, default 25), pipeline runs that no longer overlap,
   upload clean-up, streamed export, date checks, a safer phone outbox, and CI
   in `.github/workflows/checks.yml`. New production setting:
-  `TRUSTED_PROXY_HOPS` (default 3, not checked against Render). Backups are
-  still open and need his decision. Review doc:
+  `TRUSTED_PROXY_HOPS` (default 3, not checked against Render). Review doc:
   https://claude.ai/artifact/MyLkNi9cuT9UgWyP5ixTL1
+
+- **Nightly encrypted backups** (2026-12-03): database dump and every stored
+  file, encrypted with an age public key the owner holds, to an S3-compatible
+  bucket (Cloudflare R2 planned); restore script with file checks. Off until
+  the `BACKUP_*` settings are entered in Render. Setup and restore: "Backups" in
+  apps/api/README.md. Not yet run against R2, Render Postgres or the real image.
 
 ## Verified
 

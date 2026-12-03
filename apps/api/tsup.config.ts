@@ -10,6 +10,8 @@ export default defineConfig({
     "rulebooks-sync": "src/cli/rulebooks-sync.ts",
     "pipeline-rerun": "src/cli/pipeline-rerun.ts",
     "speech-compare": "src/cli/speech-compare.ts",
+    "backup-now": "src/cli/backup-now.ts",
+    "backup-restore": "src/cli/backup-restore.ts",
   },
   format: "esm",
   target: "node22",

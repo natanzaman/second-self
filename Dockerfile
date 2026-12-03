@@ -36,12 +36,29 @@ RUN npm ci --omit=dev --workspace @second-self/api --no-audit --no-fund \
 # --- Runtime. ---
 FROM ${NODE_IMAGE}
 # ffmpeg and ffprobe pull audio out of voice and video entries (apps/api/src/media.ts).
+#
+# pg_dump for the nightly backup (apps/api/src/backup). It must be at least as
+# new as the database server (Render Postgres 17), and Debian's own is 15, so
+# it comes from PostgreSQL's apt repository (PGDG), set up the manual way its
+# page describes (https://www.postgresql.org/download/linux/debian/). Its
+# signing key is in the repository (docker/pgdg-apt.asc), fingerprint
+# B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8, as that page lists it, so the build
+# fetches no key. Bump PG_CLIENT when the database's major version goes up.
+ARG PG_CLIENT=17
+COPY docker/pgdg-apt.asc /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+  && . /etc/os-release \
+  && printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' "$VERSION_CODENAME" \
+     > /etc/apt/sources.list.d/pgdg.sources \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends "postgresql-client-${PG_CLIENT}" \
+  && pg_dump --version | grep -q " ${PG_CLIENT}\." \
   && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \
     PORT=3000 \
+    BACKUP_PG_DUMP=/usr/lib/postgresql/${PG_CLIENT}/bin/pg_dump \
     STORAGE_ROOT=/var/data/storage
 WORKDIR /app
 

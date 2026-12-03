@@ -76,6 +76,27 @@ services:
         sync: false
       - key: PUBLIC_URL
         sync: false
+      # Nightly encrypted backups to the owner's own bucket (Cloudflare R2): see
+      # "Backups" in apps/api/README.md. All five of the first group, or none.
+      # The service already exists, so these must be added by hand in its
+      # Environment tab: sync: false values are asked for only when a Blueprint
+      # is first created. BACKUP_AGE_RECIPIENT is the public key (age1...);
+      # the identity file never goes on the server.
+      - key: BACKUP_S3_ENDPOINT
+        sync: false
+      - key: BACKUP_S3_BUCKET
+        sync: false
+      - key: BACKUP_S3_ACCESS_KEY_ID
+        sync: false
+      - key: BACKUP_S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: BACKUP_AGE_RECIPIENT
+        sync: false
+      # Optional: blank means 03:17 UTC and 30 days of database dumps.
+      - key: BACKUP_CRON
+        sync: false
+      - key: BACKUP_KEEP_DAYS
+        sync: false
 
 databases:
   - name: second-self-db
