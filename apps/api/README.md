@@ -505,12 +505,19 @@ per-address limit becomes one limit for everyone and others' guessing can hold
 the owner off for five minutes at a time. Too high is the safer mistake.
 
 Sign-in is limited in two ways (`src/auth/throttle.ts`): 8 attempts in 5
-minutes per address, right or wrong; and, from everywhere together, once 30
+minutes per address, right or wrong (an IPv6 address counts by its /64, and
+IPv4 written as IPv6 as the IPv4 address); and, from everywhere together, once 30
 sign-ins have failed in 15 minutes, every failure gets the same `429 guarded`
 reply (the password alone is never confirmed then), while the right password
 and code together still sign in. The app asks for both at once when it sees
-`guarded`. So no one else's guessing keeps the owner out. Changing the password
-and making new recovery codes count the same way. Setup keeps 10 per address in
+`guarded`. So no one else's guessing keeps the owner out. Each attempt is
+counted before its check and taken back if it succeeds, so attempts made at
+once cannot all slip in under the limit, and a check takes the same work
+whichever secret was wrong, so its timing says no more than its reply.
+Changing the password, making new recovery codes and signing other devices
+out count the same way, and since they need a session already, they also stop
+outright (429) after 10 failures in 15 minutes from one session or from all
+sessions together. Setup keeps 10 per address in
 5 minutes and 30 from everywhere in 15. The counters live in the process, keep
 at most 10,000 addresses each, and forget an address once its window passes.
 
