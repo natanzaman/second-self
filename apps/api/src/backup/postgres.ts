@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { Readable } from "node:stream";
+import pg from "pg";
 import { parse } from "pg-connection-string";
 
 // pg_dump and pg_restore, run as child processes. The connection goes to them
@@ -8,21 +9,50 @@ import { parse } from "pg-connection-string";
 // never shows in a process list, and the child gets no other variable from
 // the server's environment (no provider key reaches it).
 
-/** libpq's environment for a connection string, plus what a child process needs to run. */
+/**
+ * libpq's environment for the server node-pg would reach with this connection
+ * string, plus what a child process needs to run. Each value is resolved the
+ * way node-pg resolves it (the string first, then the shell's PG* variables,
+ * then its defaults), so a check made through node-pg (such as the restore's
+ * "is it empty?") and the pg tool always talk to the same server and database.
+ */
 export function libpqEnvironment(databaseUrl: string): NodeJS.ProcessEnv {
+  const resolved = new pg.Client({ connectionString: databaseUrl }) as unknown as { host: string; port: number; user: string; database: string; password: string | null };
   const parsed = parse(databaseUrl) as Record<string, unknown>;
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: "C.UTF-8", PGCONNECT_TIMEOUT: "30" };
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: "C.UTF-8", PGCONNECT_TIMEOUT: "30", PGAPPNAME: "second-self-backup" };
   const put = (name: string, value: unknown) => {
-    if (typeof value === "string" && value !== "") env[name] = value;
+    if ((typeof value === "string" && value !== "") || typeof value === "number") env[name] = String(value);
   };
-  put("PGHOST", parsed.host);
-  put("PGPORT", parsed.port);
-  put("PGUSER", parsed.user);
-  put("PGPASSWORD", parsed.password);
-  put("PGDATABASE", parsed.database);
-  put("PGSSLMODE", parsed.sslmode);
-  put("PGAPPNAME", "second-self-backup");
+  put("PGHOST", resolved.host);
+  put("PGPORT", resolved.port);
+  put("PGUSER", resolved.user);
+  put("PGPASSWORD", resolved.password);
+  put("PGDATABASE", resolved.database);
+  Object.assign(env, tlsEnvironment(parsed));
   return env;
+}
+
+/**
+ * node-pg treats sslmode prefer, require and verify-ca as verify-full (the
+ * server's certificate checked against the system's CAs), no-verify as
+ * encryption without a check, and no sslmode as no TLS. libpq 16 and later
+ * do the same with these settings (sslrootcert=system is its system CA store).
+ */
+function tlsEnvironment(parsed: Record<string, unknown>): NodeJS.ProcessEnv {
+  const mode = (typeof parsed.sslmode === "string" ? parsed.sslmode : process.env.PGSSLMODE) || "";
+  const rootCert = typeof parsed.sslrootcert === "string" ? parsed.sslrootcert : null;
+  if (parsed.uselibpqcompat === "true" && mode) return { PGSSLMODE: mode, ...(rootCert ? { PGSSLROOTCERT: rootCert } : {}) };
+  switch (mode) {
+    case "prefer":
+    case "require":
+    case "verify-ca":
+    case "verify-full":
+      return { PGSSLMODE: "verify-full", PGSSLROOTCERT: rootCert ?? "system" };
+    case "no-verify":
+      return { PGSSLMODE: "require" };
+    default:
+      return { PGSSLMODE: "disable" };
+  }
 }
 
 /** A plain sentence for a pg tool's failure. Its own output can name tables and the server, so it is never passed on. */

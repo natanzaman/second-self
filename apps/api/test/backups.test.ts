@@ -11,6 +11,7 @@ import { config, loadConfig, resetConfig } from "../src/config";
 import { db, getPool } from "../src/db";
 import { storage } from "../src/storage";
 import { LocalStorage } from "../src/storage/local";
+import { libpqEnvironment } from "../src/backup/postgres";
 import { addAsset, attachFile, client, createOwner, textEntry } from "./support/helpers";
 import { S3StandIn } from "./support/s3-standin";
 
@@ -452,5 +453,36 @@ describe("age streams", () => {
     const out: Buffer[] = [];
     for await (const chunk of await decryptStream(Readable.from(encrypted), identity)) out.push(Buffer.from(chunk));
     expect(Buffer.concat(out).equals(big)).toBe(true);
+  });
+});
+
+describe("pg_dump and pg_restore reach the server node-pg reaches", () => {
+  const saved: Record<string, string | undefined> = {};
+  const set = (values: Record<string, string>) => {
+    for (const [key, value] of Object.entries(values)) {
+      saved[key] = process.env[key];
+      process.env[key] = value;
+    }
+  };
+  afterEach(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  test("a port, host or password set only in the shell", () => {
+    set({ PGPORT: "5433", PGPASSWORD: "from-the-shell" });
+    const url = "postgres://someone@/journal?host=/tmp";
+    const env = libpqEnvironment(url);
+    const client = new pg.Client({ connectionString: url });
+    expect([env.PGHOST, env.PGPORT, env.PGUSER, env.PGDATABASE, env.PGPASSWORD]).toEqual([client.host, String(client.port), client.user, client.database, "from-the-shell"]);
+    expect(env.PGPORT).toBe("5433");
+  });
+
+  test("TLS: node-pg verifies the server for require, so pg_dump does too; none means none", () => {
+    expect(libpqEnvironment("postgresql://u:p@db.example.test/x?sslmode=require")).toMatchObject({ PGSSLMODE: "verify-full", PGSSLROOTCERT: "system" });
+    expect(libpqEnvironment("postgresql://u:p@db.example.test/x?sslmode=no-verify")).toMatchObject({ PGSSLMODE: "require" });
+    expect(libpqEnvironment("postgresql://u:p@db.example.test/x").PGSSLMODE).toBe("disable");
   });
 });
