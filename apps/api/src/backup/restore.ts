@@ -6,6 +6,7 @@ import pg from "pg";
 import { LocalStorage } from "../storage/local";
 import { decryptStream, identitiesIn } from "./age";
 import type { BackupBucket } from "./bucket";
+import { markerKey } from "./marker";
 import { restoreDatabase } from "./postgres";
 
 // Bringing a backup back: the newest database dump (or a chosen one) into an
@@ -43,10 +44,14 @@ export async function restoreBackup(options: RestoreOptions): Promise<RestoreRes
 
   await assertEmpty(options.databaseUrl);
 
-  const dumps = (await options.bucket.list("db/")).map((object) => object.key).filter((key) => key.endsWith(".dump.age")).sort();
-  const dump = options.dumpKey ?? dumps.at(-1);
-  if (!dump) throw new Error(`The bucket ${options.bucket.name} holds no database dump.`);
+  // Only a dump with its marker is whole (a run that died mid-dump leaves none).
+  const keys = new Set((await options.bucket.list("db/")).map((object) => object.key));
+  const dumps = [...keys].filter((key) => key.endsWith(".dump.age")).sort();
+  const complete = dumps.filter((key) => keys.has(markerKey(key)));
+  const dump = options.dumpKey ?? complete.at(-1);
+  if (!dump) throw new Error(`The bucket ${options.bucket.name} holds no complete database dump.`);
   if (!dumps.includes(dump)) throw new Error(`The bucket ${options.bucket.name} has no dump called ${dump}.`);
+  if (!complete.includes(dump)) throw new Error(`${dump} is not marked complete (no ${markerKey(dump)}): the run that made it may have stopped part-way.`);
 
   log(`Restoring ${dump} into the database`);
   await restoreDatabase(await open(options.bucket, dump, identities), options.databaseUrl, options.pgRestore ?? "pg_restore");

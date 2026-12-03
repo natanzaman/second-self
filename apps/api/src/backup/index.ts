@@ -1,25 +1,30 @@
 import { BACKUP_OVERDUE_HOURS, type BackupStatus } from "@second-self/shared";
 import { sql } from "kysely";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import { config, type BackupSettings } from "../config";
 import { db, getPool } from "../db";
 import { storage } from "../storage";
 import { encryptStream } from "./age";
 import { S3BackupBucket, type BackupBucket } from "./bucket";
+import { markerKey } from "./marker";
 import { dumpDatabase } from "./postgres";
 
 export { decryptStream, encryptStream, identitiesIn } from "./age";
 export { S3BackupBucket, type BackupBucket } from "./bucket";
+export { markerKey } from "./marker";
 export { restoreBackup } from "./restore";
 
 // Nightly backups to a bucket the owner controls (any S3-compatible store; he
 // uses Cloudflare R2). Each run, in order:
 //
-// 1. a full dump of the database (pg_dump, custom format) under db/<time>.dump.age;
+// 1. a full dump of the database (pg_dump, custom format) under db/<time>.dump.age,
+//    then db/<time>.ok once pg_dump has exited cleanly: only a marked dump is
+//    whole, and only marked dumps are restored or counted as kept;
 // 2. every stored file not yet in this bucket under files/<key>.age. Files
 //    never change, so a file once uploaded is done for good; backup_files
 //    records it, written only after its object is whole in the bucket;
-// 3. dumps older than BACKUP_KEEP_DAYS are deleted. Files never are.
+// 3. marked dumps older than BACKUP_KEEP_DAYS are deleted, and unmarked ones
+//    (a run that died mid-dump) once a day old. Files never are.
 //
 // Everything is encrypted with age to the owner's public key before it leaves
 // the server, and streamed: no dump or file is ever held in memory or written
@@ -113,6 +118,7 @@ async function run(settings: BackupSettings, bucket: BackupBucket, now: Date, si
     const key = dumpKey(now);
     progress.bytes += await uploadDump(settings, bucket, key);
     throwIfStopped(signal);
+    await bucket.upload(markerKey(key), Readable.from([Buffer.from(`${JSON.stringify({ dump: key, bytes: progress.bytes })}\n`)]));
     await db().updateTable("backup_runs").set({ dump_key: key, bytes: progress.bytes }).where("id", "=", id).execute();
 
     await uploadFiles(settings, bucket, id, progress, signal);
@@ -200,15 +206,27 @@ function openFile(key: string): Promise<Readable> {
   return storage().read(key);
 }
 
-/** Deletes dumps older than `keepDays`, never the one just made, and never anything but a dump. */
+/** An unmarked dump this old belongs to a run that died; a running one would have its marker by now. */
+const UNMARKED_DAYS = 1;
+
+/**
+ * Deletes marked dumps older than `keepDays` (each dump before its marker),
+ * unmarked dumps older than a day, and never the dump just made or anything
+ * outside db/.
+ */
 async function pruneDumps(bucket: BackupBucket, current: string, now: Date, keepDays: number): Promise<number> {
-  const cutoff = now.getTime() - keepDays * 24 * 60 * 60 * 1000;
+  const day = 24 * 60 * 60 * 1000;
+  const objects = await bucket.list("db/");
+  const present = new Set(objects.map((object) => object.key));
   let pruned = 0;
-  for (const object of await bucket.list("db/")) {
-    if (object.key === current) continue;
+  for (const object of objects) {
+    if (object.key === current || !object.key.endsWith(".dump.age")) continue;
     const time = dumpTime(object.key);
-    if (time === null || time >= cutoff) continue;
+    if (time === null) continue;
+    const marked = present.has(markerKey(object.key));
+    if (time >= now.getTime() - (marked ? keepDays : UNMARKED_DAYS) * day) continue;
     await bucket.remove(object.key);
+    if (marked) await bucket.remove(markerKey(object.key));
     pruned += 1;
   }
   return pruned;

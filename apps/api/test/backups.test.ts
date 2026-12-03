@@ -179,13 +179,17 @@ describe("a backup run", () => {
     const result = await runBackup();
     expect(result).toMatchObject({ status: "succeeded", files_added: 2 });
 
-    const dumps = standIn.keys("db/");
+    const dumps = standIn.keys("db/").filter((key) => key.endsWith(".dump.age"));
     expect(dumps).toHaveLength(1);
     expect(dumps[0]).toMatch(/^db\/\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ\.dump\.age$/);
+    // Marked complete once pg_dump exited cleanly; the marker is written after the dump.
+    const marker = dumps[0]!.replace(/\.dump\.age$/, ".ok");
+    expect(standIn.keys("db/")).toEqual([dumps[0], marker]);
+    expect(standIn.writes("db/")).toEqual([dumps[0], marker]);
     expect(standIn.keys("files/")).toEqual([`files/${first}.age`, `files/${second}.age`].sort());
 
     // Encrypted: an age header, no plain journal text or file bytes.
-    for (const key of standIn.keys()) {
+    for (const key of standIn.keys().filter((key) => !key.endsWith(".ok"))) {
       const body = standIn.objects.get(key)!.body;
       expect(body.subarray(0, 21).toString()).toBe("age-encryption.org/v1");
       expect(body.includes(Buffer.from("Dinner with Maya"))).toBe(false);
@@ -197,7 +201,7 @@ describe("a backup run", () => {
 
     const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
     expect(run).toMatchObject({ status: "succeeded", files_added: 2, error: null, dump_key: dumps[0] });
-    expect(Number(run.bytes)).toBe([...standIn.objects.values()].reduce((sum, object) => sum + object.body.length, 0));
+    expect(Number(run.bytes)).toBe(standIn.keys().filter((key) => !key.endsWith(".ok")).reduce((sum, key) => sum + standIn.objects.get(key)!.body.length, 0));
     expect(run.finished_at).not.toBeNull();
     const manifest = await db().selectFrom("backup_files").select("file_key").orderBy("file_key").execute();
     expect(manifest.map((row) => row.file_key)).toEqual([first, second].sort());
@@ -212,7 +216,7 @@ describe("a backup run", () => {
 
     expect(await runBackup()).toMatchObject({ status: "succeeded", files_added: 1 });
     expect(standIn.writes("files/")).toEqual([`files/${third}.age`]);
-    expect(standIn.writes("db/")).toHaveLength(1);
+    expect(standIn.writes("db/")).toHaveLength(2); // the dump and its marker
 
     standIn.log = [];
     expect(await runBackup()).toMatchObject({ status: "succeeded", files_added: 0 });
@@ -234,22 +238,37 @@ describe("a backup run", () => {
     }
   });
 
-  test("dumps older than BACKUP_KEEP_DAYS are pruned; files and newer dumps stay", async () => {
+  test("marked dumps older than BACKUP_KEEP_DAYS are pruned, unmarked ones after a day; files stay", async () => {
     turnOn({ BACKUP_KEEP_DAYS: "30" });
     await storedFile("one");
     const now = new Date("2026-12-03T03:17:00Z");
-    const old = "db/2026-10-01T03-17-00Z.dump.age";
-    const recent = "db/2026-11-20T03-17-00Z.dump.age";
+    const put = (key: string) => standIn.objects.set(key, { body: Buffer.from("x"), lastModified: new Date("2026-10-01T03:17:00Z") });
+    const oldMarked = "db/2026-10-01T03-17-00Z";
+    const recentMarked = "db/2026-11-20T03-17-00Z";
+    const unmarkedTwoDays = "db/2026-12-01T03-17-00Z.dump.age";
+    const unmarkedAnHour = "db/2026-12-03T02-17-00Z.dump.age";
     const oldFile = "files/aaaaaaaaold1.age";
-    for (const key of [old, recent, oldFile]) standIn.objects.set(key, { body: Buffer.from("x"), lastModified: new Date("2026-10-01T03:17:00Z") });
+    for (const key of [`${oldMarked}.dump.age`, `${oldMarked}.ok`, `${recentMarked}.dump.age`, `${recentMarked}.ok`, unmarkedTwoDays, unmarkedAnHour, oldFile]) put(key);
 
     const result = await runBackup({ now });
-    expect(result).toMatchObject({ status: "succeeded", dumps_pruned: 1 });
-    expect(standIn.objects.has(old)).toBe(false);
-    expect(standIn.objects.has(recent)).toBe(true);
-    expect(standIn.objects.has("db/2026-12-03T03-17-00Z.dump.age")).toBe(true);
+    expect(result).toMatchObject({ status: "succeeded", dumps_pruned: 2 });
+    expect(standIn.keys("db/")).toEqual(
+      [`${recentMarked}.dump.age`, `${recentMarked}.ok`, unmarkedAnHour, "db/2026-12-03T03-17-00Z.dump.age", "db/2026-12-03T03-17-00Z.ok"].sort(),
+    );
     expect(standIn.objects.has(oldFile)).toBe(true);
-    expect(standIn.log.filter((line) => line.startsWith("DELETE"))).toEqual([`DELETE ${old}`]);
+    // A dump goes before its marker, so a marker never points at nothing it does not say is gone.
+    expect(standIn.log.filter((line) => line.startsWith("DELETE"))).toEqual([`DELETE ${oldMarked}.dump.age`, `DELETE ${oldMarked}.ok`, `DELETE ${unmarkedTwoDays}`]);
+  });
+
+  test("pg_dump that streams its output and then fails leaves no dump and no marker", async () => {
+    const script = path.join(scratch, "dying-pg-dump.sh");
+    writeFileSync(script, '#!/bin/sh\npg_dump "$@"\nexit 3\n', { mode: 0o755 });
+    turnOn({ BACKUP_PG_DUMP: script });
+    await expect(runBackup()).rejects.toThrow(/database dump failed/);
+    expect(standIn.writes("db/").filter((key) => key.endsWith(".dump.age"))).toHaveLength(1);
+    expect(standIn.keys("db/")).toEqual([]);
+    const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
+    expect([run.status, run.error, run.dump_key]).toEqual(["failed", "The database dump failed (pg_dump exited with code 3).", null]);
   });
 
   test("a refused upload records a failed run, with no manifest entry for what did not land", async () => {
@@ -413,6 +432,22 @@ describe("restore", () => {
       });
       expect(readFileSync(local.pathFor(fileKey)).equals(original)).toBe(true);
     }
+  });
+
+  test("takes the newest dump that is marked complete, never an unmarked one", async () => {
+    turnOn();
+    await storedFile("one");
+    const result = (await runBackup())!;
+    standIn.objects.set("db/2099-01-01T00-00-00Z.dump.age", { body: Buffer.from("not a whole dump"), lastModified: new Date() });
+    await freshTarget();
+    const identityFile = path.join(scratch, "identity.txt");
+    writeFileSync(identityFile, `${identity}\n`);
+    const restored = await restoreBackup({ bucket: bucket(), identityFile, databaseUrl: targetUrl(), storageRoot: path.join(scratch, "r") });
+    expect(restored.dump).toBe(result.dump_key);
+    await freshTarget();
+    await expect(
+      restoreBackup({ bucket: bucket(), identityFile, databaseUrl: targetUrl(), storageRoot: path.join(scratch, "r2"), dumpKey: "db/2099-01-01T00-00-00Z.dump.age" }),
+    ).rejects.toThrow(/not marked complete/);
   });
 
   test("refuses a database that is not empty, and changes nothing", async () => {
