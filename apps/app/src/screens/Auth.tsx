@@ -8,6 +8,7 @@ import { useSession } from "../session";
 import { fonts, size, space, useTheme } from "../theme";
 import { Button, Field, LinkText, Notice, Row } from "../ui/controls";
 import { QrCode } from "../ui/QrCode";
+import { RecoveryCodes } from "../ui/RecoveryCodes";
 import { T } from "../ui/Text";
 
 function describe(error: unknown): string {
@@ -79,6 +80,12 @@ export function SignIn() {
     } catch (error) {
       if (error instanceof ApiError && error.code === "otp_required") {
         setStep("code");
+      } else if (error instanceof ApiError && error.code === "guarded") {
+        // After many wrong attempts from anywhere, the journal no longer says
+        // whether a password alone was right: it wants both at once.
+        setProblem(error.message);
+        if (step === "password") setStep("code");
+        else setCode("");
       } else {
         setProblem(describe(error));
         if (step !== "password") setCode("");
@@ -133,7 +140,6 @@ export function SignIn() {
 
 export function SetUp() {
   const session = useSession();
-  const { colors } = useTheme();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState("");
@@ -174,13 +180,7 @@ export function SetUp() {
           Each recovery code signs you in once if you lose your phone. They are shown only now. Without your authenticator app or one of these codes, the
           journal cannot be opened.
         </T>
-        <View accessibilityRole="list" style={{ flexDirection: "row", flexWrap: "wrap", padding: 16, rowGap: 6, borderRadius: 10, backgroundColor: colors.paperRaised, borderWidth: 1.5, borderColor: colors.line }}>
-          {recoveryCodes.map((recovery) => (
-            <T key={recovery} selectable weight="semibold" style={{ width: "50%", letterSpacing: 0.6 }}>
-              {recovery}
-            </T>
-          ))}
-        </View>
+        <RecoveryCodes codes={recoveryCodes} />
         <Row>
           <Button label="I've saved them" onPress={() => void session.refresh()} />
           <LinkText label="Copy the codes" onPress={() => void Clipboard.setStringAsync(recoveryCodes.join("\n"))} />

@@ -17,7 +17,12 @@ const sessionKind = z.enum(["cookie", "token"]).default("cookie");
 /** GET /api/session -> SessionState */
 /** DELETE /api/session -> SessionState */
 
-/** POST /api/session -> SessionState. 401 `otp_required` when the password is right and no code was sent. */
+/**
+ * POST /api/session -> SessionState. 401 `otp_required` when the password is
+ * right and no code was sent. 429 `slow_down` after too many attempts from one
+ * address. 429 `guarded` for every failure while many have failed from
+ * everywhere: send the password and the code together then.
+ */
 export const signInRequest = z.object({
   email: z.string(),
   password: z.string(),
@@ -59,6 +64,60 @@ export interface SetupConfirmResponse {
   recovery_codes: string[];
   csrf_token: string;
   token?: string;
+}
+
+/** One signed-in browser or phone, as the owner's list of them shows it. Never carries the token or its digest. */
+export interface SignedInSession {
+  id: number;
+  /** "cookie" for a browser, "token" for the iPhone app. */
+  kind: "cookie" | "token";
+  /** What the device said it was when it signed in, cut to 500 characters. */
+  user_agent: string | null;
+  created_at: string;
+  last_seen_at: string;
+  /** The session this request was made with. */
+  current: boolean;
+}
+
+/**
+ * GET /api/account/sessions -> SessionsResponse, newest use first.
+ * DELETE /api/account/sessions/:id -> SessionsResponse. Ends that one; 404 when there is none. Ending this one signs this device out.
+ * DELETE /api/account/sessions -> SessionsResponse. Ends every session but this one.
+ */
+export interface SessionsResponse {
+  sessions: SignedInSession[];
+}
+
+/**
+ * POST /api/account/password -> ChangePasswordResponse. Needs the current
+ * password and either a code from the authenticator app or a recovery code.
+ * 401 `invalid_credentials` when any of them is wrong. Every other session ends.
+ */
+export const changePasswordRequest = z.object({
+  current_password: z.string(),
+  new_password: z.string(),
+  otp: z.string().optional(),
+  recovery_code: z.string().optional(),
+});
+export type ChangePasswordRequest = z.input<typeof changePasswordRequest>;
+
+export interface ChangePasswordResponse {
+  /** How many other sessions were ended. */
+  sessions_ended: number;
+}
+
+/**
+ * POST /api/account/recovery-codes -> RecoveryCodesResponse. Needs a current
+ * code from the authenticator app. The old codes stop working; the new ones are
+ * shown only in this reply.
+ */
+export const newRecoveryCodesRequest = z.object({
+  otp: z.string(),
+});
+export type NewRecoveryCodesRequest = z.input<typeof newRecoveryCodesRequest>;
+
+export interface RecoveryCodesResponse {
+  recovery_codes: string[];
 }
 
 // --- uploads ----------------------------------------------------------------

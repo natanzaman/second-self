@@ -9,6 +9,7 @@ import { disablePush, enablePush, exportEverything, pushAvailable, pushEnabled, 
 import { flush, remove } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { useSession } from "../session";
+import { AccountSecurity } from "./AccountSecurity";
 import { ReminderSettings } from "./ReminderSettings";
 import { useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
@@ -207,6 +208,8 @@ export function Settings() {
         </Facts>
         <Button quiet label="Sign out" onPress={() => void leave()} style={{ marginTop: 20 }} />
       </Section>
+
+      {!session.offline && <AccountSecurity />}
 
       {notice && (
         <T variant="small" weight="semibold" color={colors.record} accessibilityRole="alert">

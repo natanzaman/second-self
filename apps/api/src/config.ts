@@ -18,6 +18,13 @@ export interface Config {
   encryptionKey: string;
   /** Required to create the account when set, and always required in production. */
   setupToken: string | null;
+  /**
+   * How many proxies stand between the internet and this server, each adding
+   * to X-Forwarded-For. The caller's address is the entry that many places from
+   * the right (the socket's peer counting as the first), so an entry the caller
+   * wrote itself is never taken. 0 means no proxy: forwarded headers are ignored.
+   */
+  trustedProxyHops: number;
   /** False only for trying a production build on localhost without TLS. */
   secureCookies: boolean;
   /** Run the job worker inside the web process. */
@@ -121,6 +128,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     secretKeyBase,
     encryptionKey: env.ENCRYPTION_KEY || secretKeyBase,
     setupToken: env.SETUP_TOKEN || null,
+    // Render: Cloudflare, then two of Render's own proxies (see "Behind Render's proxy" in the README).
+    trustedProxyHops: wholeInRange("TRUSTED_PROXY_HOPS", env.TRUSTED_PROXY_HOPS, mode === "production" ? 3 : 0, 0, 10),
     secureCookies: mode === "production" && env.FORCE_SSL !== "false",
     jobsInProcess: env.JOBS_IN_PROCESS !== "false",
     jobConcurrency: Number(env.JOB_CONCURRENCY || 2),

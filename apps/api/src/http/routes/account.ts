@@ -1,9 +1,25 @@
-import { registerDeviceRequest, unregisterDeviceRequest, setupConfirmRequest, setupRequest, signInRequest, type SetupConfirmResponse, type SetupResponse } from "@second-self/shared";
-import type { FastifyInstance } from "fastify";
+import {
+  changePasswordRequest,
+  newRecoveryCodesRequest,
+  registerDeviceRequest,
+  unregisterDeviceRequest,
+  setupConfirmRequest,
+  setupRequest,
+  signInRequest,
+  type ChangePasswordResponse,
+  type RecoveryCodesResponse,
+  type SessionsResponse,
+  type SetupConfirmResponse,
+  type SetupResponse,
+} from "@second-self/shared";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { Session } from "../../db/schema";
 import QRCode from "qrcode";
-import { allowSetup, allowSignIn } from "../../auth/throttle";
+import { endOtherSessions, endSession, listSessions } from "../../auth/sessions";
+import { allowSetup, allowSignIn, recordSignInFailure, signInGuarded } from "../../auth/throttle";
 import {
   authenticate,
+  checkPassword,
   confirmSecondFactor,
   consumeRecoveryCode,
   createUser,
@@ -13,17 +29,21 @@ import {
   generateRecoveryCodes,
   provisioningUri,
   secondFactorConfirmed,
+  setPassword,
   startSecondFactor,
   verifyOtp,
 } from "../../auth/users";
 import { config } from "../../config";
 import { safeEqual, signToken, verifyToken } from "../../crypto";
 import { db } from "../../db";
-import { HttpError, missing } from "../../errors";
+import { HttpError, missing, notFound } from "../../errors";
+import { idParam, parseBody } from "../validate";
 import { SETUP_COOKIE, sessionState, setSetupCookie, signIn, signOut } from "../auth";
 
 const slowDown = () => new HttpError(429, "slow_down", "Too many attempts. Wait a few minutes.");
 const wrongCredentials = () => new HttpError(401, "invalid_credentials", "That email, password or code is not right.");
+const guardedReply = () =>
+  new HttpError(429, "guarded", "There have been many wrong sign-in attempts lately. Enter your password and the code from your authenticator app together.");
 
 export function accountRoutes(app: FastifyInstance): void {
   // Tells the client where it stands and hands it the CSRF token.
@@ -34,17 +54,25 @@ export function accountRoutes(app: FastifyInstance): void {
   app.post("/api/session", { config: { public: true, account: true } }, async (request, reply) => {
     if (!allowSignIn(request.ip)) throw slowDown();
 
+    // Every failure counts against the limit for everywhere together; while
+    // that limit is met, every failure gets the same reply (src/auth/throttle.ts).
+    const guarded = signInGuarded();
+    const fail = (error: HttpError) => {
+      recordSignInFailure();
+      return guarded ? guardedReply() : error;
+    };
+
     const parsed = signInRequest.safeParse(request.body ?? {});
-    if (!parsed.success) throw wrongCredentials();
+    if (!parsed.success) throw fail(wrongCredentials());
     const body = parsed.data;
 
     const user = await findUserByEmail(body.email);
-    if (!user || !secondFactorConfirmed(user) || !(await authenticate(user, body.password))) throw wrongCredentials();
+    if (!user || !secondFactorConfirmed(user) || !(await authenticate(user, body.password))) throw fail(wrongCredentials());
 
     const code = body.otp ?? "";
     const recovery = body.recovery_code ?? "";
-    if (!code.trim() && !recovery.trim()) throw new HttpError(401, "otp_required", "Enter the code from your authenticator app.");
-    if (!((code.trim() && (await verifyOtp(user, code))) || (recovery.trim() && (await consumeRecoveryCode(user, recovery))))) throw wrongCredentials();
+    if (!code.trim() && !recovery.trim()) throw fail(new HttpError(401, "otp_required", "Enter the code from your authenticator app."));
+    if (!((code.trim() && (await verifyOtp(user, code))) || (recovery.trim() && (await consumeRecoveryCode(user, recovery))))) throw fail(wrongCredentials());
 
     const token = await signIn(request, reply, (await findUser(user.id)) ?? user, body.session);
     return sessionState(request, reply, token);
@@ -145,6 +173,82 @@ export function accountRoutes(app: FastifyInstance): void {
       .executeTakeFirst();
     return { removed: Number(removed.numDeletedRows) };
   });
+}
+
+/**
+ * The owner's own account: which devices are signed in, ending any of them,
+ * changing the password and making new recovery codes. All behind the sign-in
+ * (and the CSRF token for a browser), like every other route. The secret
+ * checks here are throttled exactly like signing in, so a stolen session
+ * cannot be used to guess the password or a code any faster.
+ */
+export function accountSecurityRoutes(app: FastifyInstance): void {
+  app.get("/api/account/sessions", async (request): Promise<SessionsResponse> => sessionsOf(request));
+
+  app.delete("/api/account/sessions", async (request): Promise<SessionsResponse> => {
+    await endOtherSessions(request.auth.user!.id, request.auth.session!.id);
+    return sessionsOf(request);
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/account/sessions/:id", async (request, reply): Promise<SessionsResponse> => {
+    const id = idParam(request.params.id);
+    if (!(await endSession(request.auth.user!.id, id))) throw notFound();
+    // Ending the session this request came with signs this device out.
+    if (id === request.auth.session!.id) {
+      request.auth.session = null;
+      await signOut(request, reply);
+      return { sessions: [] };
+    }
+    return sessionsOf(request);
+  });
+
+  // The current password and a second factor: a phone left unlocked, or a
+  // stolen session, is not enough to take the account over.
+  app.post("/api/account/password", async (request): Promise<ChangePasswordResponse> => {
+    const body = parseBody(changePasswordRequest, request.body);
+    checkPassword(body.new_password); // before any check, so a recovery code is never spent on a refusal
+    if (!allowSignIn(request.ip)) throw slowDown();
+
+    const user = request.auth.user!;
+    const code = body.otp?.trim() ?? "";
+    const recovery = body.recovery_code?.trim() ?? "";
+    const passwordRight = await authenticate(user, body.current_password);
+    const secondFactorRight = passwordRight && ((code !== "" && (await verifyOtp(user, code))) || (recovery !== "" && (await consumeRecoveryCode(user, recovery))));
+    if (!secondFactorRight) {
+      recordSignInFailure();
+      throw wrongCredentials();
+    }
+
+    await setPassword(user, body.new_password);
+    return { sessions_ended: await endOtherSessions(user.id, request.auth.session!.id) };
+  });
+
+  app.post("/api/account/recovery-codes", async (request): Promise<RecoveryCodesResponse> => {
+    const parsed = newRecoveryCodesRequest.safeParse(request.body ?? {});
+    if (!allowSignIn(request.ip)) throw slowDown();
+    const user = request.auth.user!;
+    if (!parsed.success || !(await verifyOtp(user, parsed.data.otp))) {
+      recordSignInFailure();
+      throw wrongCredentials();
+    }
+    return { recovery_codes: await generateRecoveryCodes(user) };
+  });
+}
+
+async function sessionsOf(request: FastifyRequest): Promise<SessionsResponse> {
+  const current = request.auth.session?.id;
+  return { sessions: (await listSessions(request.auth.user!.id)).map((session) => presentSession(session, current)) };
+}
+
+function presentSession(session: Session, currentId: number | undefined): SessionsResponse["sessions"][number] {
+  return {
+    id: session.id,
+    kind: session.kind,
+    user_agent: session.user_agent,
+    created_at: session.created_at.toISOString(),
+    last_seen_at: session.last_seen_at.toISOString(),
+    current: session.id === currentId,
+  };
 }
 
 async function requireNoOwner(): Promise<void> {

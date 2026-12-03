@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
 import pg from "pg";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { ai } from "../src/ai";
 import { config, resetConfig } from "../src/config";
 import { db } from "../src/db";
@@ -473,35 +473,38 @@ describe("in production", () => {
     }
   });
 
-  test("behind the proxy, sign-in guessing is limited however the client fills in X-Forwarded-For, and the limit lifts once the guessing stops", async () => {
+  test("behind the proxy, sign-in guessing is limited however the client fills in X-Forwarded-For, and never keeps the owner out", async () => {
     production();
     const owner = await createOwner();
     const app = await buildApp();
-    vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      // With trustProxy, request.ip is the leftmost X-Forwarded-For entry, which the client writes.
+      // As on Render: the client writes what it likes, Cloudflare appends the address it saw,
+      // two of Render's proxies append theirs, and the last one connects to the server.
       // Token sessions (the iPhone app's) need no CSRF token, so these are the requests an attacker would make.
-      const attempt = (ip: string, body: Record<string, string>) =>
+      const attempt = (spoofed: string, seen: string, body: Record<string, string>) =>
         app.inject({
           method: "POST",
           url: "/api/session",
-          headers: { host: "journal.example", "x-forwarded-proto": "https", "x-forwarded-for": ip },
+          remoteAddress: "10.0.0.3",
+          headers: { host: "journal.example", "x-forwarded-proto": "https", "x-forwarded-for": `${spoofed}, ${seen}, 172.70.0.1, 10.0.0.2` },
           payload: { ...body, session: "token" },
         });
       const wrong = { email: owner.user.email, password: "nope nope nope" };
-      const statuses: number[] = [];
-      for (let n = 0; n < 60; n += 1) statuses.push((await attempt(`203.0.113.${n}`, wrong)).statusCode);
-      expect(statuses).toContain(429);
-      expect(statuses.filter((status) => status === 401).length).toBeLessThanOrEqual(20);
 
-      // Even the owner, from a new address with the right credentials, waits while it lasts...
+      // One machine, a new spoofed address each time: held to the per-address limit.
+      const statuses: number[] = [];
+      for (let n = 0; n < 20; n += 1) statuses.push((await attempt(`203.0.113.${n}`, "198.51.100.1", wrong)).statusCode);
+      expect(statuses.filter((status) => status === 401)).toHaveLength(8);
+      expect(statuses.slice(8).every((status) => status === 429)).toBe(true);
+
+      // Many machines: once failures from everywhere add up, every failure gets the same reply...
+      for (let n = 0; n < 60; n += 1) await attempt("203.0.113.1", `198.51.${100 + Math.floor(n / 4)}.9`, wrong);
       const right = () => ({ email: owner.user.email, password: PASSWORD, otp: currentOtp(owner.secret) });
-      expect((await attempt("198.51.100.7", right())).statusCode).toBe(429);
-      // ...but it never lasts: once the guessing stops, the window passes and the owner signs in.
-      vi.setSystemTime(Date.now() + 16 * 60 * 1000);
-      expect((await attempt("198.51.100.7", right())).statusCode).toBe(200);
+      const passwordOnly = await attempt("203.0.113.1", "192.0.2.50", { email: owner.user.email, password: PASSWORD });
+      expect([passwordOnly.statusCode, passwordOnly.json().error]).toEqual([429, "guarded"]);
+      // ...but the owner, from an address of their own with the password and the code, signs in at once.
+      expect((await attempt("203.0.113.1", "192.0.2.7", right())).statusCode).toBe(200);
     } finally {
-      vi.useRealTimers();
       await app.close();
     }
   });
