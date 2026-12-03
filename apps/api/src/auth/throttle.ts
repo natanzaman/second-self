@@ -1,3 +1,5 @@
+import { isIPv4, isIPv6 } from "node:net";
+
 // Counters for sign-in throttling, kept in this process. One web process serves
 // one user, so nothing shared is needed, and tests can clear it.
 //
@@ -18,21 +20,28 @@
 //    the reply never confirms the password alone. A guesser then learns only
 //    whether a password and a six-digit code were both right at once.
 //    Successes are not counted, so the owner signing in often never trips it.
+//    Each attempt is counted before its slow check and taken off again if it
+//    succeeds, so many attempts at once cannot all slip in under the limit.
 //
 //    A right password asking for the code ("otp_required") is a failure too:
 //    otherwise the password could be guessed with no limit but the per-address
 //    one. Before the guard trips, a botnet gets at most 30 such answers per 15
 //    minutes, from every address together.
 //
-// The same two limits cover changing the password and making new recovery
-// codes, whose secret checks count like sign-in.
+// The same two limits cover the account's own secret checks (changing the
+// password, new recovery codes, signing other devices out), which also stop
+// outright after 10 failures in 15 minutes per session and from all sessions
+// together (startAccountCheck).
+//
+// Addresses are keyed by addressKey: IPv6 by its /64, so a machine with a whole
+// network of addresses cannot take a new one for each guess.
 //
 // Setup (before the journal has an owner) keeps simpler limits: per address and
 // across all addresses, every attempt counted. There is no owner yet to lock out.
 //
 // Memory is bounded: keys whose window has passed are swept out, and past
 // `maxKeys` the key unused longest is dropped first. Each key keeps at most
-// `limit` timestamps, which is all it takes to know whether the limit is met.
+// twice its limit of timestamps.
 
 export interface ThrottleOptions {
   /** Most keys remembered at once. Default 10,000. */
@@ -71,7 +80,28 @@ export class Throttle {
   /** Records a hit, whether or not the limit has been reached. */
   record(key: string): void {
     const now = this.now();
-    this.store(key, [...this.recent(key, now), now].slice(-this.limit), now);
+    // Twice the limit: enough that taking back a reserved hit (a success) never
+    // uncovers a slot an older failure was dropped from.
+    this.store(key, [...this.recent(key, now), now].slice(-2 * this.limit), now);
+  }
+
+  /**
+   * Counts a hit now, before the slow work it stands for, so requests made at
+   * once cannot all find the limit unmet. Says whether the limit was already
+   * met without this hit, and hands back a way to take the hit off again.
+   */
+  reserve(key: string): { full: boolean; release(): void } {
+    const now = this.now();
+    const full = this.recent(key, now).length >= this.limit;
+    this.record(key);
+    return {
+      full,
+      release: () => {
+        const times = this.hits.get(key);
+        const index = times?.lastIndexOf(now) ?? -1;
+        if (times && index >= 0) times.splice(index, 1);
+      },
+    };
   }
 
   /** True while this key's limit is met. Records nothing. */
@@ -119,33 +149,93 @@ export class Throttle {
 
 const EVERYONE = "everyone";
 
+/**
+ * The key an address is limited under. One IPv6 network (a /64) is usually one
+ * household or one machine with addresses to spare, so it counts as one
+ * address; IPv4 counts by the whole address, also when written as IPv6
+ * (::ffff:192.0.2.1). Anything else is used as it is.
+ */
+export function addressKey(ip: string): string {
+  const address = ip.split("%")[0]!.toLowerCase();
+  if (isIPv4(address)) return address;
+  if (!isIPv6(address)) return address;
+  const hextets = expandIPv6(address);
+  if (hextets.slice(0, 5).every((part) => part === 0) && hextets[5] === 0xffff) {
+    return [hextets[6]! >> 8, hextets[6]! & 0xff, hextets[7]! >> 8, hextets[7]! & 0xff].join(".");
+  }
+  return `${hextets
+    .slice(0, 4)
+    .map((part) => part.toString(16))
+    .join(":")}::/64`;
+}
+
+/** The eight 16-bit parts of a valid IPv6 address. */
+function expandIPv6(address: string): number[] {
+  let text = address;
+  // A trailing dotted IPv4 part stands for the last two parts.
+  const dotted = text.match(/(\d+\.\d+\.\d+\.\d+)$/);
+  if (dotted) {
+    const [a, b, c, d] = dotted[1]!.split(".").map(Number) as [number, number, number, number];
+    text = `${text.slice(0, -dotted[1]!.length)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = text.split("::") as [string, string | undefined];
+  const parse = (part: string) => (part === "" ? [] : part.split(":").map((hex) => parseInt(hex, 16)));
+  const front = parse(head);
+  if (tail === undefined) return front;
+  const back = parse(tail);
+  return [...front, ...Array<number>(8 - front.length - back.length).fill(0), ...back];
+}
+
 export const signInThrottle = new Throttle(8, 5 * 60 * 1000);
 export const signInFailures = new Throttle(30, 15 * 60 * 1000);
+export const accountFailures = new Throttle(10, 15 * 60 * 1000);
 export const setupThrottle = new Throttle(10, 5 * 60 * 1000);
 export const setupAccountThrottle = new Throttle(30, 15 * 60 * 1000);
 
 /** The per-address limit on secret checks (sign-in, password change, new recovery codes). Counts the attempt. */
 export function allowSignIn(ip: string): boolean {
-  return signInThrottle.allow(ip);
+  return signInThrottle.allow(addressKey(ip));
 }
 
-/** True while failures from everywhere are many: every failure must then get one and the same reply. */
-export function signInGuarded(): boolean {
-  return signInFailures.full(EVERYONE);
+/**
+ * The account's own secret checks (changing the password, new recovery codes,
+ * signing other devices out) already need a signed-in session, so refusing
+ * them cannot keep the owner from signing in. They stop outright after 10
+ * failures in 15 minutes, from that session or from all sessions together,
+ * whatever addresses they come from. Null when refused; otherwise the check is
+ * counted up front and `succeeded` takes it back.
+ */
+export function startAccountCheck(sessionId: number): { succeeded(): void } | null {
+  const session = `session:${sessionId}`;
+  if (accountFailures.full(EVERYONE) || accountFailures.full(session)) return null;
+  const all = accountFailures.reserve(EVERYONE);
+  const own = accountFailures.reserve(session);
+  return {
+    succeeded() {
+      all.release();
+      own.release();
+    },
+  };
 }
 
-/** Counts a failed secret check against the limit for everywhere together. */
-export function recordSignInFailure(): void {
-  signInFailures.record(EVERYONE);
+/**
+ * Counts a secret check as a failure before it is made; `succeeded` takes it
+ * off again. `guarded` is true while failures from everywhere are many: every
+ * failure must then get one and the same reply.
+ */
+export function startSecretCheck(): { guarded: boolean; succeeded(): void } {
+  const hit = signInFailures.reserve(EVERYONE);
+  return { guarded: hit.full, succeeded: hit.release };
 }
 
 export function allowSetup(ip: string): boolean {
-  return setupThrottle.allow(ip) && setupAccountThrottle.allow(EVERYONE);
+  return setupThrottle.allow(addressKey(ip)) && setupAccountThrottle.allow(EVERYONE);
 }
 
 export function clearThrottles(): void {
   signInThrottle.clear();
   signInFailures.clear();
+  accountFailures.clear();
   setupThrottle.clear();
   setupAccountThrottle.clear();
 }

@@ -96,16 +96,24 @@ A session lasts 30 days from its last use. The owner manages them in Settings
   user agent, when it signed in and was last used, and which one is asking.
   Never the token or its digest.
 - `DELETE /api/account/sessions/:id` ends one; `DELETE /api/account/sessions`
-  ends every one but the one asking. For a lost phone: end its session, then
+  ends every one but the one asking. Ending another session needs a current
+  code from the authenticator app or a recovery code (spent) in the body, so a
+  stolen session cannot sign the owner out over and over; ending one's own is
+  signing out and needs nothing. For a lost phone: end its session, then
   change the password.
+- `POST /api/session` with `end_other_sessions: true` (the sign-in screen's
+  "Sign out everywhere else") signs every other device out once the password
+  and code are right, so a full sign-in is always a way back in.
 - `POST /api/account/password` needs the current password and a code from the
   authenticator app or a recovery code (spent), and ends every other session.
 - `POST /api/account/recovery-codes` needs a current code from the app; it
   replaces the old codes and returns the new ones once.
 
-Wrong passwords and codes on the last two count against the same throttle as
-signing in. Replacing the second-factor secret itself (a new authenticator app)
-is not offered yet.
+Wrong passwords and codes on these count against the same throttle as signing
+in. Replacing the second-factor secret itself (a new authenticator app) is not
+offered yet, so a thief who holds the authenticator app as well (often the
+same phone) is not stopped by any of this: they can sign the owner's sessions
+out as the owner can theirs, and change the password.
 
 ## Jobs
 
@@ -497,12 +505,19 @@ per-address limit becomes one limit for everyone and others' guessing can hold
 the owner off for five minutes at a time. Too high is the safer mistake.
 
 Sign-in is limited in two ways (`src/auth/throttle.ts`): 8 attempts in 5
-minutes per address, right or wrong; and, from everywhere together, once 30
+minutes per address, right or wrong (an IPv6 address counts by its /64, and
+IPv4 written as IPv6 as the IPv4 address); and, from everywhere together, once 30
 sign-ins have failed in 15 minutes, every failure gets the same `429 guarded`
 reply (the password alone is never confirmed then), while the right password
 and code together still sign in. The app asks for both at once when it sees
-`guarded`. So no one else's guessing keeps the owner out. Changing the password
-and making new recovery codes count the same way. Setup keeps 10 per address in
+`guarded`. So no one else's guessing keeps the owner out. Each attempt is
+counted before its check and taken back if it succeeds, so attempts made at
+once cannot all slip in under the limit, and a check takes the same work
+whichever secret was wrong, so its timing says no more than its reply.
+Changing the password, making new recovery codes and signing other devices
+out count the same way, and since they need a session already, they also stop
+outright (429) after 10 failures in 15 minutes from one session or from all
+sessions together. Setup keeps 10 per address in
 5 minutes and 30 from everywhere in 15. The counters live in the process, keep
 at most 10,000 addresses each, and forget an address once its window passes.
 

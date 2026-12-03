@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, test } from "vitest";
-import { Throttle } from "../src/auth/throttle";
+import { Throttle, addressKey } from "../src/auth/throttle";
 import { currentOtp } from "../src/auth/users";
 import { loadConfig, resetConfig } from "../src/config";
 import { db } from "../src/db";
@@ -52,9 +52,19 @@ describe("the throttle's memory", () => {
     expect(throttle.allow("key-24")).toBe(false);
   });
 
-  test("keeps no more hits per key than its limit", () => {
+  test("keeps no more than twice its limit of hits per key", () => {
     const throttle = new Throttle(3, 60_000);
     for (let i = 0; i < 1000; i += 1) throttle.record("everyone");
+    expect(throttle.full("everyone")).toBe(true);
+    expect(throttle.hitsHeld("everyone")).toBe(6);
+  });
+
+  test("a reserved hit taken back leaves the count as it was", () => {
+    const throttle = new Throttle(3, 60_000);
+    for (let i = 0; i < 3; i += 1) throttle.record("everyone");
+    const hit = throttle.reserve("everyone");
+    expect(hit.full).toBe(true);
+    hit.release();
     expect(throttle.full("everyone")).toBe(true);
     expect(throttle.hitsHeld("everyone")).toBe(3);
   });
@@ -171,5 +181,90 @@ describe("guessing from everywhere", () => {
       expect(response.statusCode).toBe(200);
     }
     expect((await signIn(server, { email: owner.user.email, password: PASSWORD }, { remote: "192.0.2.99" })).json().error).toBe("otp_required");
+  });
+
+  test("attempts at once cannot all slip under the limit: each is counted before it is checked", async () => {
+    const owner = await createOwner();
+    const server = await app();
+    await flood(server, owner, 25);
+    const replies = await Promise.all(
+      Array.from({ length: 20 }, (_, n) => signIn(server, { email: owner.user.email, password: PASSWORD }, { remote: `203.0.113.${n}` })),
+    );
+    const verdicts = replies.map((reply) => reply.json().error);
+    // 25 failures counted, so 5 more get a real answer and the rest the guarded one.
+    expect(verdicts.filter((error) => error === "otp_required")).toHaveLength(5);
+    expect(verdicts.filter((error) => error === "guarded")).toHaveLength(15);
+  });
+
+  test("a success does not count, even when it was reserved up front, and does not wear failures off", async () => {
+    const owner = await createOwner();
+    const server = await app();
+    await flood(server, owner, 29);
+    for (const n of [0, 1, 2]) {
+      const reply = await signIn(server, { email: owner.user.email, password: PASSWORD, otp: await freshOtp(owner) }, { remote: `192.0.2.${n}` });
+      expect(reply.statusCode).toBe(200);
+    }
+    expect((await signIn(server, { email: owner.user.email, password: PASSWORD }, { remote: "192.0.2.99" })).json().error).toBe("otp_required");
+  });
+});
+
+describe("addresses as the throttle keys them", () => {
+  test("IPv4 by the whole address, IPv6 by its /64, and IPv4 written as IPv6 as IPv4", () => {
+    expect(addressKey("192.0.2.1")).toBe("192.0.2.1");
+    expect(addressKey("::ffff:192.0.2.1")).toBe("192.0.2.1");
+    expect(addressKey("::FFFF:c000:0201")).toBe("192.0.2.1");
+    expect(addressKey("2001:db8:1:2:3:4:5:6")).toBe(addressKey("2001:db8:1:2:ffff::1"));
+    expect(addressKey("2001:DB8:1:2::9")).toBe(addressKey("2001:db8:1:2:0:0:0:1"));
+    expect(addressKey("2001:db8:1:3::1")).not.toBe(addressKey("2001:db8:1:2::1"));
+    expect(addressKey("2001:db8::1")).toBe(addressKey("2001:0db8:0000:0000:1::"));
+    expect(addressKey("fe80::1%eth0")).toBe(addressKey("fe80::2"));
+    expect(addressKey("::1")).toBe(addressKey("::2"));
+  });
+
+  test("a new IPv6 address in the same /64 for each guess is still one address", async () => {
+    const owner = await createOwner();
+    const server = await app();
+    const statuses: number[] = [];
+    for (let n = 1; n <= 9; n += 1) statuses.push((await signIn(server, { email: owner.user.email, ...WRONG }, { remote: `2001:db8:5:6::${n.toString(16)}` })).statusCode);
+    expect(statuses.slice(0, 8).every((status) => status === 401)).toBe(true);
+    expect(statuses[8]).toBe(429);
+    // A different /64 is someone else.
+    expect((await signIn(server, { email: owner.user.email, ...WRONG }, { remote: "2001:db8:5:7::1" })).statusCode).toBe(401);
+  });
+});
+
+describe("the account's secret checks, behind a session", () => {
+  async function tokenSession(owner: Owner, from: string): Promise<string> {
+    const response = await signIn(await app(), { email: owner.user.email, password: PASSWORD, otp: await freshOtp(owner) }, { remote: from });
+    expect(response.statusCode).toBe(200);
+    return response.json().token;
+  }
+  const askNewCodes = async (token: string, otp: string, from: string) =>
+    (await app()).inject({ method: "POST", url: "/api/account/recovery-codes", remoteAddress: from, headers: { authorization: `Bearer ${token}` }, payload: { otp } });
+
+  test("stop after 10 failures from one session, however many addresses it uses", async () => {
+    const owner = await createOwner();
+    const token = await tokenSession(owner, "192.0.2.200");
+    const wrong = currentOtp(owner.secret) === "123456" ? "654321" : "123456";
+    for (let n = 0; n < 10; n += 1) expect((await askNewCodes(token, wrong, `198.51.100.${n}`)).statusCode).toBe(401);
+    const refused = await askNewCodes(token, await freshOtp(owner), "198.51.100.99");
+    expect([refused.statusCode, refused.json().error]).toEqual([429, "slow_down"]);
+  });
+
+  test("stop after 10 failures from all sessions together", async () => {
+    const owner = await createOwner();
+    const tokens = [];
+    for (let n = 0; n < 5; n += 1) tokens.push(await tokenSession(owner, `192.0.2.${n}`));
+    const wrong = currentOtp(owner.secret) === "123456" ? "654321" : "123456";
+    for (let n = 0; n < 10; n += 1) expect((await askNewCodes(tokens[n % 5]!, wrong, `198.51.100.${n}`)).statusCode).toBe(401);
+    expect((await askNewCodes(tokens[0]!, await freshOtp(owner), "198.51.100.99")).statusCode).toBe(429);
+    // Signing in is not held back by it.
+    expect((await signIn(await app(), { email: owner.user.email, password: PASSWORD, otp: await freshOtp(owner) }, { remote: "192.0.2.77" })).statusCode).toBe(200);
+  });
+
+  test("a right answer does not count toward it", async () => {
+    const owner = await createOwner();
+    const token = await tokenSession(owner, "192.0.2.200");
+    for (let n = 0; n < 12; n += 1) expect((await askNewCodes(token, await freshOtp(owner), `198.51.100.${n}`)).statusCode).toBe(200);
   });
 });
