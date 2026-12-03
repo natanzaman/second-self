@@ -395,12 +395,18 @@ worked out on read from the marked days (`track_days`, one row per marked day).
   today unless `started_on` says otherwise. `GET /api/tracks/:id?from&to` adds
   the marked days in the range (default the last 35) and a goal's steps.
   `PATCH /api/tracks/:id` changes the title, notes, group, `nudge_time` (kept
-  only; nothing sends it yet), the shape's fields and the status; the kind and
-  start day stay. There is no delete: archive with `status: "archived"`.
+  only; nothing sends it yet), the start day, the shape's fields and the
+  status; the kind stays. There is no delete: archive with `status: "archived"`.
 - `PUT /api/tracks/:id/days/:day` with `{ state, amount?, note? }` marks a day:
   avoid takes `slipped`, daily and weekly `kept` (a counted track an amount, or
-  `kept` alone for the full target), a goal an amount. `state: null` with no
-  amount clears the day. A day after today or before the start is refused.
+  `kept` alone for the full target), a goal an amount. What is not sent stays
+  as it was, so a note alone keeps the mark (and can stand on its own); an
+  explicit `state: null` clears the mark, and the day's row goes once mark,
+  amount and note are all empty. A day after today or before the start is refused.
+- The start (`started_on`) is from 2000-01-01 on and at most 366 days after
+  today; `PATCH` may move it, but not past a marked day. Turning the daily
+  count on converts kept days to the target's amount; turning it off makes
+  days that reached the old target kept and keeps other amounts as partials.
   Marks made here have source `you`; `entry` and `moment_id` are for later.
 - `POST /api/tracks/:id/steps` adds a step to a goal; done and edits go through
   `/api/tasks`, which also take a `track_id` (a goal track's only).
@@ -416,8 +422,10 @@ worked out on read from the marked days (`track_days`, one row per marked day).
   active is never `due_today`.
 - Accepting a goal in the inbox also makes a goal track (started on the
   entry's day) linked to the suggestion and the core memory, and its first step
-  is a task on it. Reopening archives the track; accepting again brings the
-  same one back.
+  is a task on it. Reopening archives the track (remembering its status) and
+  drops the first step; steps the owner added stay open on the track, since
+  they are the owner's tasks. Accepting again brings the same track back with
+  the status it had; one the owner archived before the undo stays archived.
 
 Entities (people, places, projects, interests) are written by the pipeline and
 read here. Their counts and dates are always worked out from live mentions:

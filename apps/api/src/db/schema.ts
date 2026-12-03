@@ -409,6 +409,8 @@ export interface TracksTable {
   target_value: Numeric;
   suggestion_id: number | null;
   core_memory_id: number | null;
+  /** The status a goal track had when undoing its goal archived it; accepting again restores it. */
+  status_before_undo: Generated<string | null>;
   created_at: Timestamp;
   updated_at: Timestamp;
 }

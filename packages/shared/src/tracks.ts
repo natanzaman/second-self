@@ -243,7 +243,7 @@ const shapeFields = {
   target_value: positive.nullable().optional(),
 };
 
-/** POST /api/tracks -> { track } (201). started_on defaults to today in your time zone. */
+/** POST /api/tracks -> { track } (201). started_on defaults to today in your time zone; from 2000 on, at most a year ahead. */
 export const createTrackRequest = z
   .object({
     kind: z.enum(TRACK_KINDS),
@@ -255,17 +255,20 @@ export const createTrackRequest = z
     ...shapeFields,
   })
   .superRefine((body, context) => {
-    for (const problem of trackShapeProblems(body.kind, body)) context.addIssue({ code: "custom", path: [problem.field], message: problem.message });
+    for (const problem of trackShapeProblems(body.kind, body)) context.addIssue({ code: "custom", path: [problem.field], message: problem.message, params: { shape: true } });
   });
 export type CreateTrackRequest = z.input<typeof createTrackRequest>;
 
 /**
- * PATCH /api/tracks/:id -> { track }. The shape (kind) and start day stay as
- * they are; null clears a field. The result must still fit the shape.
+ * PATCH /api/tracks/:id -> { track }. The shape (kind) stays as it is; null
+ * clears a field. The result must still fit the shape. The start may move
+ * (from 2000 on, at most a year ahead) but not past a marked day. Turning the
+ * daily count on or off converts the marked days so none are lost.
  * Archiving is status "archived": tracks are never deleted.
  */
 export const updateTrackRequest = z.object({
   title: title.optional(),
+  started_on: isoDate.optional(),
   group_id: z.number().int().positive().nullable().optional(),
   notes: notes.optional(),
   nudge_time: clockTime.nullable().optional(),
@@ -281,7 +284,9 @@ export type UpdateTrackRequest = z.input<typeof updateTrackRequest>;
  *   daily, weekly   state "kept", or null; with a daily count, send the amount
  *                   (state "kept" alone records the full target)
  *   goal            an amount; no state
- * state null with no amount clears the day.
+ * What is not sent stays as it was, so a note alone keeps the mark. An
+ * explicit state null clears the mark (and a counted day's or goal's amount,
+ * unless one is sent); the day goes once mark, amount and note are all empty.
  */
 export const markTrackDayRequest = z.object({
   state: z.enum(DAY_STATES).nullable().optional(),

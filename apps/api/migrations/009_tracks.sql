@@ -30,6 +30,7 @@ CREATE TABLE tracks (
   target_value numeric CHECK (target_value > 0),
   suggestion_id bigint REFERENCES suggestions(id),   -- the goal suggestion that made it
   core_memory_id bigint REFERENCES core_memories(id),
+  status_before_undo character varying,              -- the status a goal track had when undoing its goal archived it
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT tracks_shape CHECK (
@@ -58,7 +59,7 @@ CREATE TABLE track_days (
   moment_id bigint REFERENCES moments(id),            -- the passage that said so, when an entry marked it (later)
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT track_days_mark CHECK (state IS NOT NULL OR amount IS NOT NULL),
+  CONSTRAINT track_days_mark CHECK (state IS NOT NULL OR amount IS NOT NULL OR note IS NOT NULL),
   CONSTRAINT track_days_one_per_day UNIQUE (track_id, day)
 );
 

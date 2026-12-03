@@ -286,10 +286,10 @@ describe("the tracks API", () => {
     expect(keptToday.day).toEqual({ day: today, state: "kept", amount: null, note: "Around the park", source: "you", moment_id: null });
     expect(keptToday.track.stats).toMatchObject({ current_streak: 1, today_state: "kept" });
     await mark(daily, addDays(today, -1), { state: "kept" });
-    // Marked again without a note, the note stays; null clears the mark.
+    // Marked again without a note, the note stays; null clears the mark (the note stays until cleared too).
     expect((await mark(daily, today, { state: "kept" })).day.note).toBe("Around the park");
     const cleared = await mark(daily, today, { state: null });
-    expect(cleared.day).toBeNull();
+    expect(cleared.day).toMatchObject({ state: null, note: "Around the park" });
     expect(cleared.track.stats).toMatchObject({ current_streak: 1, today_state: null });
 
     const slip = await mark(avoid, addDays(today, -2), { state: "slipped" });
@@ -507,5 +507,139 @@ describe("the export", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("review fixes", () => {
+  let api: Client;
+  let today: string;
+
+  const put = (url: string, body: unknown) => api.request("PUT", url, { body });
+  const make = async (body: Record<string, unknown>) => {
+    const response = await api.post("/api/tracks", body);
+    expect(response.status).toBe(201);
+    return response.json.track;
+  };
+  const daysOf = async (id: number) => (await api.get(`/api/tracks/${id}`)).json.days.map((day: any) => [day.day, day.state, day.amount, day.note]);
+
+  beforeEach(async () => {
+    await resetPhase2();
+    api = await client();
+    const owner = await createOwner();
+    await api.signIn(owner);
+    today = localDate(new Date(), owner.user.time_zone);
+  });
+
+  test("switching a track's count mode converts its marked days, keeping the history", async () => {
+    const track = await make({ kind: "daily", title: "Water", started_on: addDays(today, -5) });
+    await put(`/api/tracks/${track.id}/days/${addDays(today, -2)}`, { state: "kept" });
+    await put(`/api/tracks/${track.id}/days/${addDays(today, -1)}`, { state: "kept" });
+
+    const counted = await api.patch(`/api/tracks/${track.id}`, { target_per_day: 8, unit: "glasses" });
+    expect(counted.status).toBe(200);
+    expect(counted.json.track.stats).toMatchObject({ current_streak: 2, best_streak: 2 });
+    expect(await daysOf(track.id)).toEqual([
+      [addDays(today, -2), "kept", 8, null],
+      [addDays(today, -1), "kept", 8, null],
+    ]);
+
+    // A partial day today, then back to plain marks: full days stay kept, the partial is kept as an amount but not kept.
+    await put(`/api/tracks/${track.id}/days/${today}`, { amount: 3 });
+    const plain = await api.patch(`/api/tracks/${track.id}`, { target_per_day: null, unit: null });
+    expect(plain.status).toBe(200);
+    expect(plain.json.track.stats).toMatchObject({ current_streak: 2, today_state: null });
+    expect(await daysOf(track.id)).toEqual([
+      [addDays(today, -2), "kept", null, null],
+      [addDays(today, -1), "kept", null, null],
+      [today, null, 3, null],
+    ]);
+
+    // A changed target within count mode is simply read on the new target.
+    await api.patch(`/api/tracks/${track.id}`, { target_per_day: 4, unit: "glasses" });
+    await api.patch(`/api/tracks/${track.id}`, { target_per_day: 3 });
+    expect((await api.get(`/api/tracks/${track.id}`)).json.track.stats).toMatchObject({ current_streak: 3, today_state: "kept" });
+  });
+
+  test("the start day is bounded, the range asked for too, and the start can move only where no marks are left behind", async () => {
+    const refused = async (body: Record<string, unknown>) => {
+      const response = await api.post("/api/tracks", { kind: "daily", title: "Walk", ...body });
+      expect(response.status).toBe(422);
+      return response.json.message;
+    };
+    expect(await refused({ started_on: "1026-01-01" })).toBe("Start on 1 January 2000 or later.");
+    expect(await refused({ started_on: "0000-01-01" })).toBe("Write the start day like 2026-11-30.");
+    expect(await refused({ started_on: "1999-12-31" })).toBe("Start on 1 January 2000 or later.");
+    expect(await refused({ started_on: addDays(today, 367) })).toBe("Start within a year from today.");
+    expect((await make({ kind: "daily", title: "Later", started_on: addDays(today, 366) })).started_on).toBe(addDays(today, 366));
+    const track = await make({ kind: "daily", title: "Walk", started_on: "2000-01-01" });
+
+    for (const from of ["1999-12-31", "0000-01-01"]) {
+      const response = await api.get(`/api/tracks/${track.id}?from=${from}`);
+      expect(response.status).toBe(422);
+    }
+
+    const moved = await make({ kind: "daily", title: "Run", started_on: addDays(today, -10) });
+    await put(`/api/tracks/${moved.id}/days/${addDays(today, -8)}`, { state: "kept" });
+    expect((await api.patch(`/api/tracks/${moved.id}`, { started_on: addDays(today, -20) })).json.track.started_on).toBe(addDays(today, -20));
+    const past = await api.patch(`/api/tracks/${moved.id}`, { started_on: addDays(today, -5) });
+    expect([past.status, past.json.message]).toEqual([422, "There are marked days before that start. Clear them first."]);
+    expect((await api.patch(`/api/tracks/${moved.id}`, { started_on: "1999-01-01" })).status).toBe(422);
+  });
+
+  test("a note alone keeps the day's mark, an explicit null clears it, and a note can stand alone", async () => {
+    const daily = await make({ kind: "daily", title: "Walk", started_on: addDays(today, -3) });
+    await put(`/api/tracks/${daily.id}/days/${today}`, { state: "kept" });
+    const noted = await put(`/api/tracks/${daily.id}/days/${today}`, { note: "Felt good" });
+    expect([noted.status, noted.json.day]).toEqual([200, expect.objectContaining({ state: "kept", note: "Felt good" })]);
+    const unmarked = await put(`/api/tracks/${daily.id}/days/${today}`, { state: null });
+    expect(unmarked.json.day).toMatchObject({ state: null, note: "Felt good" });
+    expect(unmarked.json.track.stats.today_state).toBeNull();
+    expect((await put(`/api/tracks/${daily.id}/days/${today}`, { state: null, note: null })).json.day).toBeNull();
+    expect(await db().selectFrom("track_days").select("id").execute()).toHaveLength(0);
+
+    const avoid = await make({ kind: "avoid", title: "No sugar", started_on: addDays(today, -3) });
+    const close = await put(`/api/tracks/${avoid.id}/days/${today}`, { note: "Close call" });
+    expect([close.status, close.json.day]).toEqual([200, expect.objectContaining({ state: null, note: "Close call" })]);
+    expect(close.json.track.stats).toMatchObject({ today_state: "kept", current_run: 4 });
+
+    const counted = await make({ kind: "daily", title: "Water", started_on: addDays(today, -3), target_per_day: 8 });
+    await put(`/api/tracks/${counted.id}/days/${today}`, { amount: 5 });
+    expect((await put(`/api/tracks/${counted.id}/days/${today}`, { note: "Hot day" })).json.day).toMatchObject({ amount: 5, note: "Hot day" });
+  });
+
+  test("undoing a goal leaves the steps the owner added open on its track", async () => {
+    const at = await passage("I want to learn to sail.", "2026-11-20");
+    const row = await suggestion("goal", "Learn to sail", { at, proposal: { first_step: "Find a course" } });
+    const accepted = await api.post(`/api/suggestions/${row.id}/accept`);
+    const own = await api.post(`/api/tracks/${accepted.json.track.id}/steps`, { title: "Buy gloves" });
+
+    await api.post(`/api/suggestions/${row.id}/reopen`);
+    expect((await reloadTask(accepted.json.task.id)).status).toBe("dropped");
+    const kept = await reloadTask(own.json.task.id);
+    expect([kept.status, kept.track_id]).toEqual(["open", accepted.json.track.id]);
+  });
+
+  test("accepting a goal again brings its track back as it was before the undo", async () => {
+    const at = await passage("I want to learn to sail.", "2026-11-20");
+    const finished = await suggestion("goal", "Learn to sail", { at });
+    const first = await api.post(`/api/suggestions/${finished.id}/accept`);
+    await api.patch(`/api/tracks/${first.json.track.id}`, { status: "done" });
+    await api.post(`/api/suggestions/${finished.id}/reopen`);
+    expect((await api.get(`/api/tracks/${first.json.track.id}`)).json.track.status).toBe("archived");
+    expect((await api.post(`/api/suggestions/${finished.id}/accept`)).json.track.status).toBe("done");
+
+    // One the owner archived before the undo stays archived.
+    const shelved = await suggestion("goal", "Learn the cello", { at });
+    const second = await api.post(`/api/suggestions/${shelved.id}/accept`);
+    await api.patch(`/api/tracks/${second.json.track.id}`, { status: "archived" });
+    await api.post(`/api/suggestions/${shelved.id}/reopen`);
+    expect((await api.post(`/api/suggestions/${shelved.id}/accept`)).json.track.status).toBe("archived");
+  });
+
+  test("a date that does not belong to the shape gets the shape's sentence, not the date format's", async () => {
+    const shapeWrong = await api.post("/api/tracks", { kind: "daily", title: "Walk", target_date: "2026-12-31" });
+    expect([shapeWrong.status, shapeWrong.json.message]).toEqual([422, "A daily track has no target date."]);
+    const notADay = await api.post("/api/tracks", { kind: "goal", title: "Sail", target_date: "2026-02-31" });
+    expect([notADay.status, notADay.json.message]).toEqual([422, "Write the target date like 2026-11-30."]);
   });
 });

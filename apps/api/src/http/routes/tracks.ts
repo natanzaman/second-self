@@ -68,8 +68,9 @@ function parse<T>(schema: ZodType<T>, body: unknown): T {
   if (parsed.success) return parsed.data;
   const issue = parsed.error.issues[0];
   const field = issue?.path.find((segment): segment is string => typeof segment === "string" && segment in SENTENCES);
-  // A shape rule (refine) says exactly what is wrong; the shared contract wrote it for the owner.
-  if (issue?.code === "custom" && issue.message && field && !["started_on", "target_date", "due_on"].includes(field)) throw invalid(issue.message);
+  // A shape rule says exactly what is wrong; the shared contract wrote it for the owner.
+  // Any other refusal (a day that does not exist, say) gets the field's sentence.
+  if (issue?.code === "custom" && (issue.params as { shape?: boolean } | undefined)?.shape) throw invalid(issue.message);
   throw invalid(field ? SENTENCES[field]! : "That request could not be understood.");
 }
 
@@ -100,8 +101,9 @@ export function trackRoutes(app: FastifyInstance): void {
   });
 
   app.patch<WithId>("/api/tracks/:id", async (request) => {
-    const track = await updateTrack(idParam(request.params.id), parse(updateTrackRequest, request.body));
-    return { track: await presentTrack(track, todayFor(request)) };
+    const today = todayFor(request);
+    const track = await updateTrack(idParam(request.params.id), parse(updateTrackRequest, request.body), today);
+    return { track: await presentTrack(track, today) };
   });
 
   app.put<{ Params: { id: string; day: string } }>("/api/tracks/:id/days/:day", async (request): Promise<TrackDayResult> => {

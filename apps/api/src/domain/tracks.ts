@@ -316,6 +316,16 @@ async function checkGroup(id: number | null | undefined, conn: Db): Promise<void
   if (!(await conn.selectFrom("track_groups").select("id").where("id", "=", id).executeTakeFirst())) throw invalid("That group does not exist.");
 }
 
+/** The earliest start a track may have, and the earliest day a range may ask for. */
+export const EARLIEST_DAY = "2000-01-01";
+
+/** A start day: a real day from 2000 on, and no more than a year ahead of today. */
+function checkStart(startedOn: string, today: string): void {
+  if (!isDate(startedOn)) throw invalid("Write the start day like 2026-11-30.");
+  if (startedOn < EARLIEST_DAY) throw invalid("Start on 1 January 2000 or later.");
+  if (startedOn > addDays(today, 366)) throw invalid("Start within a year from today.");
+}
+
 function checkShape(kind: TrackKind, fields: Parameters<typeof trackShapeProblems>[1]): void {
   const problem = trackShapeProblems(kind, fields)[0];
   if (problem) throw invalid(problem.message);
@@ -330,7 +340,7 @@ export async function createTrack(
   if (!title) throw invalid("Give it a title.");
   checkShape(values.kind, values);
   const startedOn = values.started_on ?? today;
-  if (!isDate(startedOn)) throw invalid("The start day is not a real date.");
+  checkStart(startedOn, today);
   if (values.target_date && values.target_date < startedOn) throw invalid("The target date is before the start.");
   await checkGroup(values.group_id, conn);
   return conn
@@ -355,9 +365,23 @@ export async function createTrack(
     .executeTakeFirstOrThrow();
 }
 
-/** Only the fields sent change; null clears one. The result must still fit the shape. */
-export async function updateTrack(id: number, changes: UpdateTrackRequest, conn: Db = db()): Promise<TrackRow> {
-  const row = await findTrack(id, conn);
+/**
+ * Only the fields sent change; null clears one. The result must still fit the
+ * shape. The start may move, but not past a day already marked. Turning a daily
+ * count on or off converts the marked days, so no history is lost:
+ *   on   a day marked kept becomes one whose amount is the new target
+ *   off  a day whose amount reached the old target becomes kept; any other
+ *        amount stays as a partial, not kept
+ * A changed target within count mode leaves the days as they are; they are
+ * read against the new target.
+ */
+export async function updateTrack(id: number, changes: UpdateTrackRequest, today: string, conn: Db = db()): Promise<TrackRow> {
+  return conn.transaction().execute((tx) => updateTrackIn(tx, id, changes, today));
+}
+
+async function updateTrackIn(conn: Db, id: number, changes: UpdateTrackRequest, today: string): Promise<TrackRow> {
+  const found = await findTrack(id, conn);
+  const row = (await conn.selectFrom("tracks").selectAll().where("id", "=", found.id).forUpdate().executeTakeFirst())!;
   const pick = <T>(change: T | undefined, current: T): T => (change === undefined ? current : change);
 
   const title = changes.title === undefined ? row.title : changes.title.trim();
@@ -371,19 +395,42 @@ export async function updateTrack(id: number, changes: UpdateTrackRequest, conn:
     target_value: pick(changes.target_value, num(row.target_value)),
   };
   checkShape(row.kind as TrackKind, shape);
-  if (shape.target_date && shape.target_date < row.started_on) throw invalid("The target date is before the start.");
+  const startedOn = changes.started_on ?? row.started_on;
+  if (changes.started_on !== undefined && changes.started_on !== row.started_on) {
+    checkStart(startedOn, today);
+    const before = await conn.selectFrom("track_days").select("id").where("track_id", "=", row.id).where("day", "<", startedOn).executeTakeFirst();
+    if (before) throw invalid("There are marked days before that start. Clear them first.");
+  }
+  if (shape.target_date && shape.target_date < startedOn) throw invalid("The target date is before the start.");
   if (changes.group_id !== undefined) await checkGroup(changes.group_id, conn);
 
+  const oldTarget = num(row.target_per_day);
+  const newTarget = shape.target_per_day;
+  if (row.kind !== "goal" && oldTarget === null && newTarget !== null) {
+    await conn.updateTable("track_days").set({ amount: newTarget, state: null, updated_at: new Date() }).where("track_id", "=", row.id).where("state", "=", "kept").execute();
+  } else if (row.kind !== "goal" && oldTarget !== null && newTarget === null) {
+    await conn
+      .updateTable("track_days")
+      .set({ state: "kept", amount: null, updated_at: new Date() })
+      .where("track_id", "=", row.id)
+      .where(sql<boolean>`amount >= ${oldTarget}`)
+      .execute();
+  }
+
+  const status = changes.status ?? row.status;
   return conn
     .updateTable("tracks")
     .set({
       title,
       ...shape,
+      started_on: startedOn,
+      // A status the owner sets is theirs: an undone goal no longer has one to bring back.
+      ...(changes.status !== undefined && changes.status !== row.status ? { status_before_undo: null } : {}),
       days_of_week: shape.days_of_week ? [...shape.days_of_week].sort((a, b) => a - b) : null,
       group_id: pick(changes.group_id, row.group_id),
       notes: changes.notes === undefined ? row.notes : changes.notes?.trim() || null,
       nudge_time: pick(changes.nudge_time, row.nudge_time),
-      status: changes.status ?? row.status,
+      status,
       updated_at: new Date(),
     })
     .where("id", "=", row.id)
@@ -395,6 +442,7 @@ export async function trackDetail(id: number, range: { from: string | null; to: 
   const row = await findTrack(id, conn);
   const to = range.to ?? today;
   const from = range.from ?? addDays(to, -34);
+  if (from < EARLIEST_DAY || to < EARLIEST_DAY) throw invalid("Ask for days from 1 January 2000 on.");
   if (from > to) throw invalid("The first day is after the last day.");
   if (daysBetween(from, to) > 366) throw invalid("Ask for a year of days at most.");
 
@@ -425,35 +473,42 @@ export async function markDay(id: number, day: string, body: MarkTrackDayRequest
 
   const kind = track.kind as TrackKind;
   const target = num(track.target_per_day);
-  const state = body.state ?? null;
-  let amount = body.amount ?? null;
+  const counted = kind !== "goal" && target !== null;
+  const sentState = body.state;
+  const sentAmount = body.amount;
 
   if (kind === "goal") {
-    if (state !== null) throw invalid("A goal's day takes an amount, not kept or slipped.");
+    if (sentState) throw invalid("A goal's day takes an amount, not kept or slipped.");
   } else if (kind === "avoid") {
-    if (state === "kept") throw invalid("Every day you avoid it is kept already. Mark a slip, or clear it.");
-    if (amount !== null) throw invalid("This track does not count amounts.");
+    if (sentState === "kept") throw invalid("Every day you avoid it is kept already. Mark a slip, or clear it.");
+    if (sentAmount !== undefined && sentAmount !== null) throw invalid("This track does not count amounts.");
   } else {
-    if (state === "slipped") throw invalid("Mark the day kept, or clear it.");
-    if (target === null && amount !== null) throw invalid("This track does not count amounts. Give it a daily count first.");
-    // "Kept" on a counted track records the full target.
-    if (target !== null && state === "kept" && amount === null) amount = target;
+    if (sentState === "slipped") throw invalid("Mark the day kept, or clear it.");
+    if (target === null && sentAmount !== undefined && sentAmount !== null) throw invalid("This track does not count amounts. Give it a daily count first.");
   }
 
-  if (state === null && amount === null) {
+  // What is not sent stays as it was: a note alone never touches the mark.
+  // An explicit state null clears the mark (on a counted track or a goal, the amount too, unless one is sent).
+  const existing = await conn.selectFrom("track_days").selectAll().where("track_id", "=", track.id).where("day", "=", day).executeTakeFirst();
+  let state: string | null = sentState !== undefined ? sentState : (existing?.state ?? null);
+  let amount: number | null = sentAmount !== undefined ? sentAmount : sentState === null && (counted || kind === "goal") ? null : num(existing?.amount ?? null);
+  if (counted) {
+    // "Kept" on a counted track records the full target; the amount decides, so no state is stored.
+    if (sentState === "kept" && sentAmount === undefined) amount = target;
+    state = null;
+  }
+  if (kind === "goal") state = null;
+  const note = body.note !== undefined ? body.note?.trim() || null : (existing?.note ?? null);
+
+  if (state === null && amount === null && note === null) {
     await conn.deleteFrom("track_days").where("track_id", "=", track.id).where("day", "=", day).execute();
     return null;
   }
 
-  // On a counted track the amount decides whether the day is kept, so no state is stored.
-  const stored = kind !== "goal" && target !== null ? null : state;
-  const note = body.note === undefined ? undefined : body.note?.trim() || null;
   const row = await conn
     .insertInto("track_days")
-    .values({ track_id: track.id, day, state: stored, amount, note: note ?? null, source: "you", moment_id: null })
-    .onConflict((conflict) =>
-      conflict.columns(["track_id", "day"]).doUpdateSet({ state: stored, amount, ...(note !== undefined ? { note } : {}), source: "you", updated_at: new Date() }),
-    )
+    .values({ track_id: track.id, day, state, amount, note, source: "you", moment_id: null })
+    .onConflict((conflict) => conflict.columns(["track_id", "day"]).doUpdateSet({ state, amount, note, source: "you", updated_at: new Date() }))
     .returningAll()
     .executeTakeFirstOrThrow();
   return presentDay(track, row);
@@ -520,20 +575,34 @@ export async function acceptGoalTrack(
 ): Promise<TrackRow> {
   const earlier = await tx.selectFrom("tracks").selectAll().where("suggestion_id", "=", goal.id).forUpdate().executeTakeFirst();
   if (earlier) {
+    // Back to the status it had when the undo archived it. One the owner had
+    // archived themselves before the undo stays archived.
+    const status = earlier.status === "archived" && earlier.status_before_undo ? earlier.status_before_undo : earlier.status;
     return tx
       .updateTable("tracks")
-      .set({ status: "active", core_memory_id: values.core_memory_id, updated_at: new Date() })
+      .set({ status, status_before_undo: null, core_memory_id: values.core_memory_id, updated_at: new Date() })
       .where("id", "=", earlier.id)
       .returningAll()
       .executeTakeFirstOrThrow();
   }
   const entryDay = goal.entry_id !== null ? (await tx.selectFrom("entries").select("occurred_on").where("id", "=", goal.entry_id).executeTakeFirst())?.occurred_on : undefined;
-  return createTrack({ kind: "goal", title: values.title, started_on: entryDay ?? values.today, suggestion_id: goal.id, core_memory_id: values.core_memory_id }, values.today, tx);
+  // An entry dated outside what a start may be (before 2000) starts the track today instead.
+  const startedOn = entryDay && entryDay >= EARLIEST_DAY && entryDay <= values.today ? entryDay : values.today;
+  return createTrack({ kind: "goal", title: values.title, started_on: startedOn, suggestion_id: goal.id, core_memory_id: values.core_memory_id }, values.today, tx);
 }
 
-/** Undoing the goal puts its track aside: archived, never deleted. */
+/**
+ * Undoing the goal puts its track aside: archived, never deleted, remembering
+ * the status it had so accepting again restores it. Steps the owner added stay
+ * as they are, open and on the track: they are the owner's tasks.
+ */
 export async function archiveGoalTrack(tx: Db, suggestionId: number, now: Date): Promise<void> {
-  await tx.updateTable("tracks").set({ status: "archived", updated_at: now }).where("suggestion_id", "=", suggestionId).where("status", "<>", "archived").execute();
+  await tx
+    .updateTable("tracks")
+    .set((eb) => ({ status_before_undo: eb.ref("status"), status: "archived", updated_at: now }))
+    .where("suggestion_id", "=", suggestionId)
+    .where("status", "<>", "archived")
+    .execute();
 }
 
 /** Today in the owner's zone. */
