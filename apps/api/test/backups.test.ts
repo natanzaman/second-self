@@ -441,6 +441,17 @@ describe("a backup run", () => {
     expect(standIn.objects.has(`${olderPartial}.dump.age`)).toBe(false);
   });
 
+  test("when the bucket refuses the dump, that is the reason given, not the pg_dump it had to stop", async () => {
+    // A pg_dump still writing when the bucket refuses its first part.
+    const script = path.join(scratch, "slow-pg-dump.sh");
+    writeFileSync(script, "#!/bin/sh\nhead -c 9000000 /dev/zero\nexec sleep 60\n", { mode: 0o755 });
+    turnOn({ BACKUP_PG_DUMP: script });
+    standIn.refuse = (key) => key.startsWith("db/");
+    await expect(runBackup()).rejects.toThrow(/AccessDenied/);
+    const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
+    expect(run.error).toBe("The backup bucket refused a request: AccessDenied (HTTP 403).");
+  });
+
   test("a failed dump records a failed run and leaves no dump in the bucket", async () => {
     turnOn({ BACKUP_PG_DUMP: "false" });
     await expect(runBackup()).rejects.toThrow(/database dump failed/);
