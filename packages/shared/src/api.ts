@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isoDate } from "./dates";
 import { ENTRY_KINDS, ENTRY_ORIGINS, INPUT_KINDS, PASSES } from "./domain";
 import type { Entry, PipelineRun, SearchResult, SessionState, Status, Transcript } from "./domain";
 
@@ -8,7 +9,6 @@ import type { Entry, PipelineRun, SearchResult, SessionState, Status, Transcript
 // the CSRF token on anything that changes something. The iPhone app asks for a
 // token session and sends `Authorization: Bearer <token>`; no CSRF token needed.
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const isoDateTime = z.string().datetime({ offset: true });
 const sessionKind = z.enum(["cookie", "token"]).default("cookie");
 

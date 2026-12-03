@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isoDate } from "./dates";
 import type { EntryKind, ISODate, ISODateTime } from "./domain";
 
 // Phase 2: basic extraction and actions.
@@ -9,7 +10,6 @@ import type { EntryKind, ISODate, ISODateTime } from "./domain";
 // Intentions become suggestions in the inbox. Nothing becomes a task, a
 // schedule item or a reminder until you accept it.
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const isoDateTime = z.string().datetime({ offset: true });
 const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM");
 

@@ -15,8 +15,9 @@ import { entryBase, inputSummary, moment, pipelineRun, transcript } from "../../
 import { search } from "../../domain/search";
 import { monthSpendUsd, monthlyLimitUsd } from "../../pipeline/budget";
 import { storage } from "../../storage";
+import { isDate } from "../../domain/time";
+import { invalid } from "../../errors";
 
-const isDate = (value: string | undefined): value is string => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
 /** How many rows the export reads at a time. Tests shrink it to see the paging work. */
 export const exportPaging = { size: 200 };
@@ -116,7 +117,9 @@ async function entryDetails(entry: EntryRow, inputs: unknown[]): Promise<string>
 export function journalRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: { q?: string; from?: string; to?: string; kind?: string } }>("/api/search", async (request): Promise<SearchResponse> => {
     const { q, from, to, kind } = request.query;
-    return search(q, { from: isDate(from) ? from : null, to: isDate(to) ? to : null, kind: kind || null });
+    if (from && !isDate(from)) throw invalid("The first day is not a date. Write it like 2026-11-30.");
+    if (to && !isDate(to)) throw invalid("The last day is not a date. Write it like 2026-11-30.");
+    return search(q, { from: from || null, to: to || null, kind: kind || null });
   });
 
   // What the settings screen needs: which models answer for each capability,
