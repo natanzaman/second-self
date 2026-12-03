@@ -71,8 +71,9 @@ self.addEventListener("fetch", (event) => {
 // --- reminders ------------------------------------------------------------------
 
 // A reminder the journal pushes to this browser. The payload is JSON:
-// { reminder_id, title }, the title being your own words for the reminder.
-// Reminders are the only thing that notifies.
+// { reminder_id, title }, the title being your own words for the reminder, or
+// a track's nudge, { track_id, title, url }, which opens the track's page.
+// Reminders and track nudges are the only things that notify.
 self.addEventListener("push", (event) => {
   let message = {};
   try {
@@ -85,7 +86,7 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(title, {
       body: typeof message.body === "string" ? message.body : undefined,
       // A second nudge for the same reminder replaces the first instead of piling up.
-      tag: message.reminder_id != null ? `reminder-${message.reminder_id}` : undefined,
+      tag: message.reminder_id != null ? `reminder-${message.reminder_id}` : message.track_id != null ? `track-${message.track_id}` : undefined,
       icon: "/icon-192.png",
       badge: "/icon-192.png",
       data: { url: typeof message.url === "string" && message.url.startsWith("/") ? message.url : "/today" },
@@ -93,7 +94,7 @@ self.addEventListener("push", (event) => {
   );
 });
 
-// Clicking a reminder opens Today, in the app's window if it has one.
+// Clicking a reminder opens Today (a nudge, its track), in the app's window if it has one.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = (event.notification.data && event.notification.data.url) || "/today";

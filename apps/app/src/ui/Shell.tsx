@@ -9,20 +9,22 @@ import { statusBarStyle } from "../looks";
 import { displayType, size, space, useTheme } from "../theme";
 import { T } from "./Text";
 
-// A phone has room for five tabs. Inbox is reached from Today, and Settings from
-// a link at the top of Capture and Today. A wide screen lists everything.
+// A phone has room for five tabs. Inbox is reached from Today, Search from the
+// top of Timeline, and Settings from a link at the top of Capture and Today. A
+// wide screen lists everything.
 const TABS = [
   { href: "/", name: "Capture" },
   { href: "/today", name: "Today" },
+  { href: "/tracks", name: "Tracks" },
   { href: "/timeline", name: "Timeline" },
   { href: "/people", name: "People" },
-  { href: "/search", name: "Search" },
 ] as const;
 
 const RAIL = [
   { href: "/", name: "Capture" },
   { href: "/today", name: "Today" },
   { href: "/inbox", name: "Inbox" },
+  { href: "/tracks", name: "Tracks" },
   { href: "/timeline", name: "Timeline" },
   { href: "/people", name: "People" },
   { href: "/memories", name: "Core memories" },
@@ -38,7 +40,7 @@ export function useWide(): boolean {
 }
 
 /** The places that live in the navigation, as opposed to an entry or a sheet opened on top of them. */
-export type Place = "/" | "/today" | "/inbox" | "/timeline" | "/people" | "/memories" | "/search" | "/settings";
+export type Place = "/" | "/today" | "/inbox" | "/tracks" | "/timeline" | "/people" | "/memories" | "/search" | "/settings";
 
 /**
  * Goes to one of the places. An entry or a sheet opens on top of the places;
@@ -83,8 +85,11 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
 
   const links = (wide ? RAIL : TABS).map((place) => {
-    // On a phone the inbox lives under Today, so Today is where you are when it is open.
-    const current = place.href === "/" ? pathname === "/" : pathname.startsWith(place.href) || (!wide && place.href === "/today" && pathname.startsWith("/inbox"));
+    // On a phone the inbox lives under Today and Search under Timeline, so that is where you are when one is open.
+    const current =
+      place.href === "/"
+        ? pathname === "/"
+        : pathname.startsWith(place.href) || (!wide && ((place.href === "/today" && pathname.startsWith("/inbox")) || (place.href === "/timeline" && pathname.startsWith("/search"))));
     const sending = place.href === "/" ? waiting : 0;
     const suggested = place.href === (wide ? "/inbox" : "/today") ? inbox : 0;
     const count = sending || suggested;

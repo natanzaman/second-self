@@ -21,6 +21,15 @@ export function entryStatus(entry: Pick<Entry, "status" | "kind" | "uncertain_co
   return null;
 }
 
+function TopLinks({ onSearch, onMemories }: { onSearch(): void; onMemories(): void }) {
+  return (
+    <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 18, marginBottom: 6 }}>
+      <LinkText variant="small" label="Search" onPress={onSearch} />
+      <LinkText variant="small" label="Core memories" onPress={onMemories} />
+    </View>
+  );
+}
+
 export function Timeline() {
   const router = useRouter();
   const go = useGo();
@@ -81,6 +90,8 @@ export function Timeline() {
   if (!entries) {
     return (
       <Screen>
+        {/* Search is reached from here on a phone, so it stays even when the timeline can't load. */}
+        {!wide && <TopLinks onSearch={() => go("/search")} onMemories={() => go("/memories")} />}
         {problem && (
           <Notice>
             <T>{problem}</T>
@@ -92,14 +103,17 @@ export function Timeline() {
 
   if (entries.length === 0) {
     return (
-      <Screen contentContainerStyle={{ justifyContent: "center" }}>
-        <View style={{ maxWidth: 416, paddingVertical: 48 }}>
-          <T accessibilityRole="header" weight="semibold" style={{ fontSize: size.h2, lineHeight: 29, letterSpacing: -0.36, marginBottom: 8 }}>
-            Nothing here yet
-          </T>
-          <T soft>
-            Every entry you talk, write, photograph or film lands here in date order. <LinkText label="Add the first one" onPress={() => router.navigate("/")} />
-          </T>
+      <Screen>
+        {!wide && <TopLinks onSearch={() => go("/search")} onMemories={() => go("/memories")} />}
+        <View style={{ flex: 1, justifyContent: "center" }}>
+          <View style={{ maxWidth: 416, paddingVertical: 48 }}>
+            <T accessibilityRole="header" weight="semibold" style={{ fontSize: size.h2, lineHeight: 29, letterSpacing: -0.36, marginBottom: 8 }}>
+              Nothing here yet
+            </T>
+            <T soft>
+              Every entry you talk, write, photograph or film lands here in date order. <LinkText label="Add the first one" onPress={() => router.navigate("/")} />
+            </T>
+          </View>
         </View>
       </Screen>
     );
@@ -110,12 +124,8 @@ export function Timeline() {
 
   return (
     <Screen>
-      {/* A wide screen has this in its rail; a phone reaches it from here and from Today. */}
-      {!wide && (
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", marginBottom: 6 }}>
-          <LinkText variant="small" label="Core memories" onPress={() => go("/memories")} />
-        </View>
-      )}
+      {/* A wide screen has these in its rail; a phone reaches Search from here, and Core memories from here and from Today. */}
+      {!wide && <TopLinks onSearch={() => go("/search")} onMemories={() => go("/memories")} />}
       <ScreenTitle>Timeline</ScreenTitle>
       {problem && (
         <Notice style={{ marginTop: 16 }}>

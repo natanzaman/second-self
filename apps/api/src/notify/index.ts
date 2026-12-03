@@ -7,14 +7,12 @@ import { webPush } from "./web-push";
 // Notifications go out through one small interface with a channel per kind of
 // device: web push for browsers, Apple's push service for the iPhone.
 //
-// A notification carries the reminder's id and its title, and nothing else.
-// The title is the owner's own words for the reminder; no other journal text
-// ever leaves the server this way.
+// A notification carries the reminder's id and its title, and nothing else; a
+// track's nudge carries the track's id, its title and the page to open. The
+// title is the owner's own words for the reminder or the track; no other
+// journal text ever leaves the server this way.
 
-export interface PushMessage {
-  reminder_id: number;
-  title: string;
-}
+export type PushMessage = { reminder_id: number; title: string } | { track_id: number; title: string; url: string };
 
 /** sent: the push service took it. gone: this device is no longer registered there. failed: try again another time. */
 export type Delivery = "sent" | "gone" | "failed";

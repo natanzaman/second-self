@@ -406,8 +406,8 @@ worked out on read from the marked days (`track_days`, one row per marked day).
   gives groups and tracks with stats. `POST /api/tracks` makes one, starting
   today unless `started_on` says otherwise. `GET /api/tracks/:id?from&to` adds
   the marked days in the range (default the last 35) and a goal's steps.
-  `PATCH /api/tracks/:id` changes the title, notes, group, `nudge_time` (kept
-  only; nothing sends it yet), the start day, the shape's fields and the
+  `PATCH /api/tracks/:id` changes the title, notes, group, `nudge_time` (see
+  Track nudges below), the start day, the shape's fields and the
   status; the kind stays. There is no delete: archive with `status: "archived"`.
 - `PUT /api/tracks/:id/days/:day` with `{ state, amount?, note? }` marks a day:
   avoid takes `slipped`, daily and weekly `kept` (a counted track an amount, or
@@ -462,6 +462,21 @@ becomes a check-in; otherwise it nudges, and the nudge after uses the new delay.
 `GET /api/session` carries the values in effect and the defaults
 (`user.reminders`).
 
+Track nudges go out from the same job (`fireTrackNudges`). A `daily` or
+`weekly` track with a `nudge_time` gets one notification at that time in the
+owner's zone, on a day it is due (`stats.due_today`: every day for daily; a
+planned day, or while the week's count is not reached, for weekly) and not yet
+kept. Avoid tracks and goals are never nudged, nor paused, done or archived
+tracks, nor a track before its start. `tracks.nudged_on` holds the day of the
+last nudge, so a day gets at most one. A nudge is sent only within the hour
+after its time (`TRACK_NUDGE_WINDOW_MINUTES`), and that hour may cross
+midnight: a 23:30 nudge missed at 23:30 still goes at 00:15, as the nudge of
+the day it was due, and not if that day was kept meanwhile. A nudge whose time
+came before `tracks.nudge_set_at` (when the track was made with a time, or the
+time last changed) is not sent, so a time set to one already past waits for the
+next due day. The message is `{ "track_id", "title", "url":
+"/tracks/<id>" }`, the title being the track's own; it opens the track's page.
+
 A reminder becomes `sent` on time whether or not any device could be reached.
 Delivery goes through one interface (`src/notify`) with a channel per kind of
 device, registered through `POST /api/devices`:
@@ -470,9 +485,13 @@ device, registered through `POST /api/devices`:
   encrypted for that browser, signed with the VAPID key. The service worker
   receives `{ "reminder_id": 12, "title": "…" }`.
 - `ios`: the APNs device token. Sent to Apple over HTTP/2 with a token signed by
-  the team's key: `{ "aps": { "alert": "<title>", "sound": "default" }, "reminder_id": 12 }`.
+  the team's key: `{ "aps": { "alert": "<title>", "sound": "default" }, "body": { "reminder_id": 12 } }`
+  (a track nudge: `"body": { "track_id": 3, "url": "/tracks/3" }`). The ids
+  sit under `body` because expo-notifications gives the app only
+  `userInfo["body"]` as a remote notification's data.
 
-The payload is the reminder's id and its title, nothing else. A device the push
+The payload is the reminder's or track's id and its title (and a track's page),
+nothing else. A device the push
 service says is gone is forgotten. `GET /api/push` says which channels the
 server has credentials for.
 

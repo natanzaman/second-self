@@ -14,6 +14,7 @@ import { Screen, useGo, useWide } from "../ui/Shell";
 import { T } from "../ui/Text";
 import { failureText, SuggestionBlock } from "./SuggestionBlock";
 import { EventForm, ReminderForm, TaskForm } from "./today/forms";
+import { TracksBlock } from "./today/TracksBlock";
 
 type Open = { form: "task"; task?: Task } | { form: "event"; item?: ScheduleItem } | { form: "reminder"; reminder?: Reminder } | null;
 
@@ -125,6 +126,8 @@ export function Today() {
           <T variant="small">{problem}</T>
         </Notice>
       )}
+
+      {isToday && <TracksBlock />}
 
       {data && others > 0 && (
         <T soft style={{ marginTop: 16 }}>

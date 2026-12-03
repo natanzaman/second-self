@@ -33,14 +33,34 @@ their kind, level and passages; one memory's page has the full evidence trail
 (each quote opens the entry at that moment), its level changes, and the level
 to set in one tap. A goal accepted in the inbox becomes one too.
 
-A phone has five tabs (Capture, Today, Timeline, People, Search); Inbox is
-reached from Today, Core memories from a link at the top of Today and Timeline,
-and Settings from a link at the top of Capture and Today. A wide screen lists
-all eight in its rail. An entry or a sheet opens on top of
+Tracks are things you keep track of over time, in one of four shapes: every
+day (ticked, or counted toward an amount a day), certain days (set days of the
+week, or a number of times a week), stop doing (kept unless you mark a slip)
+and goals (steps, which are tasks, toward an optional date or total). The
+Tracks tab puts today's first, each marked in one tap, then the rest, the
+goals, and, folded away, what is paused, done or archived; group chips filter
+it, and the groups are changed from the last chip. A track's page has its
+stats, a month of days to mark, clear or note, and edit, pause, finish and
+archive; a goal's page has its steps instead. Today shows a small block of the
+tracks due today. What is worked out from the journal's data (the week strip,
+the month grid, the sections) is in `lib/tracks.ts`, with unit tests.
+
+A phone has five tabs (Capture, Today, Tracks, Timeline, People); Inbox is
+reached from Today, Search and Core memories from links at the top of
+Timeline (Core memories also from Today), and Settings from a link at the top
+of Capture and Today. A wide screen lists all nine in its rail. An entry or a sheet opens on top of
 these, and going to a place closes it (`useGo` in `ui/Shell`).
 
-Reminders are the only thing that notifies, and only after you turn the switch
-on in Settings. Nothing asks for permission at launch.
+Reminders, and the nudge a daily or weekly track can have, are the only things
+that notify, and only after you turn the switch on in Settings. Nothing asks
+for permission at launch. When the server has no Apple key, an iPhone sets
+both as local notifications itself (`syncLocalReminders`): each scheduled
+reminder, and each track nudge for the journal's today and the six days after
+(`plannedNudges` in `lib/notifications.ts`), the 60 soonest together. They are
+set again when the app opens, on Today, and after a track is made, edited,
+paused or marked, so a kept day's nudge is taken back. Open screens of tracks
+load again when the app comes back to the foreground, and marking "today"
+first checks that the journal's day has not moved on.
 
 All record and request types come from `@second-self/shared`.
 
@@ -144,6 +164,10 @@ npx expo-doctor
 (`journey.cjs`, `installed.cjs`), and `phone-contract.cjs` makes the phone's
 exact requests against the API from Node. See the comment at the top of each.
 
+`tracks.cjs` makes one track of each shape through the app against the real
+API, marks today, opens a track's and a goal's page, checks the block on Today
+and the wide rail, and looks at the tab in two other looks.
+
 For phase 2: `phase2-screens.cjs` walks Today, Inbox, People and the entry
 additions over one small journal, either against `standin.cjs` (a stand-in API
 that serves the contract's shapes from memory, so the screens can be looked at
@@ -166,7 +190,12 @@ recording with the phone locked, the camera, film, the Keychain, background
 upload, the share sheet and push registration. From phase 2, the same goes for
 reminders scheduled as local notifications (and tapping one to open Today), the
 date and time pickers in the forms, the five tabs on a real screen, and reading
-the device's time zone.
+the device's time zone. The Tracks screens, the number pad for amounts, and a
+tapped track nudge opening its track have not run on a phone either. The
+server puts a push's ids under the payload's `body`, which is what
+expo-notifications 58 gives the app as `content.data` on iOS; `tapTarget`
+reads that, then the push's whole payload (`request.trigger.payload`), and a
+local nudge carries `track_id` in its own data.
 
 The phone's outbox index is replaced crash-safely: each change is written whole
 to `outbox/index.next.json`, the old index is kept as `index.prev.json`, and

@@ -352,6 +352,8 @@ export async function createTrack(
       notes: values.notes?.trim() || null,
       started_on: startedOn,
       nudge_time: values.nudge_time ?? null,
+      // A nudge whose time today has already passed is not sent today (see fireTrackNudges).
+      nudge_set_at: values.nudge_time ? new Date() : null,
       target_per_day: values.target_per_day ?? null,
       unit: values.unit?.trim() || null,
       days_of_week: values.days_of_week ? [...values.days_of_week].sort((a, b) => a - b) : null,
@@ -430,6 +432,7 @@ async function updateTrackIn(conn: Db, id: number, changes: UpdateTrackRequest, 
       group_id: pick(changes.group_id, row.group_id),
       notes: changes.notes === undefined ? row.notes : changes.notes?.trim() || null,
       nudge_time: pick(changes.nudge_time, row.nudge_time),
+      ...(changes.nudge_time !== undefined && changes.nudge_time !== row.nudge_time ? { nudge_set_at: changes.nudge_time ? new Date() : null } : {}),
       status,
       updated_at: new Date(),
     })
