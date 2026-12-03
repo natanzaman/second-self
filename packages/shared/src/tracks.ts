@@ -20,7 +20,8 @@ import type { Task } from "./phase2";
 //
 // Days are days in your own time zone; weeks start on Monday. A track is never
 // deleted: it is archived. Groups are labels you make; deleting one ungroups
-// its tracks. A nudge time is kept and shown; nothing sends it yet.
+// its tracks. A daily or weekly track with a nudge time is sent a notification
+// (its title only) at that time on a day it is due and not yet kept.
 
 const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM");
 
@@ -156,7 +157,7 @@ export interface Track {
   notes: string | null;
   started_on: ISODate;
   status: TrackStatus;
-  /** "HH:MM" in your time zone. Kept and shown; not sent yet. */
+  /** "HH:MM" in your time zone. Daily and weekly tracks are nudged then on a due day not yet kept. */
   nudge_time: string | null;
   /** Daily count (daily, weekly): kept once a day's amount reaches it. */
   target_per_day: number | null;

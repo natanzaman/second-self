@@ -394,8 +394,8 @@ worked out on read from the marked days (`track_days`, one row per marked day).
   gives groups and tracks with stats. `POST /api/tracks` makes one, starting
   today unless `started_on` says otherwise. `GET /api/tracks/:id?from&to` adds
   the marked days in the range (default the last 35) and a goal's steps.
-  `PATCH /api/tracks/:id` changes the title, notes, group, `nudge_time` (kept
-  only; nothing sends it yet), the start day, the shape's fields and the
+  `PATCH /api/tracks/:id` changes the title, notes, group, `nudge_time` (see
+  Track nudges below), the start day, the shape's fields and the
   status; the kind stays. There is no delete: archive with `status: "archived"`.
 - `PUT /api/tracks/:id/days/:day` with `{ state, amount?, note? }` marks a day:
   avoid takes `slipped`, daily and weekly `kept` (a counted track an amount, or
@@ -449,6 +449,17 @@ effect decide: if it has been sent as many times as the new count allows, it
 becomes a check-in; otherwise it nudges, and the nudge after uses the new delay.
 `GET /api/session` carries the values in effect and the defaults
 (`user.reminders`).
+
+Track nudges go out from the same job (`fireTrackNudges`). A `daily` or
+`weekly` track with a `nudge_time` gets one notification at that time in the
+owner's zone, on a day it is due (`stats.due_today`: every day for daily; a
+planned day, or while the week's count is not reached, for weekly) and not yet
+kept. Avoid tracks and goals are never nudged, nor paused, done or archived
+tracks, nor a track before its start. `tracks.nudged_on` holds the day of the
+last nudge, so a day gets at most one. A nudge is sent only within the hour
+after its time (`TRACK_NUDGE_WINDOW_MINUTES`): a time set to one already past
+waits for the next due day. The message is `{ "track_id", "title", "url":
+"/tracks/<id>" }`, the title being the track's own; it opens the track's page.
 
 A reminder becomes `sent` on time whether or not any device could be reached.
 Delivery goes through one interface (`src/notify`) with a channel per kind of

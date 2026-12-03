@@ -66,15 +66,22 @@ export async function syncLocalReminders(): Promise<void> {
   }
 }
 
-/** Tapping a reminder, whether the app was open or not, opens Today. */
+/** Where a tapped notification leads: a track's nudge to its page, anything else to Today. */
+function tapTarget(response: Notifications.NotificationResponse): string {
+  const trackId = response.notification.request.content.data?.track_id;
+  return typeof trackId === "number" && Number.isInteger(trackId) ? `/tracks/${trackId}` : "/today";
+}
+
+/** Tapping a reminder, whether the app was open or not, opens Today; a track's nudge opens the track. */
 export function useNotificationTaps(): void {
   const router = useRouter();
   useEffect(() => {
-    if (Notifications.getLastNotificationResponse()) {
+    const last = Notifications.getLastNotificationResponse();
+    if (last) {
       Notifications.clearLastNotificationResponse();
-      router.navigate("/today");
+      router.navigate(tapTarget(last));
     }
-    const subscription = Notifications.addNotificationResponseReceivedListener(() => router.navigate("/today"));
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => router.navigate(tapTarget(response)));
     return () => subscription.remove();
   }, [router]);
 }

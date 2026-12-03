@@ -411,6 +411,8 @@ export interface TracksTable {
   core_memory_id: number | null;
   /** The status a goal track had when undoing its goal archived it; accepting again restores it. */
   status_before_undo: Generated<string | null>;
+  /** The last of the owner's days a nudge went out for this track. */
+  nudged_on: Generated<string | null>;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
