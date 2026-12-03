@@ -1,0 +1,53 @@
+# The same three checks a session runs before committing: typecheck, build,
+# and the tests (backend against a real Postgres, then the app's unit tests).
+# No secrets: the tests clear every AI setting and refuse non-local hosts.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      # Postgres 16 with pgvector; the first migration creates the extension.
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # The tests read only TEST_DATABASE_URL, create the database if it is
+      # missing and migrate it. Its name must not contain digits.
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/second_self_ci_test
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # The speech tests make and probe audio with ffmpeg.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
