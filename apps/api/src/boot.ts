@@ -1,7 +1,7 @@
 import { config } from "./config";
 import { closeDb } from "./db";
 import { migrate } from "./db/migrate";
-import { REMINDERS_JOB, fireDueReminders } from "./domain/reminder-engine";
+import { REMINDERS_JOB, fireDueReminders, fireTrackNudges } from "./domain/reminder-engine";
 import { syncRulebooks } from "./domain/rulebooks";
 import { UPLOAD_CLEANUP_CRON, UPLOAD_CLEANUP_JOB, sweepAbandonedUploads } from "./domain/upload-cleanup";
 import { VENDOR_CLEANUP_CRON, VENDOR_CLEANUP_JOB, sweepVendorTranscripts } from "./domain/vendor-transcripts";
@@ -24,8 +24,11 @@ export async function boot(options: { work: boolean }): Promise<PgBossQueue> {
   setQueue(queue);
   if (options.work) {
     await queue.work(pipelineHandlers());
-    // Every minute: send the reminders that have come due, and nudge the unanswered ones.
-    await queue.schedule(REMINDERS_JOB, "* * * * *", () => fireDueReminders());
+    // Every minute: send the reminders that have come due, nudge the unanswered ones, and the tracks whose nudge time has come.
+    await queue.schedule(REMINDERS_JOB, "* * * * *", async () => {
+      await fireDueReminders();
+      await fireTrackNudges();
+    });
     // Every fifteen minutes: delete at the speech service any transcript a job could not.
     await queue.schedule(VENDOR_CLEANUP_JOB, VENDOR_CLEANUP_CRON, () => sweepVendorTranscripts());
     // Every hour: clear away uploads that can never become an entry (never their landed bytes).

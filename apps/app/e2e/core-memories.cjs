@@ -95,7 +95,7 @@ function check(what, ok, detail = "") {
   await page.getByRole("button", { name: "Start recording" }).waitFor();
 
   const tabs = await page.getByRole("navigation").getByRole("link").allInnerTexts();
-  check("the phone keeps its five tabs", tabs.map((t) => t.replace(/\s*\d+$/, "").trim()).join(", ") === "Capture, Today, Timeline, People, Search", JSON.stringify(tabs));
+  check("the phone keeps its five tabs", tabs.map((t) => t.replace(/\s*\d+$/, "").trim()).join(", ") === "Capture, Today, Tracks, Timeline, People", JSON.stringify(tabs));
 
   // --- a bare moment ---
   await page.goto(`${BASE}/entries/12`);
@@ -285,7 +285,7 @@ function check(what, ok, detail = "") {
   await page.goto(`${BASE}/today`);
   await tid("today-date").waitFor();
   const rail = (await page.getByRole("navigation").getByRole("link").allInnerTexts()).map((t) => t.replace(/\s*\d+$/, "").trim());
-  check("the wide rail has Core memories", rail.join(", ") === "Capture, Today, Inbox, Timeline, People, Core memories, Search, Settings", JSON.stringify(rail));
+  check("the wide rail has Core memories", rail.join(", ") === "Capture, Today, Inbox, Tracks, Timeline, People, Core memories, Search, Settings", JSON.stringify(rail));
   await nav("Core memories").click();
   await page.getByRole("heading", { name: "Core memories" }).waitFor();
   check("and the rail item opens the list, marked as the current place", (await nav("Core memories").getAttribute("aria-current")) === "page");

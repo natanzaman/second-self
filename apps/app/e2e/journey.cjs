@@ -195,7 +195,9 @@ async function until(check, timeout, what) {
   await shot(page, "13-entry-page");
 
   // --- search ---
-  await page.getByRole("link", { name: "Search" }).click();
+  // On a phone, Search is reached from the top of Timeline.
+  await page.getByRole("navigation").getByRole("link", { name: "Timeline" }).click();
+  await page.locator('[role="link"]:not([inert] *)').filter({ hasText: /^Search$/ }).click();
   await page.getByLabel("Search your journal").fill("sister");
   await page.locator(id("result")).first().waitFor();
   log("search 'sister':", await page.locator(id("result")).count(), "result(s) | status:", await page.locator(id("search-status")).textContent());

@@ -597,8 +597,9 @@ describe("the iPhone, against a stand-in for Apple's push service", () => {
     expect(headers["apns-push-type"]).toBe("alert");
     expect(headers["apns-priority"]).toBe("10");
     expect(Number(headers["apns-expiration"])).toBeGreaterThan(Date.now() / 1000);
-    // The id and the title, nothing else.
-    expect(JSON.parse(body)).toEqual({ aps: { alert: "Leave for the airport", sound: "default" }, reminder_id: id });
+    // The id and the title, nothing else. The id goes under "body", the one key
+    // expo-notifications hands the app as the notification's data on a tap.
+    expect(JSON.parse(body)).toEqual({ aps: { alert: "Leave for the airport", sound: "default" }, body: { reminder_id: id } });
 
     const [, token] = String(headers.authorization).match(/^bearer ([\w.-]+)$/)!;
     const [header, claims, signature] = token!.split(".");
@@ -611,6 +612,11 @@ describe("the iPhone, against a stand-in for Apple's push service", () => {
     // Apple asks that a token be reused, not minted per request.
     await notify({ reminder_id: id, title: "again" });
     expect(received[1]!.headers.authorization).toBe(headers.authorization);
+  });
+
+  test("a track's nudge carries its id and page under body, where the app reads a tapped push's data", async () => {
+    await notify({ track_id: 3, title: "Read 10 pages", url: "/tracks/3" });
+    expect(JSON.parse(received[0]!.body)).toEqual({ aps: { alert: "Read 10 pages", sound: "default" }, body: { track_id: 3, url: "/tracks/3" } });
   });
 
   test("a phone that removed the app is forgotten; other refusals are kept for another try", async () => {
