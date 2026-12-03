@@ -358,6 +358,22 @@ The payload is the reminder's id and its title, nothing else. A device the push
 service says is gone is forgotten. `GET /api/push` says which channels the
 server has credentials for.
 
+## Export
+
+`GET /api/export` streams a zip of everything, one entry at a time, so memory
+stays bounded however large the journal grows:
+
+- `entries/<date>-entry-<id>/`: each original file (`01-audio.m4a`,
+  `02-text.txt`, ...), `transcript.txt` (the entry as it reads now), and
+  `entry.json`: the entry with its inputs, every transcript version, every
+  moment (inactive ones too) and every pipeline run with its full input and
+  output.
+- `journal.json`, written last and streamed: `exported_at`, `entries` (each
+  entry's small record with `folder` and `details`, the path of its
+  `entry.json`), `rulebooks`, and every row of `entities` (without the
+  embedding), `mentions`, `extracted_items`, `links`, `suggestions`, `tasks`,
+  `events`, `reminders`, `core_memories`, `evidence` and `level_changes`.
+
 ## Production on Render
 
 `render.yaml` at the repository root is a Render Blueprint for the whole app:

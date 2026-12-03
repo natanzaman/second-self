@@ -7,6 +7,7 @@ import { ai } from "../src/ai";
 import { db } from "../src/db";
 import { correctTranscript } from "../src/domain/transcripts";
 import { QUEUES } from "../src/pipeline";
+import { exportPaging } from "../src/http/routes/journal";
 import { FakeEmbedding, FakeSpeech, FakeVision } from "./support/fake-ai";
 import { Client, assetsOf, client, count, createOwner, currentTranscriptOf, firstAsset, mediaEntry, performJobs, process, reload, runsOf, textEntry } from "./support/helpers";
 import { mediaFiles } from "./support/media-files";
@@ -279,13 +280,43 @@ describe("the journal over HTTP", () => {
     expect(files[`entries/2026-11-20-entry-${voice.id}/transcript.txt`]!.toString()).toBe("Spoken words, corrected.");
     expect(files[`entries/2026-11-21-entry-${text.id}/01-text.txt`]!.toString()).toBe("Typed words.");
 
+    // journal.json keeps the small top-level records; each entry's details sit in its own folder.
     const journal = JSON.parse(files["journal.json"]!.toString());
-    const exported = journal.entries.find((entry: { id: number }) => entry.id === voice.id);
+    const listed = journal.entries.find((entry: { id: number }) => entry.id === voice.id);
+    expect(listed).toMatchObject({ id: voice.id, occurred_on: "2026-11-20", folder: `entries/2026-11-20-entry-${voice.id}`, details: `entries/2026-11-20-entry-${voice.id}/entry.json` });
+    expect(listed).not.toHaveProperty("pipeline_runs");
+    expect(listed).not.toHaveProperty("inputs");
+    expect(journal.entries.map((entry: { id: number }) => entry.id)).toEqual([voice.id, text.id]);
+
+    const exported = JSON.parse(files[listed.details]!.toString());
+    expect(exported).toMatchObject({ id: voice.id, folder: listed.folder });
     expect(exported.inputs[0].transcripts.map((t: { text: string }) => t.text)).toEqual(["Spoken words.", "Spoken words, corrected."]);
     expect(exported.pipeline_runs.some((run: { pass: string }) => run.pass === "normalize")).toBe(true);
+    expect(exported.pipeline_runs.find((run: { pass: string }) => run.pass === "segment").input.text).toBe("Spoken words.");
+    expect(exported.moments.map((m: { text: string; active: boolean }) => [m.text, m.active])).toEqual([["Spoken words.", true]]);
+    expect(JSON.parse(files[`entries/2026-11-21-entry-${text.id}/entry.json`]!.toString()).inputs[0].transcripts[0].text).toBe("Typed words.");
     expect(journal.rulebooks.map((rulebook: { pass: string; version: number }) => `${rulebook.pass}@${rulebook.version}`).sort()).toEqual([
       "connect@1", "connect@2", "extract@1", "extract@2", "normalize@1", "normalize@2", "propose@1", "propose@2", "resolve@1", "segment@1",
     ]);
+  });
+
+  test("the export reads the journal a page at a time and leaves nothing out", async () => {
+    exportPaging.size = 2;
+    try {
+      const made = [];
+      for (const day of ["2026-11-05", "2026-11-01", "2026-11-03", "2026-11-03", "2026-11-02"]) made.push(await textEntry(`Written about ${day}.`, day));
+      for (const title of ["One", "Two", "Three", "Four", "Five"]) await api.post("/api/tasks", { title });
+
+      const files = unzip((await api.get("/api/export")).raw);
+      const journal = JSON.parse(files["journal.json"]!.toString());
+      const expected = [...made].sort((a, b) => a.occurred_on.localeCompare(b.occurred_on) || a.id - b.id);
+      expect(journal.entries.map((entry: { id: number }) => entry.id)).toEqual(expected.map((entry) => entry.id));
+      for (const entry of journal.entries) expect(JSON.parse(files[entry.details]!.toString()).inputs[0].kind).toBe("text");
+      expect(journal.tasks.map((task: { title: string }) => task.title)).toEqual(["One", "Two", "Three", "Four", "Five"]);
+      expect(journal.entities).toEqual([]);
+    } finally {
+      exportPaging.size = 200;
+    }
   });
 
   test("status reports the models in use and what is in the journal", async () => {
