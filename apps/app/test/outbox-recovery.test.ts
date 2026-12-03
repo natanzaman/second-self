@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INDEX_FILES, parseIndex, pickIndex, recoverOrphans, serializeIndex, UNREADABLE, type StoredFile } from "../src/lib/outbox/recovery";
+import { INDEX_FILES, parseIndex, pickIndex, recoverOrphans, serializeIndex, stillToDelete, UNREADABLE, type StoredFile } from "../src/lib/outbox/recovery";
 import type { OutboxItem } from "../src/lib/outbox/types";
 
 const item = (id: string, paths: string[] = []): OutboxItem => ({
@@ -136,8 +136,22 @@ describe("recoverOrphans", () => {
     for (const r of recovered) expect(r.inputs[0].kind).toBe("audio");
   });
 
+  it("never brings back a file that was meant to be deleted", () => {
+    const files = [file("outbox/a-0.m4a"), file("ExpoAudio/rec.m4a"), file("outbox/c-0.jpg")];
+    const recovered = recoverOrphans([], files, newId, ["outbox/a-0.m4a", "/ExpoAudio/rec.m4a"]);
+    expect(recovered.map((r) => r.id)).toEqual(["c"]);
+  });
+
   it("skips empty files, which hold no capture", () => {
     expect(recoverOrphans([], [file("outbox/z-0.m4a", Date.now(), 0)], newId)).toEqual([]);
   });
 });
 
+describe("stillToDelete", () => {
+  it("keeps only the files that are still on the phone", () => {
+    expect(stillToDelete(["outbox/a-0.m4a", "/ExpoAudio/b.m4a", "outbox/gone-0.jpg"], [file("outbox/a-0.m4a"), file("ExpoAudio/b.m4a")])).toEqual([
+      "outbox/a-0.m4a",
+      "/ExpoAudio/b.m4a",
+    ]);
+  });
+});

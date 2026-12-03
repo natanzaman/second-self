@@ -14,6 +14,7 @@ import {
   RECORDING_FOLDERS,
   recoverOrphans,
   serializeIndex,
+  stillToDelete,
   UNREADABLE,
   type CopyRead,
   type IndexState,
@@ -82,19 +83,24 @@ function load(): Promise<IndexState> {
     if (!picked) throw new NotReadable();
 
     let items = picked.items;
+    let deleted = picked.deleted;
     let dirty = picked.damaged;
-    // Recovery needs every folder's listing: with one missing, a listed file
-    // would look orphaned.
+    // Both steps below need every folder's listing: with one missing, a file
+    // still to delete would look gone and a listed one would look orphaned.
     if (complete) {
+      const remaining = stillToDelete(picked.deleted, files).filter((path) => !deleteFile(path));
+      dirty ||= remaining.length !== deleted.length;
+      deleted = remaining;
       // Also checked when the index read well: a crash between keeping a file
-      // and listing it leaves a capture that only this finds.
-      const recovered = recoverOrphans(items, files, () => Crypto.randomUUID());
+      // and listing it leaves a capture that only this finds. Files meant to
+      // be deleted (picked.deleted, including those just deleted) never return.
+      const recovered = recoverOrphans(items, files, () => Crypto.randomUUID(), picked.deleted);
       if (recovered.length > 0) {
         items = [...items, ...recovered];
         dirty = true;
       }
     }
-    const loaded = { items, deleted: picked.deleted };
+    const loaded = { items, deleted };
     if (dirty) await writeIndex(loaded);
     state = loaded;
     return loaded;
@@ -127,6 +133,18 @@ function storedFiles(): { files: StoredFile[]; complete: boolean } {
     }
   }
   return { files, complete };
+}
+
+/** Deletes a stored file. False when it could not be, so it is kept on the list to delete. */
+function deleteFile(path: string): boolean {
+  try {
+    new File(Paths.document, path).delete();
+    return true;
+  } catch {
+    // Also false for a file that is already gone: the next launch's listing
+    // shows that, and takes it off the list.
+    return false;
+  }
 }
 
 // Crash-safe replace. The new index is written whole to a separate file
@@ -199,19 +217,21 @@ export const device: OutboxDevice = {
     });
   },
 
+  // The files go first and the index after, so a crash in between leaves at
+  // worst a listed item whose files are gone: sending drops an input with no
+  // file, and an item with nothing left is removed. A file that cannot be
+  // deleted goes on the index's list to delete, so the orphan scan never
+  // brings a sent or discarded capture back, and the delete is retried on the
+  // next launch.
   async remove(id) {
-    const removed = await change(({ items }) => {
-      const index = items.findIndex((item) => item.id === id);
-      return index >= 0 ? items.splice(index, 1)[0] : undefined;
-    });
-    for (const input of removed?.inputs ?? []) {
-      try {
-        const file = inputFile(input);
-        if (file?.exists) file.delete();
-      } catch {
-        // A file that is already gone is what we wanted.
+    await change((current) => {
+      const index = current.items.findIndex((item) => item.id === id);
+      if (index < 0) return;
+      for (const input of current.items[index].inputs) {
+        if (input.path && !deleteFile(input.path)) current.deleted.push(input.path);
       }
-    }
+      current.items.splice(index, 1);
+    });
   },
 
   // Copies a picked or captured file into the outbox folder, so it no longer

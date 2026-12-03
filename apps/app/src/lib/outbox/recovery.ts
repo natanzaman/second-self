@@ -125,20 +125,15 @@ export interface StoredFile {
  * (`outbox/<item id>-<input number><ext>`, recordings `ExpoAudio/<item id>.m4a`).
  * Each comes back as a new entry, waiting to be sent, dated from the file.
  */
-/**
- * Lists again every capture file that no item lists. Files are grouped back
- * into the items they were kept for, by the names the outbox gives them
- * (`outbox/<item id>-<input number><ext>`, recordings `ExpoAudio/<item id>.m4a`).
- * Each comes back as a new entry, waiting to be sent, dated from the file.
- */
 /** The files still waiting to be deleted: those that are still on the phone. */
 export function stillToDelete(deleted: string[], files: StoredFile[]): string[] {
   const present = new Set(files.map((file) => samePath(file.path)));
   return deleted.filter((path) => present.has(samePath(path)));
 }
 
-export function recoverOrphans(items: OutboxItem[], files: StoredFile[], newId: () => string): OutboxItem[] {
+export function recoverOrphans(items: OutboxItem[], files: StoredFile[], newId: () => string, deleted: string[] = []): OutboxItem[] {
   const listed = new Set(items.flatMap((item) => item.inputs.flatMap((input) => (input.path ? [samePath(input.path)] : []))));
+  for (const path of deleted) listed.add(samePath(path));
   const taken = new Set(items.map((item) => item.id));
   // File names an item lists, by item id: the same name under the same id is
   // that item's file whatever folder spelling the index used.
