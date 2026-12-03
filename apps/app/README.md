@@ -139,7 +139,12 @@ to `outbox/index.next.json`, the old index is kept as `index.prev.json`, and
 only then does the new copy become `index.json`. If the index is cut short or
 unreadable, the previous copy is used, and every capture file in `outbox/` or
 the recorder's folder (`ExpoAudio/`) that no copy lists is listed again as a
-new entry dated from the file (`lib/outbox/recovery.ts`). That decision logic
+new entry dated from the file (`lib/outbox/recovery.ts`). A copy that exists but
+cannot be read (a passing error, or iOS file protection before the first
+unlock) is never taken as empty: nothing is written until it reads, and a
+capture tried meanwhile fails visibly instead. Removing an item deletes its
+files before the index changes; a file that cannot be deleted is kept on the
+index's list to delete, so it is never brought back and is retried at launch. That decision logic
 has unit tests (`apps/app/test`, run by `npm test`); the file moves themselves
 have not run on a phone.
 

@@ -65,6 +65,18 @@ describe("the journal over HTTP", () => {
     expect(queue.ready).toHaveLength(1); // and it is processed once
   });
 
+  test("an addition resent by the outbox as a new entry is not saved twice", async () => {
+    // The phone's outbox sends an addition with its id as the input's
+    // client_uid. If the phone later lost track of it, the same id comes back
+    // as a new entry's client_uid: that is the addition, already saved.
+    const entry = await process(await textEntry("The first part."));
+    expect((await api.post(`/api/entries/${entry.id}/inputs`, { text: "Added later.", client_uid: "outbox-item" })).status).toBe(201);
+    const again = await api.post("/api/entries", { client_uid: "outbox-item", inputs: [{ text: "Added later.", client_uid: "outbox-item:0" }] });
+    expect(again.status).toBe(200);
+    expect(again.json.entry.id).toBe(entry.id);
+    expect(await count("entries")).toBe(1);
+  });
+
   test("an entry with no input is refused", async () => {
     expect((await api.post("/api/entries", { inputs: [] })).status).toBe(400);
     expect((await api.post("/api/entries", {})).status).toBe(400);
