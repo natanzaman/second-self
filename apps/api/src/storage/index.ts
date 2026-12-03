@@ -41,6 +41,11 @@ export interface Storage {
   put(key: string, path: string, contentType: string): Promise<void>;
   /** A private link to the object that stops working after a few minutes. */
   link(key: string, options: LinkOptions): Promise<string>;
+  /**
+   * Removes an object that never became whole (an upload that landed short).
+   * Raw files are never removed: nothing else may call this.
+   */
+  discardIncomplete(key: string): Promise<void>;
 }
 
 let current: Storage | null = null;

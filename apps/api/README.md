@@ -114,6 +114,12 @@ normalize or segment cannot finish, the entry is marked failed. The passes
 after that only add to it: if one fails, its pipeline run says why, the entry
 is still ready, and the pass can be run again.
 
+Every hour the `uploads.cleanup` job clears away uploads that can never
+become an entry: a file record with no input whose bytes never landed (or
+landed short) a day after its upload link expired, and a local `.part` file
+untouched for a day. An upload whose bytes fully landed is never removed, even
+with no entry yet: the phone's offline outbox may make the entry days later.
+
 ## The passes
 
 | Pass | What it does | Model |
