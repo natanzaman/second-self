@@ -18,6 +18,8 @@
 //    the reply never confirms the password alone. A guesser then learns only
 //    whether a password and a six-digit code were both right at once.
 //    Successes are not counted, so the owner signing in often never trips it.
+//    Each attempt is counted before its slow check and taken off again if it
+//    succeeds, so many attempts at once cannot all slip in under the limit.
 //
 //    A right password asking for the code ("otp_required") is a failure too:
 //    otherwise the password could be guessed with no limit but the per-address
@@ -32,7 +34,7 @@
 //
 // Memory is bounded: keys whose window has passed are swept out, and past
 // `maxKeys` the key unused longest is dropped first. Each key keeps at most
-// `limit` timestamps, which is all it takes to know whether the limit is met.
+// twice its limit of timestamps.
 
 export interface ThrottleOptions {
   /** Most keys remembered at once. Default 10,000. */
@@ -71,7 +73,28 @@ export class Throttle {
   /** Records a hit, whether or not the limit has been reached. */
   record(key: string): void {
     const now = this.now();
-    this.store(key, [...this.recent(key, now), now].slice(-this.limit), now);
+    // Twice the limit: enough that taking back a reserved hit (a success) never
+    // uncovers a slot an older failure was dropped from.
+    this.store(key, [...this.recent(key, now), now].slice(-2 * this.limit), now);
+  }
+
+  /**
+   * Counts a hit now, before the slow work it stands for, so requests made at
+   * once cannot all find the limit unmet. Says whether the limit was already
+   * met without this hit, and hands back a way to take the hit off again.
+   */
+  reserve(key: string): { full: boolean; release(): void } {
+    const now = this.now();
+    const full = this.recent(key, now).length >= this.limit;
+    this.record(key);
+    return {
+      full,
+      release: () => {
+        const times = this.hits.get(key);
+        const index = times?.lastIndexOf(now) ?? -1;
+        if (times && index >= 0) times.splice(index, 1);
+      },
+    };
   }
 
   /** True while this key's limit is met. Records nothing. */
@@ -129,14 +152,14 @@ export function allowSignIn(ip: string): boolean {
   return signInThrottle.allow(ip);
 }
 
-/** True while failures from everywhere are many: every failure must then get one and the same reply. */
-export function signInGuarded(): boolean {
-  return signInFailures.full(EVERYONE);
-}
-
-/** Counts a failed secret check against the limit for everywhere together. */
-export function recordSignInFailure(): void {
-  signInFailures.record(EVERYONE);
+/**
+ * Counts a secret check as a failure before it is made; `succeeded` takes it
+ * off again. `guarded` is true while failures from everywhere are many: every
+ * failure must then get one and the same reply.
+ */
+export function startSecretCheck(): { guarded: boolean; succeeded(): void } {
+  const hit = signInFailures.reserve(EVERYONE);
+  return { guarded: hit.full, succeeded: hit.release };
 }
 
 export function allowSetup(ip: string): boolean {

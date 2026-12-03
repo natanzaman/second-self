@@ -52,9 +52,19 @@ describe("the throttle's memory", () => {
     expect(throttle.allow("key-24")).toBe(false);
   });
 
-  test("keeps no more hits per key than its limit", () => {
+  test("keeps no more than twice its limit of hits per key", () => {
     const throttle = new Throttle(3, 60_000);
     for (let i = 0; i < 1000; i += 1) throttle.record("everyone");
+    expect(throttle.full("everyone")).toBe(true);
+    expect(throttle.hitsHeld("everyone")).toBe(6);
+  });
+
+  test("a reserved hit taken back leaves the count as it was", () => {
+    const throttle = new Throttle(3, 60_000);
+    for (let i = 0; i < 3; i += 1) throttle.record("everyone");
+    const hit = throttle.reserve("everyone");
+    expect(hit.full).toBe(true);
+    hit.release();
     expect(throttle.full("everyone")).toBe(true);
     expect(throttle.hitsHeld("everyone")).toBe(3);
   });
@@ -169,6 +179,30 @@ describe("guessing from everywhere", () => {
     for (let time = 0; time < 40; time += 1) {
       const response = await signIn(server, { email: owner.user.email, password: PASSWORD, otp: await freshOtp(owner) }, { remote: `192.0.2.${time}` });
       expect(response.statusCode).toBe(200);
+    }
+    expect((await signIn(server, { email: owner.user.email, password: PASSWORD }, { remote: "192.0.2.99" })).json().error).toBe("otp_required");
+  });
+
+  test("attempts at once cannot all slip under the limit: each is counted before it is checked", async () => {
+    const owner = await createOwner();
+    const server = await app();
+    await flood(server, owner, 25);
+    const replies = await Promise.all(
+      Array.from({ length: 20 }, (_, n) => signIn(server, { email: owner.user.email, password: PASSWORD }, { remote: `203.0.113.${n}` })),
+    );
+    const verdicts = replies.map((reply) => reply.json().error);
+    // 25 failures counted, so 5 more get a real answer and the rest the guarded one.
+    expect(verdicts.filter((error) => error === "otp_required")).toHaveLength(5);
+    expect(verdicts.filter((error) => error === "guarded")).toHaveLength(15);
+  });
+
+  test("a success does not count, even when it was reserved up front, and does not wear failures off", async () => {
+    const owner = await createOwner();
+    const server = await app();
+    await flood(server, owner, 29);
+    for (const n of [0, 1, 2]) {
+      const reply = await signIn(server, { email: owner.user.email, password: PASSWORD, otp: await freshOtp(owner) }, { remote: `192.0.2.${n}` });
+      expect(reply.statusCode).toBe(200);
     }
     expect((await signIn(server, { email: owner.user.email, password: PASSWORD }, { remote: "192.0.2.99" })).json().error).toBe("otp_required");
   });
