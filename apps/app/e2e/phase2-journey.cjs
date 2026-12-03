@@ -218,7 +218,7 @@ async function until(test, timeout, what) {
   await page.getByRole("button", { name: "What the AI did with this entry" }).click();
   await tid("run").first().waitFor();
   const passes = await page.locator('[data-testid="run"]:not([inert] *) >> nth=0').evaluate(() => [...document.querySelectorAll('[data-testid="run"]')].map((run) => run.innerText.split("\n")[0]));
-  check("the new passes are shown in plain words", ["Find people, plans and things done", "Match names to who you already know", "Suggest tasks, reminders and plans"].every((name) => passes.includes(name)), JSON.stringify([...new Set(passes)]));
+  check("the new passes are shown in plain words", ["Find people, plans and things done", "Match names to who you already know", "Suggest tasks, reminders, plans and tracks"].every((name) => passes.includes(name)), JSON.stringify([...new Set(passes)]));
 
   await nav("People").click();
   await tid("entity-row").filter({ hasText: "Aviv" }).first().click();

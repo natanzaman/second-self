@@ -110,13 +110,17 @@ export type MergeEntityRequest = z.input<typeof mergeEntityRequest>;
 
 // --- suggestions: the inbox ---------------------------------------------------
 
-export const SUGGESTION_KINDS = ["task", "goal", "reminder", "schedule_block", "check_in", "question"] as const;
+export const SUGGESTION_KINDS = ["task", "goal", "reminder", "schedule_block", "check_in", "question", "track"] as const;
 export type SuggestionKind = (typeof SUGGESTION_KINDS)[number];
 
 export const SUGGESTION_STATUSES = ["pending", "accepted", "dismissed", "withdrawn"] as const;
 export type SuggestionStatus = (typeof SUGGESTION_STATUSES)[number];
 
 export const PARTS_OF_DAY = ["morning", "afternoon", "evening"] as const;
+
+/** The shapes a track offer can propose. A goal comes from a wish that keeps coming back, as a goal suggestion. */
+export const TRACK_OFFER_KINDS = ["daily", "weekly", "avoid"] as const;
+export type TrackOfferKind = (typeof TRACK_OFFER_KINDS)[number];
 export type PartOfDay = (typeof PARTS_OF_DAY)[number];
 
 /**
@@ -125,6 +129,12 @@ export type PartOfDay = (typeof PARTS_OF_DAY)[number];
  *   reminder        title, remind_at
  *   schedule_block  title, date, start_time? end_time? part_of_day?
  *   goal            title, first_step (becomes a task when accepted)
+ *   track           title, track_kind, days_of_week | times_per_week (weekly only), started_on,
+ *                   nudge_time?, group_id?: an offer to start keeping track of something said
+ *                   to be done regularly ("every day", "on Mondays", "three times a week") or
+ *                   stopped ("no more coffee after 2"). Accepting makes the track as
+ *                   POST /api/tracks would, under the same shape rules (trackShapeProblems).
+ *                   A goal is not offered this way: a wish that keeps coming back is a goal.
  *   check_in        title, options (what happened to the thing a reminder kept nudging about):
  *                     "done"  it happened: the reminder is closed and its task or schedule item marked done
  *                     "keep"  still on: the reminder is set again for the same time tomorrow
@@ -146,6 +156,13 @@ export const suggestionProposal = z.object({
   first_step: z.string().nullable().optional(),
   /** Choices for a question or check-in: what each means is in `label`. */
   options: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
+  // A track offer. The shape is sent whole: with track_kind, the days or count a week that go with it.
+  track_kind: z.enum(TRACK_OFFER_KINDS).optional(),
+  days_of_week: z.array(z.number().int().min(1).max(7)).max(7).nullable().optional(),
+  times_per_week: z.number().int().min(1).max(7).nullable().optional(),
+  nudge_time: clockTime.nullable().optional(),
+  group_id: z.number().int().positive().nullable().optional(),
+  started_on: isoDate.optional(),
 });
 export type SuggestionProposal = z.infer<typeof suggestionProposal>;
 
@@ -170,7 +187,10 @@ export interface Suggestion {
   edited: boolean;
   /** Your changes, or your answer to a question. */
   decision: Record<string, unknown> | null;
-  /** What accepting it made. A goal makes a core memory and a goal track; its first step is a task on that track. */
+  /**
+   * What accepting it made. A goal makes a core memory and a goal track; its first step is a task on that track.
+   * A track offer makes a track (track_id); an undone one, still pending, names the track accepting it again brings back.
+   */
   result: { task_id?: number; event_id?: number; reminder_id?: number; core_memory_id?: number; track_id?: number } | null;
   created_at: ISODateTime;
   decided_at: ISODateTime | null;
@@ -183,7 +203,13 @@ export interface SuggestionList {
   next_cursor: string | null;
 }
 
-/** POST /api/suggestions/:id/accept -> SuggestionDecision. `changes` makes it an edit. */
+/**
+ * POST /api/suggestions/:id/accept -> SuggestionDecision. `changes` makes it an edit. Only the fields' formats are checked here: a
+ * track's shape is checked on the whole result, the proposal with the changes
+ * over it, by the same rules as POST /api/tracks (trackShapeProblems). Accepting
+ * an undone track offer again brings its track back with the shape it has: a
+ * new title, group or nudge is applied, a new shape is refused.
+ */
 export const acceptSuggestionRequest = z.object({ changes: suggestionProposal.optional() });
 export type AcceptSuggestionRequest = z.input<typeof acceptSuggestionRequest>;
 
@@ -204,7 +230,7 @@ export interface SuggestionDecision {
   task?: Task;
   event?: ScheduleItem;
   reminder?: Reminder;
-  /** The goal track an accepted goal made (or brought back). */
+  /** The track an accepted goal or track offer made (or brought back). */
   track?: Track;
 }
 

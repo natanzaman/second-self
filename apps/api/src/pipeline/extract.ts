@@ -1,6 +1,6 @@
 import { ENTITY_KINDS, ITEM_KINDS, type EntityKind, type ItemKind } from "@second-self/shared";
 import { ai } from "../ai";
-import { EXTRACTION_SCHEMA, EXTRACTION_SCHEMA_WITH_BEFORE } from "../ai/extraction-schemas";
+import { EXTRACTION_SCHEMA, EXTRACTION_SCHEMA_WITH_BEFORE, EXTRACTION_SCHEMA_WITH_RECURRENCE } from "../ai/extraction-schemas";
 import { db, json } from "../db";
 import type { MomentRow, PipelineRunRow, Rulebook } from "../db/schema";
 import { findEntry } from "../domain/entries";
@@ -110,14 +110,16 @@ export async function extract(entryId: number, context: PassContext, options: { 
     const found: { moment: MomentRow; kind: ItemKind; text: string; quote: string; details: Record<string, unknown> }[] = [];
 
     // From extract@2 the date words can say "before" (due before the day named, not on it).
-    const schema = param<boolean>(rulebook, "when_before", false) === true ? EXTRACTION_SCHEMA_WITH_BEFORE : EXTRACTION_SCHEMA;
+    // From extract@3 an intention also says how often it is meant, or that it is a stop.
+    const recurrence = param<boolean>(rulebook, "recurrence", false) === true;
+    const schema = recurrence ? EXTRACTION_SCHEMA_WITH_RECURRENCE : param<boolean>(rulebook, "when_before", false) === true ? EXTRACTION_SCHEMA_WITH_BEFORE : EXTRACTION_SCHEMA;
     for (const window of windows(pending, rulebook)) {
       const result = await llm.json({ instructions: rulebook.instructions, input: prompt(window, entry.occurred_on), schema, name: "extraction" });
       provider = result.provider;
       model = result.model;
       for (const [key, value] of Object.entries(result.usage)) usage[key] = (usage[key] ?? 0) + Math.trunc(Number(value) || 0);
       costs.push(result.cost_usd);
-      read(result.data, window, entry.occurred_on, output, found);
+      read(result.data, window, entry.occurred_on, output, found, { recurrence });
     }
 
     await db()
@@ -175,6 +177,7 @@ function read(
   occurredOn: string,
   output: ExtractOutput,
   found: { moment: MomentRow; kind: ItemKind; text: string; quote: string; details: Record<string, unknown> }[],
+  options: { recurrence?: boolean } = {},
 ): void {
   for (const extraction of asArray(data.extractions)) {
     const moment = moments[Math.trunc(Number(extraction.moment)) - 1];
@@ -244,6 +247,8 @@ function read(
         details.strength = asText(item.strength) || "normal";
         details.person = asText(item.person);
         details.first_step = asText(item.first_step);
+        // Only asked for from extract@3 on, so earlier records keep their shape.
+        if (options.recurrence) details.recurrence = recurrenceOf(item.recurrence);
       } else if (kind === "event" || kind === "accomplishment") {
         details.tense = asText(item.tense) || (kind === "accomplishment" ? "past" : "");
         details.person = asText(item.person);
@@ -256,6 +261,46 @@ function read(
       found.push({ moment, kind, text, quote: moment.text.slice(quote.start, quote.end), details });
     }
   }
+}
+
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+/**
+ * How often an intention is meant to be done, as extract@3 classifies it, kept
+ * only when it holds together: set days need at least one day, a count a week
+ * is 1 to 7, and all seven days are every day. Anything else is "none".
+ */
+export function recurrenceOf(value: unknown): Recurrence {
+  const raw = (value && typeof value === "object" ? value : {}) as Raw;
+  const pattern = asText(raw.pattern).toLowerCase();
+  const stop = raw.stop === true;
+  const title = asText(raw.title);
+  const none: Recurrence = { pattern: "none", days_of_week: null, times_per_week: null, stop, title: stop ? title : "" };
+  if (pattern === "daily") return { pattern: "daily", days_of_week: null, times_per_week: null, stop, title };
+  if (pattern === "weekly_days") {
+    const named = Array.isArray(raw.weekdays) ? raw.weekdays.map((day) => WEEKDAYS.indexOf(asText(day).toLowerCase()) + 1).filter((day) => day > 0) : [];
+    const days = [...new Set(named)].sort((a, b) => a - b);
+    if (days.length === 7) return { pattern: "daily", days_of_week: null, times_per_week: null, stop, title };
+    if (days.length > 0) return { pattern: "weekly_days", days_of_week: days, times_per_week: null, stop, title };
+    return none;
+  }
+  if (pattern === "times_per_week") {
+    const times = Number(raw.times_per_week);
+    if (Number.isInteger(times) && times >= 1 && times <= 7) return { pattern: "times_per_week", days_of_week: null, times_per_week: times, stop, title };
+  }
+  return none;
+}
+
+/** extract@3's record of how often an intention is meant (details.recurrence). */
+export interface Recurrence {
+  pattern: "none" | "daily" | "weekly_days" | "times_per_week";
+  /** ISO weekdays, 1 Monday .. 7 Sunday, for weekly_days. */
+  days_of_week: number[] | null;
+  times_per_week: number | null;
+  /** Something to stop: "no more coffee after 2". */
+  stop: boolean;
+  /** What is done without how often ("Read 10 pages"), or for a stop the thing stopped ("Coffee after 2"). */
+  title: string;
 }
 
 function whenWords(value: unknown): WhenWords {

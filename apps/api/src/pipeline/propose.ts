@@ -9,6 +9,7 @@ import { ownerTimeZone, phraseSimilarity } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
 import { squish } from "../domain/text";
 import { addDays, dayIn, daysBetween, instantIn, resolveWhen, weekdayOf, type WhenWords } from "../domain/when";
+import type { Recurrence } from "./extract";
 import { budgetStop } from "./budget";
 import { recordRun, type Outcome, type PassContext } from "./pass";
 
@@ -19,6 +20,9 @@ import { recordRun, type Outcome, type PassContext } from "./pass";
 // waits until you accept, edit or dismiss it. The one thing this pass changes
 // on its own is marking an open task or a planned item done when your own
 // words say it is ("the evening match"), and only when the match is certain.
+//
+// From propose@3, something you say you will do regularly, or will stop doing,
+// is offered as a track to keep ("Want to start tracking this?") instead.
 
 interface Planned {
   item: ExtractedItemRow;
@@ -111,7 +115,8 @@ export async function propose(entryId: number, context: PassContext, options: { 
         .set({ status: "withdrawn", decided_at: now, updated_at: now })
         .where("entry_id", "=", entryId)
         .where("status", "=", "pending")
-        .where("kind", "in", ["task", "reminder", "schedule_block", "goal"])
+        // Track offers too, whichever version runs now: they are proposed afresh, or (before propose@3) not at all.
+        .where("kind", "in", ["task", "reminder", "schedule_block", "goal", "track"])
         .execute();
     }
 
@@ -122,11 +127,13 @@ export async function propose(entryId: number, context: PassContext, options: { 
       if ("reason" in plan) skipped.push({ item_id: item.id, text: item.text, reason: plan.reason });
       else planned.push(plan);
     }
-    for (const goal of await goals(intentions, entry, today, rulebook)) planned.push(goal);
+    // A wish offered as a track is not counted toward a goal from this entry as well (propose@3).
+    const offered = new Set(planned.filter((plan) => plan.kind === "track").map((plan) => plan.item.id));
+    for (const goal of await goals(intentions.filter((item) => !offered.has(item.id)), entry, today, rulebook)) planned.push(goal);
 
     const proposed: Record<string, unknown>[] = [];
     for (const plan of planned) {
-      const duplicate = await duplicateOf(plan, proposed, rulebook);
+      const duplicate = await duplicateOf(plan, proposed, rulebook, entryId);
       if (duplicate) {
         skipped.push({ item_id: plan.item.id, text: plan.title, reason: `already ${duplicate}` });
         continue;
@@ -177,11 +184,16 @@ export function planFor(item: ExtractedItemRow, entry: Pick<EntryRow, "occurred_
   const title = capitalise(squish(details.action || item.text)).replace(/[.!]+$/, "");
   const commitment = details.commitment || "need";
   const when = resolveWhen(details.when, entry.occurred_on);
+  // From propose@3: something to be done regularly, or stopped, is offered as a track.
+  const regular = regularIntention(item, commitment, details.when, rulebook);
+  // A day said with a habit ("every day starting tomorrow") is when it starts, if it is still ahead.
+  const startsOn = regular && !regular.stop && oneOffDay(details.when, regular) && when.date !== null && when.date > entry.occurred_on ? when.date : null;
 
-  if (commitment === "wish") return { reason: "a wish: counted toward a goal, not a task" };
+  if (commitment === "wish" && !regular) return { reason: "a wish: counted toward a goal, not a task" };
   const maxAge = param(rulebook, "max_entry_age_days", 14);
   if (daysBetween(entry.occurred_on, clock.today) > maxAge) return { reason: `the entry is more than ${maxAge} days old` };
   if (STRENGTHS.indexOf(details.strength || "normal") < STRENGTHS.indexOf(param(rulebook, "min_strength", "normal"))) return { reason: "said in passing" };
+  if (regular) return trackOffer(item, regular, title, when, startsOn, entry, clock, rulebook);
 
   const past = when.date !== null && when.date < clock.today;
   // From propose@2: a part of the day said for a task is kept in its notes, since a task has no time.
@@ -233,6 +245,89 @@ export function planFor(item: ExtractedItemRow, entry: Pick<EntryRow, "occurred_
   }
   // "I should", "I need to", "I keep meaning to", or a plan with no particular day.
   return task(when.date && !past ? when.date : null);
+}
+
+// --- from an intention to a track offer (propose@3) --------------------------------------
+
+const tracksOffered = (rulebook: Rulebook): boolean => param<boolean>(rulebook, "track_offers", false) === true;
+
+/** How often an intention is meant, when the rules offer it as a track: done regularly, or stopped. */
+function regularIntention(item: ExtractedItemRow, commitment: string, words: Partial<WhenWords> | undefined, rulebook: Rulebook): Recurrence | null {
+  if (!tracksOffered(rulebook)) return null;
+  if (!param<string[]>(rulebook, "track_commitments", ["plan", "need", "wish", "promise"]).includes(commitment)) return null;
+  const recurrence = item.details.recurrence as Recurrence | undefined;
+  if (!recurrence || typeof recurrence !== "object") return null;
+  // "Tomorrow I need to stop by the bank" is not a habit to stop: a one-off day cancels a stop.
+  if (recurrence.stop === true) return oneOffDay(words, recurrence) ? null : recurrence;
+  if (recurrence.pattern === "daily") return recurrence;
+  if (recurrence.pattern === "weekly_days" && Array.isArray(recurrence.days_of_week) && recurrence.days_of_week.length > 0) return recurrence;
+  if (recurrence.pattern === "times_per_week" && Number.isInteger(recurrence.times_per_week) && recurrence.times_per_week! >= 1 && recurrence.times_per_week! <= 7) return recurrence;
+  return null;
+}
+
+const WEEKDAY_WORDS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+/**
+ * Whether the date words name one particular day ("tomorrow", "on the 3rd",
+ * "next week", "tonight"). With a stop it makes a one-off ("Tomorrow I need to
+ * stop by the bank" is not a habit to stop); with a habit it is the day it
+ * starts, when that is ahead. A weekday is not a one-off when it is one of a
+ * weekly habit's own days ("every Monday"), unless it is "next Monday".
+ */
+function oneOffDay(words: Partial<WhenWords> | undefined, recurrence: Recurrence): boolean {
+  const day = String(words?.day ?? "").toLowerCase();
+  if (!day) return false;
+  const weekday = WEEKDAY_WORDS.indexOf(day) + 1;
+  const next = String(words?.week ?? "").toLowerCase() === "next";
+  if (weekday > 0 && !next && !recurrence.stop && recurrence.pattern === "weekly_days" && (recurrence.days_of_week ?? []).includes(weekday)) return false;
+  return resolveWhen(words, "2000-01-03").date !== null;
+}
+
+/** Words that say to stop, left off an action to name the thing stopped: "Stop scrolling" is "Scrolling". */
+const STOP_WORDS = /^(stop|quit|no more|cut out|give up|avoid|don't|do not|never again)\s+/i;
+/** Words that say how often, left off an action when the model gave no title of its own. */
+const OFTEN_WORDS = /\s*,?\s*(every (single )?(day|morning|evening|night|week)|each (day|morning|evening|night)|daily|nightly|\w+ times a week|twice a week|once a week|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays|weekdays|weekends)( and \w+)*)\b.*$/i;
+
+const EARLIEST_START = "2000-01-01";
+
+/**
+ * The offer to start a track: daily for every day, weekly for set days or a
+ * count a week, avoid for something to stop. It starts on a later day said
+ * with it ("starting tomorrow"), otherwise on the entry's day, and it
+ * is nudged at the time said, or at the hour of the part of the day said; an
+ * avoid track is never nudged.
+ */
+function trackOffer(
+  item: ExtractedItemRow,
+  recurrence: Recurrence,
+  action: string,
+  when: ReturnType<typeof resolveWhen>,
+  startsOn: ISODate | null,
+  entry: Pick<EntryRow, "occurred_on">,
+  clock: { today: ISODate },
+  rulebook: Rulebook,
+): Planned {
+  const kind = recurrence.stop ? "avoid" : recurrence.pattern === "daily" ? "daily" : "weekly";
+  const own = squish(String(recurrence.title ?? ""));
+  const fallback = kind === "avoid" ? action.replace(STOP_WORDS, "") : action.replace(OFTEN_WORDS, "");
+  // A track's title is at most 200 characters (the track rules); a longer one is cut at a word.
+  const whole = capitalise(own || fallback || action).replace(/[.!]+$/, "");
+  const title = whole.length <= 200 ? whole : whole.slice(0, 200).replace(/\s+\S*$/, "");
+  const hours = param<Record<string, string>>(rulebook, "part_of_day_times", { morning: "09:00", afternoon: "14:00", evening: "18:00" });
+  const nudge = kind === "avoid" ? null : (when.time ?? (when.part_of_day ? (hours[when.part_of_day] ?? null) : null));
+  // A start the track rules accept: from 2000 on, and not more than a year ahead.
+  const fits = (day: ISODate) => day >= EARLIEST_START && day <= addDays(clock.today, 366);
+  const startedOn = startsOn && fits(startsOn) ? startsOn : fits(entry.occurred_on) ? entry.occurred_on : clock.today;
+  const proposal: SuggestionProposal = {
+    title,
+    track_kind: kind,
+    days_of_week: kind === "weekly" && recurrence.pattern === "weekly_days" ? [...recurrence.days_of_week!].sort((a, b) => a - b) : null,
+    times_per_week: kind === "weekly" && recurrence.pattern === "times_per_week" ? recurrence.times_per_week : null,
+    nudge_time: nudge,
+    group_id: null,
+    started_on: startedOn,
+  };
+  return { item, kind: "track", title, proposal };
 }
 
 /**
@@ -313,15 +408,18 @@ async function goals(intentions: ExtractedItemRow[], entry: EntryRow, today: ISO
  * with what you decided within the last `duplicate_window_days`, with your open
  * tasks and planned schedule, and with what this run has already proposed.
  */
-async function duplicateOf(plan: Planned, proposedNow: Record<string, unknown>[], rulebook: Rulebook): Promise<string | null> {
+async function duplicateOf(plan: Planned, proposedNow: Record<string, unknown>[], rulebook: Rulebook, entryId: number): Promise<string | null> {
   const threshold = param(rulebook, "duplicate_similarity", 0.7);
   const alike = (title: string) => phraseSimilarity(plan.title, title) >= threshold;
+  if (plan.kind === "track") return trackDuplicateOf(plan, proposedNow, rulebook, entryId);
   const dayOf = (proposal: SuggestionProposal | Record<string, unknown>): string | null =>
     (proposal.date as string | null | undefined) ?? (typeof proposal.remind_at === "string" ? proposal.remind_at.slice(0, 10) : null) ?? null;
   const dated = plan.kind === "reminder" || plan.kind === "schedule_block";
   const sameDay = (other: Record<string, unknown>) => !dated || dayOf(other) === null || dayOf(other) === dayOf(plan.proposal);
 
   for (const other of proposedNow) {
+    // A track offer is not the same thing as a task, however alike (propose@3 makes them; earlier versions never do).
+    if (other.kind === "track") continue;
     if (alike(String(other.title)) && sameDay(other.proposal as Record<string, unknown>)) return "proposed from this entry";
   }
 
@@ -345,6 +443,46 @@ async function duplicateOf(plan: Planned, proposedNow: Record<string, unknown>[]
     const events = await db().selectFrom("events").select("title").where("date", "=", plan.proposal.date).where("status", "=", "planned").execute();
     if (events.some((event) => alike(event.title))) return "on the schedule";
   }
+  return null;
+}
+
+/**
+ * A track offer is not made when a track with a title alike is active or
+ * paused, or the same offer is waiting in the inbox or was accepted or
+ * dismissed within `duplicate_window_days`, or this run has made it already.
+ */
+async function trackDuplicateOf(plan: Planned, proposedNow: Record<string, unknown>[], rulebook: Rulebook, entryId: number): Promise<string | null> {
+  const threshold = param(rulebook, "duplicate_similarity", 0.7);
+  const alike = (title: unknown) => typeof title === "string" && phraseSimilarity(plan.title, title) >= threshold;
+  if (proposedNow.some((other) => other.kind === "track" && alike(other.title))) return "proposed from this entry";
+
+  // What you already accepted from this entry, whatever it became, is not offered again beside it:
+  // the same words, or a title alike (an entry read again under these rules).
+  const accepted = await db()
+    .selectFrom("suggestions")
+    .select(["title", "quote", "decision"])
+    .where("entry_id", "=", entryId)
+    .where("status", "=", "accepted")
+    .execute();
+  if (accepted.some((other) => (other.quote !== null && other.quote === plan.item.quote) || alike(other.title) || alike(other.decision?.title))) return "accepted from this entry";
+
+  // Offers waiting in the inbox (an archived entry's are not), or decided lately, by their title and
+  // by the title of the track an accepted one made.
+  const since = new Date(Date.now() - param(rulebook, "duplicate_window_days", 30) * 86_400_000);
+  const offers = await db()
+    .selectFrom("suggestions as s")
+    .leftJoin("tracks as t", "t.suggestion_id", "s.id")
+    .select(["s.title", "s.status", "s.decision", "t.title as track_title"])
+    .where("s.kind", "=", "track")
+    .where((eb) => eb.or([eb("s.status", "=", "pending"), eb.and([eb("s.status", "in", ["accepted", "dismissed"]), eb("s.decided_at", ">", since)])]))
+    .where(sql<boolean>`(s.entry_id IS NULL OR EXISTS (SELECT 1 FROM entries e WHERE e.id = s.entry_id AND e.archived_at IS NULL))`)
+    .execute();
+  const offer = offers.find((other) => alike(other.title) || alike(other.decision?.title) || alike(other.track_title));
+  if (offer) return offer.status === "pending" ? "waiting in the inbox" : `${offer.status} before`;
+
+  const tracks = await db().selectFrom("tracks").select(["title", "status"]).where("status", "in", ["active", "paused"]).execute();
+  const track = tracks.find((other) => alike(other.title));
+  if (track) return track.status === "active" ? "an active track" : "a paused track";
   return null;
 }
 

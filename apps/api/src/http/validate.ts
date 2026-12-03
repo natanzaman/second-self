@@ -32,6 +32,12 @@ const SENTENCES: Record<string, string> = {
   track_id: "That goal does not exist.",
   changes: "Those changes could not be understood.",
   options: "Choices are a list of answers.",
+  track_kind: "Choose every day, certain days or stop doing.",
+  days_of_week: "Days of the week are 1 (Monday) to 7 (Sunday), each once, at least one.",
+  times_per_week: "Times a week is a whole number from 1 to 7.",
+  nudge_time: "Write times like 09:30.",
+  group_id: "That group does not exist.",
+  started_on: "Write the start day like 2026-11-30.",
 };
 
 /** A day written right that does not exist (2026-02-31). */
@@ -46,6 +52,8 @@ export function parseBody<T>(schema: ZodType<T>, body: unknown): T {
   const issue = parsed.error.issues[0];
   const path = issue?.path ?? [];
   const field = [...path].reverse().find((segment): segment is string => typeof segment === "string" && segment in SENTENCES);
+  // A track's shape rule says exactly what is wrong; the shared contract wrote it for the owner.
+  if (issue?.code === "custom" && (issue.params as { shape?: boolean } | undefined)?.shape) throw invalid(issue.message);
   if (field && issue?.code === "custom" && NO_SUCH_DAY[field]) throw invalid(NO_SUCH_DAY[field]);
   throw invalid(field ? SENTENCES[field]! : "That request could not be understood.");
 }

@@ -10,6 +10,8 @@ import { useTheme } from "../theme";
 import { Button, Choices, Field, LinkText, Row } from "../ui/controls";
 import { DateInput, TimeInput } from "../ui/pickers";
 import { T } from "../ui/Text";
+import { Card } from "./tracks/parts";
+import { TrackOffer } from "./tracks/TrackOffer";
 
 /** What to say when something you tried did not reach the journal. */
 export function failureText(error: unknown): string {
@@ -77,8 +79,10 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
   const stands: SuggestionProposal = suggestion.status === "accepted" && suggestion.edited && suggestion.decision ? { ...suggestion.proposal, ...(suggestion.decision as SuggestionProposal) } : suggestion.proposal;
   const title = (suggestion.status === "accepted" && stands.title) || suggestion.title;
   const detail = proposalText(suggestion.kind, stands);
+  // A track offer waiting for you is a card of its own, with its controls always open.
+  const offer = suggestion.kind === "track" && pending;
 
-  return (
+  const block = (
     <View testID="suggestion" accessibilityLabel={`${SUGGESTION_NAMES[suggestion.kind]}: ${suggestion.title}`} style={{ gap: 10 }}>
       {!plain && !inPlan && (
         <Row style={{ columnGap: 10, rowGap: 0 }}>
@@ -99,7 +103,9 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
 
       {suggestion.quote && <Quote>{suggestion.quote}</Quote>}
 
-      {!editing && (
+      {offer && <TrackOffer suggestion={suggestion} busy={busy} onAccept={(changes) => void decide("accept", { changes } satisfies AcceptSuggestionRequest)} onDismiss={() => void decide("dismiss")} />}
+
+      {!editing && !offer && (
         <View>
           <T variant="lead" weight="medium" testID="suggestion-title">
             {title}
@@ -123,14 +129,14 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
         </Row>
       )}
 
-      {pending && !editing && !asksSomething && inPlan && (
+      {pending && !editing && !asksSomething && inPlan && !offer && (
         <Row>
           <LinkText variant="small" label="Edit" accessibilityLabel={`Edit: ${suggestion.title}`} onPress={() => setEditing(true)} />
           <LinkText variant="small" label="Dismiss" accessibilityLabel={`Dismiss: ${suggestion.title}`} onPress={() => void decide("dismiss")} />
         </Row>
       )}
 
-      {pending && !editing && !asksSomething && !inPlan && (
+      {pending && !editing && !asksSomething && !inPlan && !offer && (
         <Row>
           {incomplete ? (
             <Button label={suggestion.kind === "reminder" ? (passed ? "Pick a new time" : "Pick a time") : "Pick a day"} disabled={busy} onPress={() => setEditing(true)} />
@@ -147,6 +153,9 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
           <T variant="small" weight="semibold" color={suggestion.status === "accepted" ? colors.ok : colors.inkSoft} testID="suggestion-outcome">
             {outcomeText(suggestion)}
           </T>
+          {suggestion.kind === "track" && suggestion.status === "accepted" && suggestion.result?.track_id != null && (
+            <LinkText variant="small" label="Open the track" onPress={() => router.navigate(`/tracks/${suggestion.result!.track_id}`)} />
+          )}
           {suggestion.kind === "goal" && suggestion.status === "accepted" && suggestion.result?.core_memory_id != null && (
             <LinkText variant="small" label="Open the core memory" onPress={() => router.navigate(`/memories/${suggestion.result!.core_memory_id}`)} />
           )}
@@ -164,6 +173,7 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
       )}
     </View>
   );
+  return offer ? <Card>{block}</Card> : block;
 }
 
 const PART_CHOICES: { value: PartOfDay | "none"; label: string }[] = [

@@ -30,8 +30,22 @@ const WHEN_WITH_BEFORE = {
   required: [...WHEN.required, "before"],
 } as const;
 
-/** Pass 3: what each moment holds, with the date words in the shape given. */
-const extraction = <When extends object>(when: When) => ({
+/** From extract@3: how often an intention is meant to be done, or that it is something to stop. */
+const RECURRENCE = {
+  type: "object",
+  properties: {
+    pattern: { type: "string", enum: ["none", "daily", "weekly_days", "times_per_week"] },
+    weekdays: { type: "array", items: { type: "string", enum: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] } },
+    times_per_week: { type: "integer" },
+    stop: { type: "boolean" },
+    title: text,
+  },
+  required: ["pattern", "weekdays", "times_per_week", "stop", "title"],
+  additionalProperties: false,
+} as const;
+
+/** Pass 3: what each moment holds, with the date words in the shape given, and from extract@3 how often. */
+const extraction = <When extends object>(when: When, recurrence?: typeof RECURRENCE) => ({
   type: "object",
   properties: {
     extractions: {
@@ -70,8 +84,9 @@ const extraction = <When extends object>(when: When) => ({
                 tense: { type: "string", enum: ["", "past", "present", "future"] },
                 first_step: text,
                 when,
+                ...(recurrence ? { recurrence } : {}),
               },
-              required: ["kind", "text", "quote", "action", "commitment", "strength", "person", "tense", "first_step", "when"],
+              required: ["kind", "text", "quote", "action", "commitment", "strength", "person", "tense", "first_step", "when", ...(recurrence ? ["recurrence"] : [])],
               additionalProperties: false,
             },
           },
@@ -89,6 +104,8 @@ const extraction = <When extends object>(when: When) => ({
 export const EXTRACTION_SCHEMA = extraction(WHEN);
 /** Pass 3 from extract@2 on: the date words can also say "before". */
 export const EXTRACTION_SCHEMA_WITH_BEFORE = extraction(WHEN_WITH_BEFORE);
+/** Pass 3 from extract@3 on: as extract@2, and how often an intention is meant, or that it is a stop. */
+export const EXTRACTION_SCHEMA_WITH_RECURRENCE = extraction(WHEN_WITH_BEFORE, RECURRENCE);
 
 /** Pass 4: whether an unclear mention is someone or something already known. */
 export const RESOLUTION_SCHEMA = {
