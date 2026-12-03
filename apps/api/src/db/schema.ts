@@ -330,6 +330,7 @@ export interface TasksTable {
   done_moment_id: number | null;
   suggestion_id: number | null;
   core_memory_id: number | null;
+  track_id: Generated<number | null>;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -380,6 +381,53 @@ export interface VendorTranscriptsTable {
   updated_at: Generated<Date>;
 }
 
+/** numeric: read as a string by node-pg, written as a number. */
+type Numeric = ColumnType<string | null, number | null | undefined, number | null>;
+
+export interface TrackGroupsTable {
+  id: Generated<number>;
+  name: string;
+  position: Generated<number>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface TracksTable {
+  id: Generated<number>;
+  kind: string;
+  title: string;
+  group_id: number | null;
+  notes: string | null;
+  started_on: DateString;
+  status: Generated<string>;
+  nudge_time: string | null;
+  target_per_day: Numeric;
+  unit: string | null;
+  days_of_week: ColumnType<number[] | null, number[] | null | undefined, number[] | null>;
+  times_per_week: number | null;
+  target_date: ColumnType<string | null, string | null | undefined, string | null>;
+  target_value: Numeric;
+  suggestion_id: number | null;
+  core_memory_id: number | null;
+  /** The status a goal track had when undoing its goal archived it; accepting again restores it. */
+  status_before_undo: Generated<string | null>;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface TrackDaysTable {
+  id: Generated<number>;
+  track_id: number;
+  day: DateString;
+  state: string | null;
+  amount: Numeric;
+  note: string | null;
+  source: Generated<string>;
+  moment_id: number | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
 export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
@@ -403,6 +451,9 @@ export interface Database {
   events: EventsTable;
   reminders: RemindersTable;
   vendor_transcripts: VendorTranscriptsTable;
+  track_groups: TrackGroupsTable;
+  tracks: TracksTable;
+  track_days: TrackDaysTable;
 }
 
 export type User = Selectable<UsersTable>;
@@ -423,3 +474,6 @@ export type SuggestionRow = Selectable<SuggestionsTable>;
 export type TaskRow = Selectable<TasksTable>;
 export type EventRow = Selectable<EventsTable>;
 export type ReminderRow = Selectable<RemindersTable>;
+export type TrackGroupRow = Selectable<TrackGroupsTable>;
+export type TrackRow = Selectable<TracksTable>;
+export type TrackDayRow = Selectable<TrackDaysTable>;

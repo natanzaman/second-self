@@ -353,7 +353,7 @@ until it is accepted. Routes and shapes are in `packages/shared/src/phase2.ts`.
   set. Every decision stays on the suggestion beside its `rule_version`.
 - **Reopen** is undo: back to pending, and what accepting made is put aside,
   not deleted (an open task dropped, a planned item skipped, a live reminder
-  cancelled, a goal archived). An answer cannot be reopened (`409 not_reversible`).
+  cancelled, a goal and its goal track archived). An answer cannot be reopened (`409 not_reversible`).
 - Deciding something already decided is `409 already_decided`. A request that
   cannot be carried out is `422 invalid` with a sentence the owner can read.
 
@@ -375,6 +375,57 @@ automatic; the memory core that builds them itself is phase 3.
   level change is a `level_changes` row.
 - A goal accepted in the inbox is made the same way. Reopening it archives the
   memory; accepting it again brings the same one back.
+
+## Tracks
+
+Things the owner keeps track of over time. Routes and shapes are in
+`packages/shared/src/tracks.ts`; the stats are in `src/domain/tracks.ts`. Days
+are days in the owner's time zone and weeks start on Monday. Every count is
+worked out on read from the marked days (`track_days`, one row per marked day).
+
+- Shapes: `daily` (kept when marked; with `target_per_day` + `unit`, kept once
+  the day's amount reaches the target), `avoid` (every day from `started_on` is
+  kept unless marked slipped), `weekly` (`days_of_week`, ISO 1 Monday .. 7
+  Sunday, or `times_per_week` 1 to 7, exactly one; a daily count as for daily),
+  `goal` (optional `target_date`, `target_value` + `unit`, and steps: ordinary
+  tasks with `tasks.track_id`). The shape rules are one function in the shared
+  package, checked again by the database (`tracks_shape`, `tracks_unit`).
+- `GET /api/tracks?status` (default active and paused; one status or `all`)
+  gives groups and tracks with stats. `POST /api/tracks` makes one, starting
+  today unless `started_on` says otherwise. `GET /api/tracks/:id?from&to` adds
+  the marked days in the range (default the last 35) and a goal's steps.
+  `PATCH /api/tracks/:id` changes the title, notes, group, `nudge_time` (kept
+  only; nothing sends it yet), the start day, the shape's fields and the
+  status; the kind stays. There is no delete: archive with `status: "archived"`.
+- `PUT /api/tracks/:id/days/:day` with `{ state, amount?, note? }` marks a day:
+  avoid takes `slipped`, daily and weekly `kept` (a counted track an amount, or
+  `kept` alone for the full target), a goal an amount. What is not sent stays
+  as it was, so a note alone keeps the mark (and can stand on its own); an
+  explicit `state: null` clears the mark, and the day's row goes once mark,
+  amount and note are all empty. A day after today or before the start is refused.
+- The start (`started_on`) is from 2000-01-01 on and at most 366 days after
+  today; `PATCH` may move it, but not past a marked day. Turning the daily
+  count on converts kept days to the target's amount; turning it off makes
+  days that reached the old target kept and keeps other amounts as partials.
+  Marks made here have source `you`; `entry` and `moment_id` are for later.
+- `POST /api/tracks/:id/steps` adds a step to a goal; done and edits go through
+  `/api/tasks`, which also take a `track_id` (a goal track's only).
+- Groups are labels: `GET`/`POST /api/track-groups`, `PATCH` and `DELETE
+  /api/track-groups/:id`. Deleting one ungroups its tracks.
+- Stats: daily has the current streak (today unmarked never breaks it), best
+  streak, kept in the last 30 days and the last 14 days; avoid has the current
+  run, days since the last slip, best run and slips in the last 30; weekly has
+  this week's count against the plan, whether today is planned, and a streak in
+  planned days or in whole weeks that reached the count (the week in progress
+  never breaks it); goal has steps done of steps that count (dropped ones do
+  not), the next open step, the value total and days left. A track that is not
+  active is never `due_today`.
+- Accepting a goal in the inbox also makes a goal track (started on the
+  entry's day) linked to the suggestion and the core memory, and its first step
+  is a task on it. Reopening archives the track (remembering its status) and
+  drops the first step; steps the owner added stay open on the track, since
+  they are the owner's tasks. Accepting again brings the same track back with
+  the status it had; one the owner archived before the undo stays archived.
 
 Entities (people, places, projects, interests) are written by the pipeline and
 read here. Their counts and dates are always worked out from live mentions:
@@ -430,7 +481,8 @@ holds one database connection until the download ends.
   entry's small record with `folder` and `details`, the path of its
   `entry.json`), `rulebooks`, and every row of `entities` (without the
   embedding), `mentions`, `extracted_items`, `links`, `suggestions`, `tasks`,
-  `events`, `reminders`, `core_memories`, `evidence` and `level_changes`.
+  `events`, `reminders`, `core_memories`, `evidence`, `level_changes`,
+  `track_groups`, `tracks` and `track_days`.
 
 ## Production on Render
 

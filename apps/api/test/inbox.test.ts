@@ -172,7 +172,7 @@ describe("the inbox", () => {
 
     expect(accepted.json.task).toMatchObject({ title: "Find a beginners' course", status: "open", suggestion_id: row.id });
     expect((await reloadTask(accepted.json.task.id)).core_memory_id).toBe(memory.id);
-    expect(accepted.json.suggestion.result).toEqual({ task_id: accepted.json.task.id, core_memory_id: memory.id });
+    expect(accepted.json.suggestion.result).toEqual({ task_id: accepted.json.task.id, core_memory_id: memory.id, track_id: accepted.json.track.id });
 
     // Undone: the goal is archived and its first step dropped. Neither is deleted.
     const reopened = await api.post(`/api/suggestions/${row.id}/reopen`);

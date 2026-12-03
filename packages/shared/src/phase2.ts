@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isoDate } from "./dates";
 import type { EntryKind, ISODate, ISODateTime } from "./domain";
+import type { Track } from "./tracks";
 
 // Phase 2: basic extraction and actions.
 //
@@ -169,8 +170,8 @@ export interface Suggestion {
   edited: boolean;
   /** Your changes, or your answer to a question. */
   decision: Record<string, unknown> | null;
-  /** What accepting it made. */
-  result: { task_id?: number; event_id?: number; reminder_id?: number; core_memory_id?: number } | null;
+  /** What accepting it made. A goal makes a core memory and a goal track; its first step is a task on that track. */
+  result: { task_id?: number; event_id?: number; reminder_id?: number; core_memory_id?: number; track_id?: number } | null;
   created_at: ISODateTime;
   decided_at: ISODateTime | null;
 }
@@ -203,6 +204,8 @@ export interface SuggestionDecision {
   task?: Task;
   event?: ScheduleItem;
   reminder?: Reminder;
+  /** The goal track an accepted goal made (or brought back). */
+  track?: Track;
 }
 
 // --- tasks, schedule, reminders ------------------------------------------------
@@ -226,6 +229,8 @@ export interface Task {
   /** The suggestion it came from, with the words that triggered it. Null when you made it yourself. */
   suggestion_id: number | null;
   quote: string | null;
+  /** The goal track this task is a step of. */
+  track_id: number | null;
   created_at: ISODateTime;
 }
 
@@ -235,6 +240,8 @@ export const createTaskRequest = z.object({
   title: z.string().min(1),
   notes: z.string().nullable().optional(),
   due_on: isoDate.nullable().optional(),
+  /** Make it a step of a goal track. Only a goal track's id. */
+  track_id: z.number().int().positive().nullable().optional(),
 });
 export type CreateTaskRequest = z.input<typeof createTaskRequest>;
 
@@ -244,6 +251,8 @@ export const updateTaskRequest = z.object({
   notes: z.string().nullable().optional(),
   due_on: isoDate.nullable().optional(),
   status: z.enum(TASK_STATUSES).optional(),
+  /** Move it onto a goal track, or off one with null. */
+  track_id: z.number().int().positive().nullable().optional(),
 });
 export type UpdateTaskRequest = z.input<typeof updateTaskRequest>;
 
