@@ -42,6 +42,7 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | `SECRET_KEY_BASE` | Signs CSRF tokens, upload ids and local media links. Required in production. Keep it stable. |
 | `ENCRYPTION_KEY` | Encrypts the second-factor secret. Defaults to `SECRET_KEY_BASE`, so changing either locks the owner out. |
 | `SETUP_TOKEN` | Must be given to create the account. Always required in production. |
+| `TRUSTED_PROXY_HOPS` | How many proxies forward requests to the server, each appending to `X-Forwarded-For`; the caller's address is read that many entries from the right. Default 3 in production (Render, see [Production on Render](#production-on-render)), 0 elsewhere (no proxy; forwarded headers ignored). 0 to 10. Behind a proxy that terminates TLS it must be at least 1, or every request looks like plain HTTP. |
 | `FORCE_SSL=false` | Only for trying a production build on localhost: drops the HTTPS redirect, HSTS and the cookies' Secure flag. |
 | `PUBLIC_URL` | The address clients reach this server at, when it cannot be read off the request. |
 | `CORS_ORIGINS` | Comma-separated origins allowed to call the API with credentials (the Expo web dev server). |
@@ -399,14 +400,35 @@ extension", create it once by hand. The database accepts no outside connections
 3. Remove the address again, so the list is empty, then redeploy.
 
 **Behind Render's proxy.** Render terminates TLS and forwards plain HTTP with
-`X-Forwarded-Proto`. In production Fastify trusts the forwarded scheme and host
-(`trustProxy`), so `https` requests are recognised, plain ones are redirected,
-and cookies are `Secure`. `FORCE_SSL` must stay unset there. The client's
-address is then read from `X-Forwarded-For`, which a client can fill in itself,
-so sign-in and setup are limited both per address (8 and 10 tries in 5 minutes)
-and across all addresses together (20 and 30 in 15 minutes,
-`src/auth/throttle.ts`). A flood of guesses keeps the owner out while it lasts,
-and no longer than 15 minutes after it stops.
+`X-Forwarded-Proto`. Fastify trusts the forwarded scheme and host from the
+proxies (`trustProxy` in `src/http/app.ts`), so `https` requests are
+recognised, plain ones are redirected, and cookies are `Secure`. `FORCE_SSL`
+must stay unset there.
+
+The caller's address comes from `X-Forwarded-For`, counted from the right:
+each proxy appends the address it saw, and the entries a caller writes itself
+stay to the left of them, so they are never taken. `TRUSTED_PROXY_HOPS` says how
+many proxies there are (the one that connects to the server counting as the
+first); default 3 in production and 0 elsewhere (no proxy: the header is
+ignored). Every web service's traffic goes through Cloudflare and then Render's
+load balancers ([Render on DDoS](https://render.com/articles/how-render-handles-ddos-attacks));
+Render does not publish how many, and 3 is what others have measured on Render
+([community thread](https://community.render.com/t/what-number-of-proxies-sit-in-front-of-an-express-app-deployed-on-render/35981)).
+**Not yet checked on this service.** If it is wrong: too high, and a caller who
+writes `X-Forwarded-For` can choose its own address (the limit on failures from
+everywhere still holds); too low, and everyone shares a proxy's address, so the
+per-address limit becomes one limit for everyone and others' guessing can hold
+the owner off for five minutes at a time. Too high is the safer mistake.
+
+Sign-in is limited in two ways (`src/auth/throttle.ts`): 8 attempts in 5
+minutes per address, right or wrong; and, from everywhere together, once 30
+sign-ins have failed in 15 minutes, every failure gets the same `429 guarded`
+reply (the password alone is never confirmed then), while the right password
+and code together still sign in. The app asks for both at once when it sees
+`guarded`. So no one else's guessing keeps the owner out. Changing the password
+and making new recovery codes count the same way. Setup keeps 10 per address in
+5 minutes and 30 from everywhere in 15. The counters live in the process, keep
+at most 10,000 addresses each, and forget an address once its window passes.
 
 **The container** keeps the repository's layout under `/app` (`apiRoot()` finds
 `migrations/`, `rulebooks/` and `config/` next to `apps/api/dist`) and has

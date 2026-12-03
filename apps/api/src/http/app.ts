@@ -24,8 +24,14 @@ export async function buildApp(options: { logStream?: NodeJS.WritableStream } = 
       ? false
       : { level: process.env.LOG_LEVEL || "info" };
   const app = Fastify({
-    // Behind a TLS-terminating proxy in production: believe its forwarded scheme and host.
-    trustProxy: settings.env === "production",
+    // Behind a TLS-terminating proxy: believe its forwarded scheme and host, and
+    // take the caller's address from X-Forwarded-For by counting hops from the
+    // right. Each proxy appends the address it saw, so the entries the caller
+    // wrote are always further left than any proxy's, and are never taken.
+    // (A bare number is refused by Fastify 5, which wants the proxy's own address
+    // checked too; Render's proxies have no published addresses, and the service
+    // can be reached only through them.)
+    trustProxy: settings.trustedProxyHops > 0 ? (_address: string, hop: number) => hop < settings.trustedProxyHops : false,
     logger,
     // Fastify's own request log prints the full URL. Ours (below) does not.
     logController: new LogController({ disableRequestLogging: true }),

@@ -16,7 +16,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Session } from "../../db/schema";
 import QRCode from "qrcode";
 import { endOtherSessions, endSession, listSessions } from "../../auth/sessions";
-import { allowSetup, allowSignIn } from "../../auth/throttle";
+import { allowSetup, allowSignIn, recordSignInFailure, signInGuarded } from "../../auth/throttle";
 import {
   authenticate,
   checkPassword,
@@ -42,6 +42,8 @@ import { SETUP_COOKIE, sessionState, setSetupCookie, signIn, signOut } from "../
 
 const slowDown = () => new HttpError(429, "slow_down", "Too many attempts. Wait a few minutes.");
 const wrongCredentials = () => new HttpError(401, "invalid_credentials", "That email, password or code is not right.");
+const guardedReply = () =>
+  new HttpError(429, "guarded", "There have been many wrong sign-in attempts lately. Enter your password and the code from your authenticator app together.");
 
 export function accountRoutes(app: FastifyInstance): void {
   // Tells the client where it stands and hands it the CSRF token.
@@ -52,17 +54,25 @@ export function accountRoutes(app: FastifyInstance): void {
   app.post("/api/session", { config: { public: true, account: true } }, async (request, reply) => {
     if (!allowSignIn(request.ip)) throw slowDown();
 
+    // Every failure counts against the limit for everywhere together; while
+    // that limit is met, every failure gets the same reply (src/auth/throttle.ts).
+    const guarded = signInGuarded();
+    const fail = (error: HttpError) => {
+      recordSignInFailure();
+      return guarded ? guardedReply() : error;
+    };
+
     const parsed = signInRequest.safeParse(request.body ?? {});
-    if (!parsed.success) throw wrongCredentials();
+    if (!parsed.success) throw fail(wrongCredentials());
     const body = parsed.data;
 
     const user = await findUserByEmail(body.email);
-    if (!user || !secondFactorConfirmed(user) || !(await authenticate(user, body.password))) throw wrongCredentials();
+    if (!user || !secondFactorConfirmed(user) || !(await authenticate(user, body.password))) throw fail(wrongCredentials());
 
     const code = body.otp ?? "";
     const recovery = body.recovery_code ?? "";
-    if (!code.trim() && !recovery.trim()) throw new HttpError(401, "otp_required", "Enter the code from your authenticator app.");
-    if (!((code.trim() && (await verifyOtp(user, code))) || (recovery.trim() && (await consumeRecoveryCode(user, recovery))))) throw wrongCredentials();
+    if (!code.trim() && !recovery.trim()) throw fail(new HttpError(401, "otp_required", "Enter the code from your authenticator app."));
+    if (!((code.trim() && (await verifyOtp(user, code))) || (recovery.trim() && (await consumeRecoveryCode(user, recovery))))) throw fail(wrongCredentials());
 
     const token = await signIn(request, reply, (await findUser(user.id)) ?? user, body.session);
     return sessionState(request, reply, token);
@@ -204,7 +214,10 @@ export function accountSecurityRoutes(app: FastifyInstance): void {
     const recovery = body.recovery_code?.trim() ?? "";
     const passwordRight = await authenticate(user, body.current_password);
     const secondFactorRight = passwordRight && ((code !== "" && (await verifyOtp(user, code))) || (recovery !== "" && (await consumeRecoveryCode(user, recovery))));
-    if (!secondFactorRight) throw wrongCredentials();
+    if (!secondFactorRight) {
+      recordSignInFailure();
+      throw wrongCredentials();
+    }
 
     await setPassword(user, body.new_password);
     return { sessions_ended: await endOtherSessions(user.id, request.auth.session!.id) };
@@ -214,7 +227,10 @@ export function accountSecurityRoutes(app: FastifyInstance): void {
     const parsed = newRecoveryCodesRequest.safeParse(request.body ?? {});
     if (!allowSignIn(request.ip)) throw slowDown();
     const user = request.auth.user!;
-    if (!parsed.success || !(await verifyOtp(user, parsed.data.otp))) throw wrongCredentials();
+    if (!parsed.success || !(await verifyOtp(user, parsed.data.otp))) {
+      recordSignInFailure();
+      throw wrongCredentials();
+    }
     return { recovery_codes: await generateRecoveryCodes(user) };
   });
 }

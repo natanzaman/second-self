@@ -17,7 +17,12 @@ const sessionKind = z.enum(["cookie", "token"]).default("cookie");
 /** GET /api/session -> SessionState */
 /** DELETE /api/session -> SessionState */
 
-/** POST /api/session -> SessionState. 401 `otp_required` when the password is right and no code was sent. */
+/**
+ * POST /api/session -> SessionState. 401 `otp_required` when the password is
+ * right and no code was sent. 429 `slow_down` after too many attempts from one
+ * address. 429 `guarded` for every failure while many have failed from
+ * everywhere: send the password and the code together then.
+ */
 export const signInRequest = z.object({
   email: z.string(),
   password: z.string(),

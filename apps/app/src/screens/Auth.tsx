@@ -80,6 +80,12 @@ export function SignIn() {
     } catch (error) {
       if (error instanceof ApiError && error.code === "otp_required") {
         setStep("code");
+      } else if (error instanceof ApiError && error.code === "guarded") {
+        // After many wrong attempts from anywhere, the journal no longer says
+        // whether a password alone was right: it wants both at once.
+        setProblem(error.message);
+        if (step === "password") setStep("code");
+        else setCode("");
       } else {
         setProblem(describe(error));
         if (step !== "password") setCode("");
