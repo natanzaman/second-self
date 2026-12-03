@@ -3,6 +3,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Platform, Switch, View } from "react-native";
 import { api, signOut } from "../lib/api";
+import { backupLine } from "../lib/backup";
 import { duration } from "../lib/dates";
 import { syncLocalReminders } from "../lib/localReminders";
 import { disablePush, enablePush, exportEverything, pushAvailable, pushEnabled, pushLabel } from "../lib/thisDevice";
@@ -157,6 +158,7 @@ export function Settings() {
             {status.counts.failed > 0 && <Fact name="Need another try" value={String(status.counts.failed)} />}
             {status.counts.archived > 0 && <Fact name="Archived" value={String(status.counts.archived)} />}
             <Fact name="Files kept in" value={status.storage === "local" ? "This server's disk" : "Object storage"} />
+            {backupLine(status.backup) && <Fact name="Backups" value={backupLine(status.backup)!} />}
           </Facts>
         ) : (
           <T soft>{session.offline ? "No connection." : ""}</T>
