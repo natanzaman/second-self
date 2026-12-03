@@ -24,6 +24,8 @@ npm run migrate        # apply migrations/, then sync the rulebooks
 npm run rulebooks:sync # mirror rulebooks/ into the database
 npm run pipeline:rerun -- --passes segment,connect --from 2026-11-01 --to 2026-11-30 --segment-version 2
 npm run speech:compare -- --file walk.m4a [--providers assemblyai,deepgram,openai] [--reference walk.txt]
+npm run backup:now     # one backup run straight away (see Backups)
+npm run backup:restore -- --identity <file> --to-database <url> --to-storage <folder>
 ```
 
 In development and test the server migrates on boot. In production it does not:
@@ -64,6 +66,11 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | `REMINDER_NUDGE_MINUTES`, `REMINDER_MAX_NUDGES` | The server's defaults for how long an unanswered reminder waits before nudging again (default 60), and how many notifications in a row go unanswered before it becomes a check-in (default 3). The owner's own settings, made in the app, take their place when set. Each must be a whole number in the range the app offers (5 to 1440 minutes, 1 to 10 notifications), or the server refuses to start. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push. Make a key pair once with `npx web-push generate-vapid-keys`. The subject is a `mailto:` or `https:` address the push service can contact; it defaults to `PUBLIC_URL`. |
 | `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID` | iPhone push. The key is the contents of the `.p8` file from the Apple developer account (line breaks may be written as `\n`); the bundle id is the app's. |
+| `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_AGE_RECIPIENT` | Nightly encrypted backups to an S3-compatible bucket (see [Backups](#backups)). All five, or none: backups are off with none, and the server refuses to start with only some. |
+| `BACKUP_S3_REGION`, `BACKUP_S3_FORCE_PATH_STYLE` | The bucket's region (default `auto`, what R2 takes) and path-style addressing (`true`; off by default). |
+| `BACKUP_CRON` | When the backup runs, as five-field cron in UTC. Default `17 3 * * *` (03:17 UTC). |
+| `BACKUP_KEEP_DAYS` | Database dumps older than this are deleted from the bucket. Default 30, 1 to 3650. Files are never deleted. |
+| `BACKUP_PG_DUMP` | The `pg_dump` to run. Default `pg_dump` on the `PATH`; the Docker image sets PostgreSQL 17's. |
 | `APNS_ENVIRONMENT` | `production` (default: TestFlight and App Store builds) or `development` (a development build). `APNS_HOST` overrides the address outright. |
 
 With a bucket, clients upload to it directly, so it needs a CORS rule allowing
@@ -163,6 +170,10 @@ landed short) a day after its upload link expired, and a local `.part` file
 untouched for a day. An upload whose bytes fully landed is never removed, even
 with no entry yet: the phone's offline outbox may make the entry days later. A file
 that cannot be checked (anything but "not there") is left for the next round.
+
+Every night, when backups are set up, the `backup.nightly` job backs up the
+database and every new file (see [Backups](#backups)). It may run for twelve
+hours before pg-boss hands it to a retry, since the first run uploads every file.
 
 ## The passes
 
@@ -432,6 +443,98 @@ holds one database connection until the download ends.
   embedding), `mentions`, `extracted_items`, `links`, `suggestions`, `tasks`,
   `events`, `reminders`, `core_memories`, `evidence` and `level_changes`.
 
+## Backups
+
+Every night (`BACKUP_CRON`, default 03:17 UTC) the `backup.nightly` job copies
+the journal to a bucket the owner controls: any S3-compatible store; the owner
+uses Cloudflare R2. Everything is encrypted on the server with
+[age](https://age-encryption.org) to the owner's **public** key before it
+leaves, so the server can make backups but never read them, and neither can
+the bucket's owner. Only the identity file on the owner's Mac opens them.
+
+What goes to the bucket:
+
+- `db/<time>.dump.age`: a full `pg_dump` of the database in its custom format
+  (compressed; `pg_restore` can bring back all of it or single tables). Every
+  table: entries, inputs and their text, every transcript version, moments,
+  people, tasks, reminders, core memories, pipeline runs, the account (its
+  password hash and encrypted second-factor secret), and the job queue. Dumps
+  older than `BACKUP_KEEP_DAYS` (30) are deleted after each successful run.
+- `files/<key>.age`: every stored original file (recordings, photographed
+  pages, film, audio tracks), each uploaded once. Files never change, so a file
+  already in the bucket is done for good (`backup_files` remembers it, and is
+  written only once the object is whole). Files are never deleted from the
+  bucket. A file whose upload has not fully landed waits for a later night.
+
+Not backed up: the server's settings and keys (they live in Render's
+dashboard; keep `SECRET_KEY_BASE` in the password manager, since a restored
+journal needs it for the second factor), and anything in the app's offline
+outbox on a phone that has not been sent yet.
+
+How it works: the dump and each file are streamed through age into the bucket
+with the AWS SDK's multipart uploader, one 8 MB part at a time, so nothing is
+held in memory or written to disk (a 1 GB file went through with the heap
+capped at 96 MB). A run that fails (the bucket refuses, `pg_dump` fails) is
+recorded with a plain reason, removes a dump it did not finish, and is
+retried by the job queue; files already uploaded stay recorded, so the retry
+carries on from there. Each run is in `backup_runs`; Settings shows the last
+one ("Last backup: Dec 2, 3:17 AM", or that it failed), and warns when none
+has worked for over 48 hours. The `pg_dump` must be at least as new as the
+database server: the Docker image installs PostgreSQL 17's client from
+PostgreSQL's own apt repository.
+
+**Setting it up on R2** (Cloudflare's dashboard changes; these steps follow
+its R2 docs as of December 2026, so check the names there):
+
+1. In the Cloudflare dashboard, R2 object storage: Create bucket, e.g.
+   `second-self-backups`. Leave public access off.
+2. R2 > Overview > API Tokens (Manage): create an API token with the
+   **Object Read & Write** permission, applied to **that bucket only**. Copy
+   the Access Key ID and Secret Access Key (the secret is shown once) and the
+   S3 endpoint, `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, shown with the
+   token and on the R2 overview page.
+3. On the Mac: `brew install age`, then
+   `age-keygen -o ~/second-self-backup-identity.txt`. It prints the public key
+   (`age1...`). The file is the private identity: keep it off the server, put a
+   copy in the password manager (and one offline), because without it no
+   backup can ever be opened.
+4. In Render, the service's Environment tab, add by hand:
+   `BACKUP_S3_ENDPOINT` (the endpoint), `BACKUP_S3_BUCKET`,
+   `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, and
+   `BACKUP_AGE_RECIPIENT` (the `age1...` public key). Never the identity file.
+   Leave `BACKUP_S3_REGION` blank (`auto`). Save, and redeploy.
+5. To check at once instead of waiting for the night: the service's Shell,
+   `node apps/api/dist/backup-now.js`. Settings then shows the time.
+
+**Cost.** R2's free tier covers 10 GB-month of storage and a million writes
+a month; past that, $0.015 per GB-month, and reading it back (egress) is free.
+The journal's 10 GB disk plus 30 nightly dumps fits in or near the free tier
+while the journal is small; each new night adds only new files and one dump.
+
+**Restoring.** On the Mac, with PostgreSQL (with pgvector) whose `pg_restore`
+is version 17 or newer, and the repository checked out:
+
+```sh
+export BACKUP_S3_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+export BACKUP_S3_BUCKET=second-self-backups
+export BACKUP_S3_ACCESS_KEY_ID=...        # type them in; never in a file in the repository
+export BACKUP_S3_SECRET_ACCESS_KEY=...
+createdb second_self_restored             # a new, empty database
+npm run backup:restore -- --identity ~/second-self-backup-identity.txt \
+  --to-database postgres:///second_self_restored --to-storage ~/second-self-restored-storage
+```
+
+It takes the newest dump (or `--dump db/<time>.dump.age`), restores it into the
+database, which must be empty (it refuses any other, so it can never write over
+a journal), then writes every file into the storage folder in the layout
+`STORAGE_ROOT` expects. Files already there are left alone, so it can be run
+again into the same folder. `--pg-restore <path>` picks a `pg_restore` (e.g.
+Homebrew's `/opt/homebrew/opt/postgresql@17/bin/pg_restore`). Then point a
+server at both (`DATABASE_URL`, `STORAGE_ROOT`) with the same
+`SECRET_KEY_BASE` as before. To bring it back to Render: create a new database
+there and restore into it from a machine that can reach it, or `pg_restore` the
+decrypted dump by hand.
+
 ## Production on Render
 
 `render.yaml` at the repository root is a Render Blueprint for the whole app:
@@ -569,8 +672,9 @@ has to be sent again (not yet tried on Render).
   (Recovery > Create export) are kept 7 days; download them to keep longer.
 - Disk: Render snapshots it once every 24 hours and keeps each snapshot 7 days.
   Restoring a snapshot replaces the whole disk.
-- Neither is a copy outside Render. The app's own export (`GET /api/export`)
-  is the owner's copy; take one regularly.
+- Neither is a copy outside Render. The nightly [backups](#backups) to the
+  owner's own bucket are, once set up; the app's export (`GET /api/export`) is
+  another.
 
 **Logs.** The server logs only the method, route pattern, status and time of a
 request, never its URL, body or any journal text. On a Pro workspace Render
