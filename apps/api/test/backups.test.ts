@@ -223,6 +223,37 @@ describe("a backup run", () => {
     expect(standIn.writes("files/")).toEqual([]);
   });
 
+  test("the same bucket name at another endpoint gets every file again", async () => {
+    turnOn();
+    const key = await storedFile("one");
+    await runBackup();
+    const elsewhere = new S3StandIn(standIn.bucket);
+    await elsewhere.start();
+    try {
+      turnOn({ BACKUP_S3_ENDPOINT: elsewhere.endpoint });
+      expect(await runBackup()).toMatchObject({ files_added: 1 });
+      expect(elsewhere.keys("files/")).toEqual([`files/${key}.age`]);
+      const manifest = await db().selectFrom("backup_files").select(["endpoint", "bucket", "plain_size", "encrypted_size"]).orderBy("endpoint").execute();
+      expect(manifest.map((row) => row.endpoint).sort()).toEqual([standIn.endpoint, elsewhere.endpoint].sort());
+      expect(manifest.every((row) => Number(row.plain_size) === 3 && Number(row.encrypted_size) > 3)).toBe(true);
+    } finally {
+      await elsewhere.stop();
+    }
+  });
+
+  test("a file whose object went missing from the bucket is uploaded again", async () => {
+    turnOn();
+    const kept = await storedFile("kept");
+    const lost = await storedFile("lost");
+    await runBackup();
+    standIn.objects.delete(`files/${lost}.age`);
+    standIn.log = [];
+    expect(await runBackup()).toMatchObject({ status: "succeeded", files_added: 1 });
+    expect(standIn.writes("files/")).toEqual([`files/${lost}.age`]);
+    expect(standIn.keys("files/")).toEqual([`files/${kept}.age`, `files/${lost}.age`].sort());
+    expect((await decrypted(`files/${lost}.age`)).toString()).toBe("lost");
+  });
+
   test("a different bucket gets every file again", async () => {
     turnOn();
     await storedFile("one");

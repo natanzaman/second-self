@@ -168,6 +168,7 @@ async function uploadFiles(
   progress: { bytes: number; files_added: number },
   signal: AbortSignal,
 ): Promise<void> {
+  await forgetMissingObjects(bucket);
   let after = 0;
   for (;;) {
     const rows = await db()
@@ -175,7 +176,15 @@ async function uploadFiles(
       .select(["id", "key", "byte_size"])
       .where("id", ">", after)
       .where(({ not, exists, selectFrom }) =>
-        not(exists(selectFrom("backup_files").select("file_key").whereRef("backup_files.file_key", "=", "files.key").where("backup_files.bucket", "=", bucket.name))),
+        not(
+          exists(
+            selectFrom("backup_files")
+              .select("file_key")
+              .whereRef("backup_files.file_key", "=", "files.key")
+              .where("backup_files.endpoint", "=", bucket.endpoint)
+              .where("backup_files.bucket", "=", bucket.name),
+          ),
+        ),
       )
       .orderBy("id")
       .limit(PAGE)
@@ -191,8 +200,8 @@ async function uploadFiles(
       const written = await bucket.upload(objectKey, await encryptStream(await openFile(row.key), settings.recipient));
       await db()
         .insertInto("backup_files")
-        .values({ bucket: bucket.name, file_key: row.key, object_key: objectKey, byte_size: written, run_id: runId })
-        .onConflict((conflict) => conflict.columns(["bucket", "file_key"]).doNothing())
+        .values({ endpoint: bucket.endpoint, bucket: bucket.name, file_key: row.key, object_key: objectKey, plain_size: Number(row.byte_size), encrypted_size: written, run_id: runId })
+        .onConflict((conflict) => conflict.columns(["endpoint", "bucket", "file_key"]).doNothing())
         .execute();
       progress.files_added += 1;
       progress.bytes += written;
@@ -200,6 +209,35 @@ async function uploadFiles(
     }
     await db().updateTable("backup_runs").set(progress).where("id", "=", runId).execute();
   }
+}
+
+/**
+ * The manifest says what was uploaded, not what is still there: an object
+ * deleted from the bucket (by hand, by a lifecycle rule) would otherwise never
+ * go again. So each run lists files/ and forgets the rows whose object is gone.
+ */
+async function forgetMissingObjects(bucket: BackupBucket): Promise<void> {
+  const present = new Set((await bucket.list("files/")).map((object) => object.key));
+  let after = "";
+  let forgotten = 0;
+  for (;;) {
+    const rows = await db()
+      .selectFrom("backup_files")
+      .select(["file_key", "object_key"])
+      .where("endpoint", "=", bucket.endpoint)
+      .where("bucket", "=", bucket.name)
+      .where("file_key", ">", after)
+      .orderBy("file_key")
+      .limit(1000)
+      .execute();
+    if (rows.length === 0) break;
+    after = rows.at(-1)!.file_key;
+    const gone = rows.filter((row) => !present.has(row.object_key)).map((row) => row.file_key);
+    if (gone.length === 0) continue;
+    await db().deleteFrom("backup_files").where("endpoint", "=", bucket.endpoint).where("bucket", "=", bucket.name).where("file_key", "in", gone).execute();
+    forgotten += gone.length;
+  }
+  if (forgotten > 0) console.warn(`backup: ${forgotten} file(s) were missing from the bucket and will be uploaded again`);
 }
 
 function openFile(key: string): Promise<Readable> {

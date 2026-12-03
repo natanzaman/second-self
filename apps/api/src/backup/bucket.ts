@@ -17,6 +17,8 @@ export interface BucketObject {
 }
 
 export interface BackupBucket {
+  /** Where the bucket is: with `name`, what a manifest row belongs to. */
+  readonly endpoint: string;
   readonly name: string;
   /** Streams `body` to `key` and resolves with the bytes written once the object is whole. */
   upload(key: string, body: Readable): Promise<number>;
@@ -26,10 +28,12 @@ export interface BackupBucket {
 }
 
 export class S3BackupBucket implements BackupBucket {
+  readonly endpoint: string;
   readonly name: string;
   private client: S3Client;
 
   constructor(settings: BackupBucketSettings) {
+    this.endpoint = settings.endpoint;
     this.name = settings.bucket;
     this.client = new S3Client({
       region: settings.region,

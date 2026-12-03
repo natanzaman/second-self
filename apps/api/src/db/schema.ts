@@ -382,10 +382,14 @@ export interface BackupRunsTable {
 
 /** A stored file already whole in a backup bucket. */
 export interface BackupFilesTable {
+  endpoint: string;
   bucket: string;
   file_key: string;
   object_key: string;
-  byte_size: ColumnType<string, number, number>;
+  /** The file's own size. */
+  plain_size: ColumnType<string, number, number>;
+  /** The encrypted object's size in the bucket. */
+  encrypted_size: ColumnType<string, number, number>;
   run_id: number | null;
   created_at: Generated<Timestamp>;
 }

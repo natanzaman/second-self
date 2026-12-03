@@ -17,16 +17,20 @@ CREATE TABLE backup_runs (
 CREATE INDEX index_backup_runs_on_started_at ON backup_runs (started_at DESC);
 
 -- backup_files: the stored files already in a bucket. Files never change, so a
--- row means done for good. A row is written only after its object is whole in
--- the bucket. Keyed by bucket, so pointing backups at a new bucket uploads
--- every file again. No foreign key: a row outlives nothing it points at, since
--- raw files are never deleted.
+-- row means done, written only after its object is whole in the bucket. Keyed
+-- by the bucket's endpoint and name, so pointing backups at another bucket (or
+-- the same name at another provider) uploads every file again. Each run first
+-- lists the bucket and forgets rows whose object has gone, so those go again.
+-- plain_size is the file's own size; encrypted_size what is in the bucket. No
+-- foreign key: raw files are never deleted.
 CREATE TABLE backup_files (
+  endpoint text NOT NULL,
   bucket text NOT NULL,
   file_key text NOT NULL,
   object_key text NOT NULL,
-  byte_size bigint NOT NULL,
+  plain_size bigint NOT NULL,
+  encrypted_size bigint NOT NULL,
   run_id bigint REFERENCES backup_runs (id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (bucket, file_key)
+  PRIMARY KEY (endpoint, bucket, file_key)
 );
