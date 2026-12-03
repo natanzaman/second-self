@@ -75,6 +75,28 @@ async function storedFile(text: string): Promise<string> {
   return row.key;
 }
 
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+/** A bucket that stops at the first upload matching `at` until the test lets it go. */
+function gatedBucket(at: (key: string) => boolean) {
+  const reached = deferred();
+  const gate = deferred();
+  const bucket = new (class extends S3BackupBucket {
+    override async upload(...args: Parameters<S3BackupBucket["upload"]>): Promise<number> {
+      if (at(args[0])) {
+        reached.resolve();
+        await gate.promise;
+      }
+      return super.upload(...args);
+    }
+  })(config().backup!);
+  return { bucket, reached: reached.promise, release: gate.resolve };
+}
+
 async function decrypted(key: string): Promise<Buffer> {
   const body = standIn.objects.get(key)!.body;
   const chunks: Buffer[] = [];
@@ -125,6 +147,25 @@ describe("backup settings", () => {
 });
 
 describe("a backup run", () => {
+  test("a lost lock connection fails the run without taking the process down, and the next run works", async () => {
+    turnOn();
+    await storedFile("one");
+    const { bucket, reached, release } = gatedBucket((key) => key.startsWith("files/"));
+    const running = runBackup({ bucket });
+    running.catch(() => undefined);
+    await reached;
+    const killed = await getPool().query("SELECT pg_terminate_backend(pid) AS done FROM pg_locks WHERE locktype = 'advisory' AND objid = 727275 AND granted");
+    expect(killed.rows).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release();
+    await expect(running).rejects.toThrow(/lost its database connection/);
+    const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
+    expect([run.status, run.error]).toEqual(["failed", "The backup lost its database connection and stopped."]);
+    // The lock went with the connection, and no broken connection went back to the pool.
+    for (let i = 0; i < 5; i += 1) await getPool().query("SELECT 1");
+    expect(await runBackup()).toMatchObject({ status: "succeeded" });
+  });
+
   test("uploads an encrypted dump and each landed file, and records the run", async () => {
     turnOn();
     const first = await storedFile(FILE_TEXT);

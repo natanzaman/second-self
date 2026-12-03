@@ -66,24 +66,39 @@ export async function runBackup(options: { bucket?: BackupBucket; now?: Date } =
   const settings = config().backup;
   if (!settings) return null;
   const bucket = options.bucket ?? new S3BackupBucket(settings);
+  // The same care as the pipeline's entry lock (withEntryLock in src/pipeline/chain.ts):
+  // a checked-out client with no listener takes the whole process down when its
+  // connection drops, and the lock goes with that connection, so the run stops.
   const lock = await getPool().connect();
+  const lost = new AbortController();
+  const onError = () => lost.abort(new PlainError("The backup lost its database connection and stopped."));
+  lock.on("error", onError);
+  let held = false;
   try {
-    const got = await lock.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1) AS ok", [LOCK]);
-    if (!got.rows[0]!.ok) {
+    held = (await lock.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1) AS ok", [LOCK])).rows[0]!.ok;
+    if (!held) {
       console.info("backup: another run is under way; this one stops");
       return null;
     }
-    try {
-      return await run(settings, bucket, options.now ?? new Date());
-    } finally {
-      await lock.query("SELECT pg_advisory_unlock($1)", [LOCK]).catch(() => undefined);
-    }
+    return await run(settings, bucket, options.now ?? new Date(), lost.signal);
   } finally {
-    lock.release();
+    let healthy = !lost.signal.aborted;
+    // If the unlock itself fails, drop the connection: closing it releases the lock.
+    if (held && healthy) healthy = await lock.query("SELECT pg_advisory_unlock($1)", [LOCK]).then(() => true, () => false);
+    lock.off("error", onError);
+    lock.release(!healthy);
   }
 }
 
-async function run(settings: BackupSettings, bucket: BackupBucket, now: Date): Promise<BackupResult> {
+/** An error whose message is already plain and safe to store and show. */
+export class PlainError extends Error {}
+
+function throwIfStopped(signal: AbortSignal): void {
+  if (!signal.aborted) return;
+  throw signal.reason instanceof PlainError ? signal.reason : new PlainError("The backup was stopped.");
+}
+
+async function run(settings: BackupSettings, bucket: BackupBucket, now: Date, signal: AbortSignal): Promise<BackupResult> {
   // Holding the lock, any run still marked running belongs to a process that died.
   await db()
     .updateTable("backup_runs")
@@ -97,9 +112,11 @@ async function run(settings: BackupSettings, bucket: BackupBucket, now: Date): P
   try {
     const key = dumpKey(now);
     progress.bytes += await uploadDump(settings, bucket, key);
+    throwIfStopped(signal);
     await db().updateTable("backup_runs").set({ dump_key: key, bytes: progress.bytes }).where("id", "=", id).execute();
 
-    await uploadFiles(settings, bucket, id, progress);
+    await uploadFiles(settings, bucket, id, progress, signal);
+    throwIfStopped(signal);
     progress.dumps_pruned = await pruneDumps(bucket, key, now, settings.keepDays);
 
     await db()
@@ -138,7 +155,13 @@ async function uploadDump(settings: BackupSettings, bucket: BackupBucket, key: s
   throw finished.status === "rejected" ? finished.reason : (upload as PromiseRejectedResult).reason;
 }
 
-async function uploadFiles(settings: BackupSettings, bucket: BackupBucket, runId: number, progress: { bytes: number; files_added: number }): Promise<void> {
+async function uploadFiles(
+  settings: BackupSettings,
+  bucket: BackupBucket,
+  runId: number,
+  progress: { bytes: number; files_added: number },
+  signal: AbortSignal,
+): Promise<void> {
   let after = 0;
   for (;;) {
     const rows = await db()
@@ -153,6 +176,7 @@ async function uploadFiles(settings: BackupSettings, bucket: BackupBucket, runId
       .execute();
     if (rows.length === 0) return;
     for (const row of rows) {
+      throwIfStopped(signal);
       after = row.id;
       // Only bytes that fully landed: an upload still under way waits for a later night.
       const landed = await storage().statStrict(row.key);
@@ -166,6 +190,7 @@ async function uploadFiles(settings: BackupSettings, bucket: BackupBucket, runId
         .execute();
       progress.files_added += 1;
       progress.bytes += written;
+      throwIfStopped(signal);
     }
     await db().updateTable("backup_runs").set(progress).where("id", "=", runId).execute();
   }
@@ -192,7 +217,7 @@ async function pruneDumps(bucket: BackupBucket, current: string, now: Date, keep
 /** A sentence safe to store and show: the bucket's error code, or our own plain words. */
 function plainError(error: unknown): string {
   const failure = error as Error & { $metadata?: { httpStatusCode?: number }; code?: string };
-  if (failure?.message?.startsWith("The database dump failed")) return failure.message;
+  if (error instanceof PlainError || failure?.message?.startsWith("The database dump failed")) return failure.message;
   if (failure?.$metadata) return `The backup bucket refused a request: ${failure.name}${failure.$metadata.httpStatusCode ? ` (HTTP ${failure.$metadata.httpStatusCode})` : ""}.`;
   if (failure?.code) return `The backup stopped on ${failure.name ?? "an error"} (${failure.code}).`;
   return `The backup stopped on ${failure?.name ?? "an error"}.`;
