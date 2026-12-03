@@ -2,7 +2,7 @@ import type { CreateTrackRequest } from "@second-self/shared";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { db } from "../src/db";
 import { fireDueReminders, fireTrackNudges } from "../src/domain/reminder-engine";
-import { createTrack, markDay } from "../src/domain/tracks";
+import { createTrack, markDay, updateTrack } from "../src/domain/tracks";
 import { setChannels, type Channel, type PushMessage } from "../src/notify";
 import { createOwner } from "./support/helpers";
 import { resetPhase2 } from "./support/phase2";
@@ -25,8 +25,11 @@ function recorder(): Channel & { messages: PushMessage[] } {
   return channel;
 }
 
+/** A track whose nudge time was set long before these days, as if made weeks ago. */
 async function track(values: CreateTrackRequest, startedOn = "2026-11-23"): Promise<number> {
-  return (await createTrack({ started_on: startedOn, ...values }, TODAY)).id;
+  const id = (await createTrack({ started_on: startedOn, ...values }, TODAY)).id;
+  await db().updateTable("tracks").set({ nudge_set_at: new Date("2026-11-01T00:00:00Z") }).where("id", "=", id).execute();
+  return id;
 }
 
 describe("track nudges", () => {
@@ -123,6 +126,52 @@ describe("track nudges", () => {
     await db().updateTable("tracks").set({ nudge_time: "21:00" }).where("id", "=", id).execute();
     expect(await fireTrackNudges(at(TODAY, "21:00"))).toEqual({ nudged: 0 });
     expect(await fireTrackNudges(at("2026-12-04", "21:00"))).toEqual({ nudged: 1 });
+  });
+
+  test("a nudge time set after that day's time has passed is not sent that day, even within the hour", async () => {
+    const id = await track({ kind: "daily", title: "Journal", nudge_time: "07:30" });
+    // Made (or its nudge time set) at 07:45: the 07:30 nudge belongs to tomorrow.
+    await db().updateTable("tracks").set({ nudge_set_at: at(TODAY, "07:45") }).where("id", "=", id).execute();
+    expect(await fireTrackNudges(at(TODAY, "07:50"))).toEqual({ nudged: 0 });
+    expect(await fireTrackNudges(at("2026-12-04", "07:30"))).toEqual({ nudged: 1 });
+  });
+
+  test("making a track or changing its nudge time records when, and other changes do not", async () => {
+    const before = Date.now();
+    const made = await createTrack({ kind: "daily", title: "Stretch", nudge_time: "07:30" }, TODAY);
+    expect(made.nudge_set_at!.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    const quiet = await createTrack({ kind: "daily", title: "Quiet" }, TODAY);
+    expect(quiet.nudge_set_at).toBeNull();
+
+    await db().updateTable("tracks").set({ nudge_set_at: new Date("2026-11-01T00:00:00Z") }).where("id", "=", made.id).execute();
+    const renamed = await updateTrack(made.id, { title: "Stretch more" }, TODAY);
+    expect(renamed.nudge_set_at?.toISOString()).toBe("2026-11-01T00:00:00.000Z");
+    const same = await updateTrack(made.id, { nudge_time: "07:30" }, TODAY);
+    expect(same.nudge_set_at?.toISOString()).toBe("2026-11-01T00:00:00.000Z");
+    const moved = await updateTrack(made.id, { nudge_time: "08:00" }, TODAY);
+    expect(moved.nudge_set_at!.getTime()).toBeGreaterThanOrEqual(before - 1000);
+  });
+
+  test("the hour after a late nudge time runs past midnight, and the nudge is for the day it was due", async () => {
+    const id = await track({ kind: "daily", title: "Lights out", nudge_time: "23:30" });
+    expect(await fireTrackNudges(at(TODAY, "23:29"))).toEqual({ nudged: 0 });
+    // Missed at 23:30 (a worker was down); at 00:15 it is still within the hour.
+    expect(await fireTrackNudges(at("2026-12-04", "00:15"))).toEqual({ nudged: 1 });
+    expect((await db().selectFrom("tracks").select("nudged_on").where("id", "=", id).executeTakeFirstOrThrow()).nudged_on).toBe(TODAY);
+    expect(await fireTrackNudges(at("2026-12-04", "00:20"))).toEqual({ nudged: 0 });
+    // The next evening has its own.
+    expect(await fireTrackNudges(at("2026-12-04", "23:30"))).toEqual({ nudged: 1 });
+
+    const edge = await track({ kind: "daily", title: "Last minute", nudge_time: "23:59" });
+    expect(await fireTrackNudges(at("2026-12-05", "00:58"))).toEqual({ nudged: 1 });
+    expect((await db().selectFrom("tracks").select("nudged_on").where("id", "=", edge).executeTakeFirstOrThrow()).nudged_on).toBe("2026-12-04");
+    expect(await fireTrackNudges(at("2026-12-06", "00:59"))).toEqual({ nudged: 0 });
+  });
+
+  test("after midnight, a day already kept is not nudged", async () => {
+    const id = await track({ kind: "daily", title: "Lights out", nudge_time: "23:30" });
+    await markDay(id, TODAY, { state: "kept" }, TODAY);
+    expect(await fireTrackNudges(at("2026-12-04", "00:10"))).toEqual({ nudged: 0 });
   });
 
   test("two ticks at once send one nudge", async () => {

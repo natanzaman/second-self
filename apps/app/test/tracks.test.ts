@@ -158,8 +158,11 @@ describe("sections and tally", () => {
   it("says where a track stands in one line", () => {
     expect(standingText(track({ kind: "daily" }, { current_streak: 12, best_streak: 19 }))).toBe("12 day streak");
     expect(standingText(track({ kind: "daily" }, { current_streak: 0, best_streak: 0 }))).toBe("No streak yet");
-    expect(standingText(track({ kind: "avoid", started_on: "2026-11-01" }, { days_since_slip: 23, slips_last_30: 0 }))).toBe("23 days since the last slip");
-    expect(standingText(track({ kind: "avoid", started_on: "2026-11-30" }, { days_since_slip: 3, slips_last_30: 0 }))).toBe("3 days since the start");
+    // An avoid track counts its run (today included), the same count best_run is in.
+    expect(standingText(track({ kind: "avoid", started_on: "2026-11-01" }, { current_run: 23, days_since_slip: 23, best_run: 30, slips_last_30: 1 }))).toBe("23 days without a slip");
+    // Started today: one day, not "0 days since the start".
+    expect(standingText(track({ kind: "avoid", started_on: TODAY }, { current_run: 1, days_since_slip: 0, best_run: 1, slips_last_30: 0 }))).toBe("1 day without a slip");
+    expect(standingText(track({ kind: "avoid" }, { current_run: 0, days_since_slip: 0, best_run: 4, slips_last_30: 1, today_state: "slipped" }))).toBe("0 days without a slip");
     expect(standingText(track({ kind: "weekly", times_per_week: 3 }, { week_count: 1, week_target: 3 }))).toBe("This week 1 of 3");
     expect(standingText(track({ kind: "goal" }, { steps_done: 4, steps_total: 9 }))).toBe("4 of 9 steps");
   });

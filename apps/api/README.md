@@ -457,8 +457,12 @@ planned day, or while the week's count is not reached, for weekly) and not yet
 kept. Avoid tracks and goals are never nudged, nor paused, done or archived
 tracks, nor a track before its start. `tracks.nudged_on` holds the day of the
 last nudge, so a day gets at most one. A nudge is sent only within the hour
-after its time (`TRACK_NUDGE_WINDOW_MINUTES`): a time set to one already past
-waits for the next due day. The message is `{ "track_id", "title", "url":
+after its time (`TRACK_NUDGE_WINDOW_MINUTES`), and that hour may cross
+midnight: a 23:30 nudge missed at 23:30 still goes at 00:15, as the nudge of
+the day it was due, and not if that day was kept meanwhile. A nudge whose time
+came before `tracks.nudge_set_at` (when the track was made with a time, or the
+time last changed) is not sent, so a time set to one already past waits for the
+next due day. The message is `{ "track_id", "title", "url":
 "/tracks/<id>" }`, the title being the track's own; it opens the track's page.
 
 A reminder becomes `sent` on time whether or not any device could be reached.
@@ -469,9 +473,13 @@ device, registered through `POST /api/devices`:
   encrypted for that browser, signed with the VAPID key. The service worker
   receives `{ "reminder_id": 12, "title": "…" }`.
 - `ios`: the APNs device token. Sent to Apple over HTTP/2 with a token signed by
-  the team's key: `{ "aps": { "alert": "<title>", "sound": "default" }, "reminder_id": 12 }`.
+  the team's key: `{ "aps": { "alert": "<title>", "sound": "default" }, "body": { "reminder_id": 12 } }`
+  (a track nudge: `"body": { "track_id": 3, "url": "/tracks/3" }`). The ids
+  sit under `body` because expo-notifications gives the app only
+  `userInfo["body"]` as a remote notification's data.
 
-The payload is the reminder's id and its title, nothing else. A device the push
+The payload is the reminder's or track's id and its title (and a track's page),
+nothing else. A device the push
 service says is gone is forgotten. `GET /api/push` says which channels the
 server has credentials for.
 

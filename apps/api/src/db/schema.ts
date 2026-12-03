@@ -413,6 +413,8 @@ export interface TracksTable {
   status_before_undo: Generated<string | null>;
   /** The last of the owner's days a nudge went out for this track. */
   nudged_on: Generated<string | null>;
+  /** When the nudge time was set: a day's nudge due before this is not sent. */
+  nudge_set_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   created_at: Timestamp;
   updated_at: Timestamp;
 }

@@ -109,9 +109,12 @@ export function TrackForm({ track, onSaved, onCancel }: Props) {
     }
   }
 
+  // Enter and a tap on "Add group" (or two quick taps) while the first is on its way make one group.
+  const addingGroup = useRef(false);
   async function addGroup() {
     const name = newGroup?.trim();
-    if (!name) return;
+    if (!name || addingGroup.current) return;
+    addingGroup.current = true;
     try {
       const { group: made } = await api<{ group: TrackGroup }>("/api/track-groups", { method: "POST", body: { name } satisfies CreateTrackGroupRequest });
       setGroups((current) => [...current, made]);
@@ -120,10 +123,12 @@ export function TrackForm({ track, onSaved, onCancel }: Props) {
       setProblem(null);
     } catch (error) {
       setProblem(failureText(error));
+    } finally {
+      addingGroup.current = false;
     }
   }
 
-  const label = (text: string) => (
+  const label =(text: string) => (
     <T variant="small" weight="semibold">
       {text}
     </T>

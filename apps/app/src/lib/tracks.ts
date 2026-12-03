@@ -243,14 +243,22 @@ export function todayAmount(track: Track): number | null {
   return stats.kind === "daily" || stats.kind === "weekly" ? stats.today_amount : null;
 }
 
-/** "12 day streak", "23 days since the last slip", "This week 1 of 3": the line under a track. */
+/**
+ * An avoid track's run, today included: "1 day", "23 days". The same count as
+ * its best run, so the two can stand side by side.
+ */
+export function runDays(run: number): string {
+  return run === 1 ? "1 day" : `${run} days`;
+}
+
+/** "12 day streak", "23 days without a slip", "This week 1 of 3": the line under a track. */
 export function standingText(track: Track): string {
   const stats = track.stats;
   switch (stats.kind) {
     case "daily":
       return stats.current_streak === 0 ? (stats.best_streak > 0 ? `Best streak ${stats.best_streak} ${stats.best_streak === 1 ? "day" : "days"}` : "No streak yet") : `${stats.current_streak} day streak`;
     case "avoid":
-      return `${stats.days_since_slip === 1 ? "1 day" : `${stats.days_since_slip} days`} since ${stats.slips_last_30 > 0 || stats.days_since_slip < daysBetween(track.started_on, stats.today) ? "the last slip" : "the start"}`;
+      return `${runDays(stats.current_run)} without a slip`;
     case "weekly":
       return `This week ${stats.week_count} of ${stats.week_target}`;
     case "goal":

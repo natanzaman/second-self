@@ -53,8 +53,14 @@ these, and going to a place closes it (`useGo` in `ui/Shell`).
 
 Reminders, and the nudge a daily or weekly track can have, are the only things
 that notify, and only after you turn the switch on in Settings. Nothing asks
-for permission at launch. A track's nudge comes from the server's push only:
-the phone does not schedule it as a local notification.
+for permission at launch. When the server has no Apple key, an iPhone sets
+both as local notifications itself (`syncLocalReminders`): each scheduled
+reminder, and each track nudge for the journal's today and the six days after
+(`plannedNudges` in `lib/notifications.ts`), the 60 soonest together. They are
+set again when the app opens, on Today, and after a track is made, edited,
+paused or marked, so a kept day's nudge is taken back. Open screens of tracks
+load again when the app comes back to the foreground, and marking "today"
+first checks that the journal's day has not moved on.
 
 All record and request types come from `@second-self/shared`.
 
@@ -185,8 +191,11 @@ upload, the share sheet and push registration. From phase 2, the same goes for
 reminders scheduled as local notifications (and tapping one to open Today), the
 date and time pickers in the forms, the five tabs on a real screen, and reading
 the device's time zone. The Tracks screens, the number pad for amounts, and a
-tapped track nudge opening its track (read from `track_id` in the push's data)
-have not run on a phone either.
+tapped track nudge opening its track have not run on a phone either. The
+server puts a push's ids under the payload's `body`, which is what
+expo-notifications 58 gives the app as `content.data` on iOS; `tapTarget`
+reads that, then the push's whole payload (`request.trigger.payload`), and a
+local nudge carries `track_id` in its own data.
 
 The phone's outbox index is replaced crash-safely: each change is written whole
 to `outbox/index.next.json`, the old index is kept as `index.prev.json`, and

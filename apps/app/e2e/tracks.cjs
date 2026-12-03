@@ -57,6 +57,25 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   const field = (label) => live(`[aria-label="${label}"]`);
   const nav = (name) => page.getByRole("navigation").getByRole("link", { name: new RegExp(`^${name}`) });
   const card = (title) => tid("track-card").filter({ has: page.locator(`[data-testid="track-title"]`, { hasText: new RegExp(`^${title}$`) }) });
+  // A change made elsewhere (another device), straight to the journal.
+  const apiCall = (method, url, body) =>
+    page.evaluate(
+      async ([method, url, body]) => {
+        const session = await fetch("/api/session").then((r) => r.json());
+        const response = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrf_token }, body: body ? JSON.stringify(body) : undefined });
+        return response.json();
+      },
+      [method, url, body],
+    );
+  const trackId = (title) => page.evaluate((title) => fetch("/api/tracks?status=all").then((r) => r.json()).then((body) => body.tracks.find((t) => t.title === title).id), title);
+  // The browser tab hidden and shown again, as when the app goes to the background and comes back.
+  const showAgain = (on = page) =>
+    on.evaluate(() => {
+      for (const state of ["hidden", "visible"]) {
+        Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+    });
 
   // --- the owner, through the app ---
   await page.goto(BASE);
@@ -112,8 +131,12 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   await makeTrack("Drink water", "Every day", async () => {
     await role("button", "+ New group").click();
     await field("New group").fill("Health");
-    await button("Add group").click();
+    // Two quick taps (or Enter and a tap) while the first is still on its way make one group.
+    await button("Add group").dblclick();
     await role("radio", "Health").and(live('[aria-checked="true"]')).waitFor();
+    await page.waitForTimeout(300);
+    const healths = await page.evaluate(() => fetch("/api/track-groups").then((r) => r.json()).then((body) => body.groups.filter((g) => g.name === "Health").length));
+    check("a group added with two quick taps is made once", healths === 1 && (await role("radio", "Health").count()) === 1, String(healths));
     await page.getByRole("switch", { name: "Count an amount" }).click();
     await field("A day").fill("8");
     await field("Unit (optional)").fill("glasses");
@@ -121,7 +144,8 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   check("a counted daily track says its amount", (await card("Drink water").innerText()).includes("8 glasses a day"));
 
   await makeTrack("No phone in bed", "Stop doing");
-  check("an avoid track counts days since the start", /0\s*days since the start/.test(await card("No phone in bed").innerText()), (await card("No phone in bed").innerText()).replace(/\n/g, " | "));
+  // Its run counts today, the same way its best run does: started today is one day, best one.
+  check("an avoid track counts its run beside its best", /1\s*day without a slip · best 1/.test(await card("No phone in bed").innerText()), (await card("No phone in bed").innerText()).replace(/\n/g, " | "));
 
   const todayName = WEEKDAYS[await page.evaluate(() => new Date().getDay())];
   await makeTrack("Gym", "Certain days", async () => {
@@ -162,6 +186,18 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   const red = live('[style*="255, 84, 54"]');
   check("nothing on Tracks is drawn in the recording red", (await red.count()) === 0);
 
+  // --- back to the app: what changed elsewhere shows ---
+  // Today's slip undone somewhere else (another device), then this tab is hidden and shown again.
+  const avoidId = await trackId("No phone in bed");
+  const serverToday = await page.evaluate(() => fetch("/api/tracks").then((r) => r.json()).then((body) => body.tracks[0].stats.today));
+  await apiCall("PUT", `/api/tracks/${avoidId}/days/${serverToday}`, { state: null });
+  await showAgain();
+  const unslipped = await role("button", "Slipped today: No phone in bed").waitFor({ timeout: 5000 }).then(() => true, () => false);
+  check("coming back to the app reloads the Tracks tab", unslipped);
+  if (!unslipped) await page.reload();
+  await role("button", "Slipped today: No phone in bed").click();
+  await role("link", "Undo the slip: No phone in bed").waitFor();
+
   // --- group filter ---
   await role("radio", "Health").click();
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="track-card"]:not([inert] *)').length === 1);
@@ -188,6 +224,12 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   check("a day is marked again from the grid, with a note", true);
   await shot("tracks-04-page");
   await fullShot("tracks-04-page-full");
+  const readId = await trackId("Read 10 pages");
+  await apiCall("PATCH", `/api/tracks/${readId}`, { title: "Read 15 pages" });
+  await showAgain();
+  const renamed = await tid("track-page-title").filter({ hasText: "Read 15 pages" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+  check("coming back to the app reloads a track's page", renamed);
+  if (!renamed) await page.reload();
 
   await button("Edit").click();
   await tid("track-form").waitFor();
@@ -227,9 +269,57 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   await role("checkbox", "Kept today, undo: Gym").waitFor();
   check("one tap on Today ticks a track", /Tracks · 3 of 4/i.test(await tid("today-tracks").innerText()));
   await shot("tracks-06-today");
+  const gymId = await trackId("Gym");
+  await apiCall("PUT", `/api/tracks/${gymId}/days/${serverToday}`, { state: null });
+  await showAgain();
+  const untickedToday = await role("checkbox", "Mark kept today: Gym").waitFor({ timeout: 5000 }).then(() => true, () => false);
+  check("coming back to the app reloads Today's tracks", untickedToday);
+  if (!untickedToday) await page.reload();
+  await role("checkbox", "Mark kept today: Gym").click();
+  await role("checkbox", "Kept today, undo: Gym").waitFor();
   await nav("Tracks").click();
   await role("checkbox", "Kept today, undo: Gym").waitFor();
   check("the Tracks tab shows what was ticked on Today", true);
+
+  // --- a phone whose clock is weeks ahead of the journal (another month, another day) ---
+  {
+    const ahead = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: SCALE, colorScheme: "dark", timezoneId: "Europe/Lisbon", storageState: await context.storageState() });
+    await ahead.clock.setFixedTime(new Date(Date.parse(`${serverToday}T12:00:00Z`) + 40 * 86_400_000));
+    const other = await ahead.newPage();
+    current = other;
+    other.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+    other.on("console", (message) => message.type() === "error" && errors.push(`console: ${message.text()}`));
+    const otherLive = (selector) => other.locator(`${selector}:not([inert] *)`);
+
+    // The timeline can't load: Search is still there to reach.
+    await other.route("**/api/entries?*", (route) => route.abort("internetdisconnected"));
+    await other.goto(`${BASE}/timeline`);
+    await otherLive('[role="link"]').filter({ hasText: /^Search$/ }).waitFor({ timeout: 8000 }).catch(() => undefined);
+    check("Search is reachable when the timeline can't load", (await otherLive('[role="link"]').filter({ hasText: /^Search$/ }).count()) === 1);
+    await other.unroute("**/api/entries?*");
+
+    // The month shown is the journal's, not the phone's.
+    await other.goto(`${BASE}/tracks/${readId}`);
+    await otherLive('[data-testid="month-title"]').waitFor();
+    const expectedMonth = await other.evaluate((day) => new Date(`${day.slice(0, 7)}-01T12:00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" }), serverToday);
+    const shownMonth = (await otherLive('[data-testid="month-title"]').innerText()).trim();
+    check("a track's page opens on the journal's month", shownMonth === expectedMonth, `${shownMonth} / ${expectedMonth}`);
+
+    // Marking today from it marks the journal's today, once it has checked.
+    await other.goto(`${BASE}/tracks`);
+    await otherLive('[role="link"][aria-label="Undo the slip: No phone in bed"]').click();
+    await otherLive('[role="button"][aria-label="Slipped today: No phone in bed"]').waitFor();
+    const stateNow = await other.evaluate((id) => fetch(`/api/tracks/${id}`).then((r) => r.json()).then((body) => body.track.stats.today_state), avoidId);
+    check("a phone whose day differs from the journal's still marks the journal's today", stateNow === "kept", String(stateNow));
+
+    // An avoid track's page counts the run beside the best, as its card does.
+    await other.goto(`${BASE}/tracks/${avoidId}`);
+    await otherLive('[data-testid="track-stats"]').waitFor();
+    const avoidStats = (await otherLive('[data-testid="track-stats"]').innerText()).replace(/\n/g, " ");
+    check("an avoid track's page shows its run and its best", /1\s*day without a slip/.test(avoidStats) && /1\s*best run/.test(avoidStats), avoidStats);
+    await ahead.close();
+    current = page;
+  }
 
   // --- wide ---
   await page.setViewportSize({ width: 1280, height: 860 });

@@ -5,6 +5,7 @@ import { Pressable, View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { dayAndMonth, today, weekday } from "../lib/dates";
 import { sections, shapeText, tally } from "../lib/tracks";
+import { useForeground } from "../lib/useForeground";
 import { displayType, size, useTheme } from "../theme";
 import { Button, Disclosure, Notice } from "../ui/controls";
 import { Screen } from "../ui/Shell";
@@ -50,8 +51,14 @@ export function Tracks() {
       void load();
     }, [load]),
   );
+  // Back from the background (or a hidden browser tab): today may be another day.
+  useForeground(() => void load());
 
-  const { mark, busy, problems } = useMarks(useCallback((track: Track) => setList((current) => current && { ...current, tracks: replaced(current.tracks, track) }), []));
+  const reload = useCallback(() => void load(), [load]);
+  const { mark, busy, problems } = useMarks(
+    useCallback((track: Track) => setList((current) => current && { ...current, tracks: replaced(current.tracks, track) }), []),
+    reload,
+  );
 
   function groupsChanged(groups: TrackGroup[]) {
     setList((current) => current && { ...current, groups });

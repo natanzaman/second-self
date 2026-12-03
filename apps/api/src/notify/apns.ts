@@ -9,8 +9,8 @@ import type { Channel, Delivery, PushMessage } from "./index";
 // with the team's .p8 key (ES256). Apple asks that a token be reused for a
 // while, not minted per request, so one is kept for most of an hour.
 //
-// The phone receives `{ "aps": { "alert": "<title>", "sound": "default" }, "reminder_id": 12 }`,
-// or for a track's nudge `..., "track_id": 3, "url": "/tracks/3"`.
+// The phone receives `{ "aps": { "alert": "<title>", "sound": "default" }, "body": { "reminder_id": 12 } }`,
+// or for a track's nudge `..., "body": { "track_id": 3, "url": "/tracks/3" }`.
 
 const TIMEOUT_MS = 10_000;
 const TOKEN_LIFETIME_MS = 50 * 60 * 1000;
@@ -92,7 +92,8 @@ export const apns: Channel = {
         finish("failed");
       });
       const { title, ...ids } = message;
-      request.end(JSON.stringify({ aps: { alert: title, sound: "default" }, ...ids }));
+      // Under "body": for a push, expo-notifications gives the app only userInfo["body"] as the notification's data.
+      request.end(JSON.stringify({ aps: { alert: title, sound: "default" }, body: ids }));
     });
   },
 };

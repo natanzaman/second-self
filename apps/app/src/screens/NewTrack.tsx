@@ -1,4 +1,5 @@
 import { View } from "react-native";
+import { syncLocalReminders } from "../lib/localReminders";
 import { LinkText } from "../ui/controls";
 import { Screen, ScreenTitle, useGo } from "../ui/Shell";
 import { TrackForm } from "./tracks/TrackForm";
@@ -12,7 +13,13 @@ export function NewTrack() {
         <LinkText variant="small" soft label="Cancel" accessibilityLabel="Cancel the new track" onPress={() => go("/tracks")} />
       </View>
       <ScreenTitle>New track</ScreenTitle>
-      <TrackForm onSaved={() => go("/tracks")} onCancel={() => go("/tracks")} />
+      <TrackForm
+        onSaved={() => {
+          // A nudge time on the new track: the phone sets its own nudges when the journal cannot push to it.
+          void syncLocalReminders();
+          go("/tracks");
+        }}
+        onCancel={() => go("/tracks")} />
     </Screen>
   );
 }

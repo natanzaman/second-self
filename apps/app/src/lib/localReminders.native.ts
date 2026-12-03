@@ -1,18 +1,29 @@
-import type { PushSettings, Reminder } from "@second-self/shared";
+import type { PushSettings, Reminder, TrackList } from "@second-self/shared";
 import { useRouter } from "expo-router";
 import * as Notifications from "expo-notifications";
 import { useEffect } from "react";
 import { api } from "./api";
+import { plannedNudges, tapTarget } from "./notifications";
 import { pushEnabled } from "./thisDevice";
 
-// Reminders on the phone itself. When the server has no Apple key to push
-// with, each scheduled reminder is also set as a local notification at its
-// time, so it still arrives. One notification per reminder, named after it, so
-// running this again never doubles anything up.
+// Reminders and track nudges on the phone itself. When the server has no
+// Apple key to push with, each scheduled reminder, and each track nudge for
+// the week ahead, is also set as a local notification at its time, so it still
+// arrives. One notification per reminder or per track and day, named after
+// it, so running this again never doubles anything up.
 
 const PREFIX = "reminder-";
+const TRACK_PREFIX = "track-";
+const ours = (identifier: string) => identifier.startsWith(PREFIX) || identifier.startsWith(TRACK_PREFIX);
 /** iOS keeps at most 64 pending local notifications; the soonest ones win. */
 const MOST = 60;
+
+interface Wanted {
+  title: string;
+  body: string | null;
+  at: string;
+  data: Record<string, string | number>;
+}
 
 /** A reminder that fires while the app is open still shows as a banner. */
 export function prepareNotifications(): void {
@@ -32,33 +43,43 @@ export async function syncLocalReminders(): Promise<void> {
     // Switched off (or never switched on): nothing of ours stays scheduled.
     if (!(await pushEnabled())) {
       for (const request of await Notifications.getAllScheduledNotificationsAsync()) {
-        if (request.identifier.startsWith(PREFIX)) await Notifications.cancelScheduledNotificationAsync(request.identifier);
+        if (ours(request.identifier)) await Notifications.cancelScheduledNotificationAsync(request.identifier);
       }
       return;
     }
 
-    const [{ reminders }, push] = await Promise.all([api<{ reminders: Reminder[] }>("/api/reminders"), api<PushSettings>("/api/push")]);
-    const wanted = new Map<string, Reminder>();
-    // When the server can push to iPhones it does the reminding, and a local copy would arrive twice.
+    const push = await api<PushSettings>("/api/push");
+    const all: [string, Wanted][] = [];
+    // When the server can push to iPhones it does the reminding and the nudging, and a local copy would arrive twice.
     if (!push.ios) {
-      const upcoming = reminders.filter((reminder) => reminder.status === "scheduled" && Date.parse(reminder.remind_at) > Date.now());
-      upcoming.sort((a, b) => a.remind_at.localeCompare(b.remind_at));
-      for (const reminder of upcoming.slice(0, MOST)) wanted.set(PREFIX + reminder.id, reminder);
+      const [{ reminders }, { tracks }] = await Promise.all([api<{ reminders: Reminder[] }>("/api/reminders"), api<TrackList>("/api/tracks")]);
+      for (const reminder of reminders) {
+        if (reminder.status !== "scheduled" || Date.parse(reminder.remind_at) <= Date.now()) continue;
+        all.push([PREFIX + reminder.id, { title: reminder.title, body: "A reminder you set in Second Self.", at: reminder.remind_at, data: { reminder_id: reminder.id, remind_at: reminder.remind_at } }]);
+      }
+      // The same as the journal's nudge: the track's title and nothing else.
+      for (const nudge of plannedNudges(tracks, new Date())) {
+        const at = nudge.at.toISOString();
+        all.push([nudge.identifier, { title: nudge.title, body: null, at, data: { track_id: nudge.track_id, url: `/tracks/${nudge.track_id}`, at } }]);
+      }
     }
+    all.sort((a, b) => a[1].at.localeCompare(b[1].at));
+    const wanted = new Map(all.slice(0, MOST));
 
     for (const request of await Notifications.getAllScheduledNotificationsAsync()) {
-      if (!request.identifier.startsWith(PREFIX)) continue;
-      const reminder = wanted.get(request.identifier);
-      const unchanged = reminder && request.content.title === reminder.title && request.content.data?.remind_at === reminder.remind_at;
+      if (!ours(request.identifier)) continue;
+      const item = wanted.get(request.identifier);
+      const data = request.content.data as Record<string, unknown> | undefined;
+      const unchanged = item && request.content.title === item.title && (data?.remind_at ?? data?.at) === item.at;
       if (unchanged) wanted.delete(request.identifier);
       else await Notifications.cancelScheduledNotificationAsync(request.identifier);
     }
 
-    for (const [identifier, reminder] of wanted) {
+    for (const [identifier, item] of wanted) {
       await Notifications.scheduleNotificationAsync({
         identifier,
-        content: { title: reminder.title, body: "A reminder you set in Second Self.", data: { reminder_id: reminder.id, remind_at: reminder.remind_at } },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(reminder.remind_at) },
+        content: { title: item.title, ...(item.body ? { body: item.body } : {}), data: item.data },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(item.at) },
       });
     }
   } catch {
@@ -66,10 +87,15 @@ export async function syncLocalReminders(): Promise<void> {
   }
 }
 
-/** Where a tapped notification leads: a track's nudge to its page, anything else to Today. */
-function tapTarget(response: Notifications.NotificationResponse): string {
-  const trackId = response.notification.request.content.data?.track_id;
-  return typeof trackId === "number" && Number.isInteger(trackId) ? `/tracks/${trackId}` : "/today";
+/**
+ * Where a tapped notification leads. A push's ids are under its payload's
+ * `body`, which expo-notifications on iOS gives as content.data; the push's
+ * whole payload (the trigger's) is read as well, in case data is empty.
+ */
+function target(response: Notifications.NotificationResponse): string {
+  const { content, trigger } = response.notification.request;
+  const payload = trigger && typeof trigger === "object" && "payload" in trigger ? (trigger as { payload?: unknown }).payload : undefined;
+  return tapTarget(content.data, payload);
 }
 
 /** Tapping a reminder, whether the app was open or not, opens Today; a track's nudge opens the track. */
@@ -79,9 +105,9 @@ export function useNotificationTaps(): void {
     const last = Notifications.getLastNotificationResponse();
     if (last) {
       Notifications.clearLastNotificationResponse();
-      router.navigate(tapTarget(last));
+      router.navigate(target(last));
     }
-    const subscription = Notifications.addNotificationResponseReceivedListener((response) => router.navigate(tapTarget(response)));
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => router.navigate(target(response)));
     return () => subscription.remove();
   }, [router]);
 }

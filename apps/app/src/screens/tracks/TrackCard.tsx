@@ -39,10 +39,10 @@ export function TrackCard({ track, onMark, onOpen, markable, problem, busy }: Ca
     visual = (
       <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
         <T testID="days-since" style={displayType(theme, { fontSize: 30, lineHeight: 32, letterSpacing: -0.4 })}>
-          {stats.days_since_slip}
+          {stats.current_run}
         </T>
         <T variant="small" soft>
-          {stats.days_since_slip === 1 ? "day" : "days"} since {standingText(track).endsWith("start") ? "the start" : "the last slip"} · best {stats.best_run}
+          {stats.current_run === 1 ? "day" : "days"} without a slip · best {stats.best_run}
         </T>
       </View>
     );

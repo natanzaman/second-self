@@ -3,7 +3,10 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api, ApiError, OfflineError } from "../lib/api";
-import { dayAndMonth, fromISODate, today as deviceToday } from "../lib/dates";
+import { dayAndMonth, fromISODate, today as phoneToday } from "../lib/dates";
+import { syncLocalReminders } from "../lib/localReminders";
+import { checkDay } from "../lib/trackMarks";
+import { useForeground } from "../lib/useForeground";
 import { addMonths, amountText, daysLeftText, isoWeekday, marksOf, monthDays, monthGrid, monthOf, numberText, parseAmount, shapeText, WEEKDAY_LETTERS, WEEKDAY_NAMES, type GridCell } from "../lib/tracks";
 import { dayText, lowerFirst } from "../lib/when";
 import { displayType, useTheme } from "../theme";
@@ -31,7 +34,8 @@ export function TrackPage() {
   const theme = useTheme();
   const params = useLocalSearchParams<{ id: string }>();
   const id = Number(params.id);
-  const [month, setMonth] = useState(() => monthOf(deviceToday()));
+  // The month on show; null is the journal's current month (from the track's own today, never the phone's).
+  const [month, setMonth] = useState<string | null>(null);
   const [detail, setDetail] = useState<TrackDetail | null>(null);
   const [groups, setGroups] = useState<TrackGroup[]>([]);
   const [editing, setEditing] = useState(false);
@@ -40,9 +44,10 @@ export function TrackPage() {
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const { first, last } = monthDays(month);
+    // Without a range the journal sends the last 35 days to its today, which holds all of this month so far.
+    const range = month ? monthDays(month) : null;
     try {
-      setDetail(await api<TrackDetail>(`/api/tracks/${id}?from=${first}&to=${last}`));
+      setDetail(await api<TrackDetail>(`/api/tracks/${id}${range ? `?from=${range.first}&to=${range.last}` : ""}`));
       setLoadProblem(null);
     } catch (error) {
       setLoadProblem(error instanceof ApiError && error.status === 404 ? "This track doesn't exist." : error instanceof OfflineError ? "No connection. This track will load when you're back online." : "This track couldn't be loaded.");
@@ -54,6 +59,8 @@ export function TrackPage() {
       void load();
     }, [load]),
   );
+  // Back from the background (or a hidden browser tab): today may be another day.
+  useForeground(() => void load());
 
   useEffect(() => {
     api<{ groups: TrackGroup[] }>("/api/track-groups")
@@ -63,12 +70,13 @@ export function TrackPage() {
 
   // Changes go one at a time, each after the last has answered.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  function enqueue(work: () => Promise<void>): Promise<boolean> {
+  // A change that decides not to go through (the day moved on) answers false, with no problem to show.
+  function enqueue(work: () => Promise<void | false>): Promise<boolean> {
     const next = queue.current.then(async () => {
       try {
-        await work();
+        const done = await work();
         setProblem(null);
-        return true;
+        return done !== false;
       } catch (error) {
         setProblem(failureText(error));
         return false;
@@ -82,10 +90,26 @@ export function TrackPage() {
     enqueue(async () => {
       const { track } = await api<{ track: Track }>(`/api/tracks/${id}`, { method: "PATCH", body });
       setDetail((current) => current && { ...current, track });
+      // Paused, resumed or finished: the phone's own nudges follow.
+      void syncLocalReminders();
     });
 
-  const mark = (day: string, body: MarkTrackDayRequest) =>
+  /** Marks a day; "today" is the journal's today, checked first so a page left open overnight never marks yesterday. */
+  const mark = (chosen: string, body: MarkTrackDayRequest) =>
     enqueue(async () => {
+      let day = chosen;
+      if (chosen === "today" && detail) {
+        const checked = await checkDay(detail.track, phoneToday(), async () => (await api<TrackDetail>(`/api/tracks/${id}`)).track);
+        if (checked.moved) {
+          // A new day: show it, and mark nothing until asked again.
+          setDetail((current) => current && { ...current, track: checked.track });
+          // Back to the journal's month, which loads it again (or load it again here if already on it).
+          if (month === null) void load();
+          else setMonth(null);
+          return false;
+        }
+        day = checked.day;
+      }
       const result = await api<TrackDayResult>(`/api/tracks/${id}/days/${day}`, { method: "PUT", body });
       setDetail((current) => {
         if (!current) return current;
@@ -94,6 +118,7 @@ export function TrackPage() {
         days.sort((a, b) => a.day.localeCompare(b.day));
         return { ...current, track: result.track, days };
       });
+      if (result.track.nudge_time) void syncLocalReminders();
     });
 
   const back = <LinkText variant="small" soft label="Back to tracks" onPress={() => go("/tracks")} style={{ alignSelf: "flex-start", marginBottom: 20 }} />;
@@ -155,6 +180,7 @@ export function TrackPage() {
               setDetail((current) => current && { ...current, track: saved });
               setEditing(false);
               void load();
+              void syncLocalReminders();
             }}
           />
         </View>
@@ -165,7 +191,7 @@ export function TrackPage() {
           <Stats track={track} />
           <MonthCard
             track={track}
-            month={month}
+            month={month ?? monthOf(track.stats.today)}
             detail={detail}
             selected={selected}
             onSelect={(day) => setSelected(selected === day ? null : day)}
@@ -226,7 +252,8 @@ function Stats({ track }: { track: Track }) {
     ];
   } else if (stats.kind === "avoid") {
     cards = [
-      { value: String(stats.days_since_slip), label: stats.days_since_slip === 1 ? "day since a slip" : "days since a slip", good: stats.days_since_slip > 0 },
+      // The run counts today, as the best run does, so the two compare.
+      { value: String(stats.current_run), label: stats.current_run === 1 ? "day without a slip" : "days without a slip", good: stats.current_run > 0 },
       { value: String(stats.best_run), label: "best run" },
       { value: String(stats.slips_last_30), label: stats.slips_last_30 === 1 ? "slip, last 30 days" : "slips, last 30 days" },
     ];
@@ -375,7 +402,7 @@ function DayPanel({ track, day, detail, onMark, onClose }: { track: Track; day: 
 
 // --- goals -------------------------------------------------------------------------------
 
-function GoalBody({ detail, onChanged, onMark, enqueue }: { detail: TrackDetail; onChanged(): Promise<void>; onMark(day: string, body: MarkTrackDayRequest): Promise<boolean>; enqueue(work: () => Promise<void>): Promise<boolean> }) {
+function GoalBody({ detail, onChanged, onMark, enqueue }: { detail: TrackDetail; onChanged(): Promise<void>; onMark(day: string, body: MarkTrackDayRequest): Promise<boolean>; enqueue(work: () => Promise<void | false>): Promise<boolean> }) {
   const theme = useTheme();
   const { track, steps } = detail;
   const stats = track.stats;
@@ -440,7 +467,7 @@ function GoalBody({ detail, onChanged, onMark, enqueue }: { detail: TrackDetail;
                 disabled={!extra}
                 onPress={async () => {
                   if (!extra) return;
-                  if (await onMark(stats.today, { amount: (todayMark?.amount ?? 0) + extra })) setMore("");
+                  if (await onMark("today", { amount: (todayMark?.amount ?? 0) + extra })) setMore("");
                 }}
               />
             </Row>

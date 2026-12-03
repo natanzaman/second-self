@@ -90,6 +90,8 @@ export function Timeline() {
   if (!entries) {
     return (
       <Screen>
+        {/* Search is reached from here on a phone, so it stays even when the timeline can't load. */}
+        {!wide && <TopLinks onSearch={() => go("/search")} onMemories={() => go("/memories")} />}
         {problem && (
           <Notice>
             <T>{problem}</T>

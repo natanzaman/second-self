@@ -5,7 +5,7 @@ import { findOwner } from "../auth/users";
 import type { ReminderRow, TrackRow, User } from "../db/schema";
 import { notify, type PushMessage } from "../notify";
 import { CHECK_IN_OPTIONS, REMINDER_RULES } from "./suggestions";
-import { localParts } from "./time";
+import { addDays, localParts, zonedToUtc } from "./time";
 import { presentTrack } from "./tracks";
 
 // Reminders that actually fire.
@@ -124,48 +124,68 @@ export async function fireDueReminders(now = new Date()): Promise<FireReport> {
 //
 // A daily or weekly track with a nudge time is sent one notification at that
 // time, in the owner's zone, on a day it asks something of (the track's own
-// `due_today`: every day for daily; a planned day, or while the week's count is
-// not yet reached, for weekly) and that is not yet kept. Avoid tracks and goals
-// are never nudged, nor is a paused, done or archived track, nor one before its
-// start. The same per-minute job sends them. A nudge goes out within the hour
-// after its time: after a server was down longer, or once a nudge time is set
-// to one already past, it waits for the next due day rather than nudging late.
+// `due_today` for that day: every day for daily; a planned day, or while the
+// week's count is not yet reached, for weekly) and that is not yet kept. Avoid
+// tracks and goals are never nudged, nor is a paused, done or archived track,
+// nor one before its start. The same per-minute job sends them.
+//
+// A nudge goes out within the hour after its time, and that hour may run past
+// midnight: a 23:30 nudge missed at 23:30 still goes at 00:15, as the nudge of
+// the day it was due (and not if that day was kept meanwhile). Later than the
+// hour, it waits for the next due day. A nudge whose time came before the nudge
+// time was set (`nudge_set_at`: the track made, or its time changed) is not
+// sent: a time set to one just past starts the next due day. `nudged_on` holds
+// the day of the last nudge, so a day gets at most one.
 // The notification is the track's title and nothing else.
 
 export const TRACK_NUDGE_WINDOW_MINUTES = 60;
 
-const minutesOf = (clock: string): number => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
-
 export async function fireTrackNudges(now = new Date()): Promise<{ nudged: number }> {
   const owner = await findOwner();
   if (!owner) return { nudged: 0 };
-  const { date: today, time } = localParts(now, owner.time_zone);
+  const zone = owner.time_zone;
+  const today = localParts(now, zone).date;
+  const yesterday = addDays(today, -1);
   const report = { nudged: 0 };
+
+  /** The day whose nudge is in its hour now, if either today's or yesterday's is. */
+  const dueDay = (nudgeTime: string, setAt: Date | null): string | null => {
+    for (const day of [today, yesterday]) {
+      const due = zonedToUtc(day, nudgeTime, zone);
+      const late = now.getTime() - due.getTime();
+      if (late < 0 || late >= TRACK_NUDGE_WINDOW_MINUTES * 60_000) continue;
+      if (setAt && due.getTime() < setAt.getTime()) continue;
+      return day;
+    }
+    return null;
+  };
 
   const candidates = await db()
     .selectFrom("tracks")
-    .select(["id", "nudge_time"])
+    .select(["id", "nudge_time", "nudge_set_at"])
     .where("status", "=", "active")
     .where("kind", "in", ["daily", "weekly"])
     .where("nudge_time", "is not", null)
     .where("started_on", "<=", today)
-    .where((eb) => eb.or([eb("nudged_on", "is", null), eb("nudged_on", "<>", today)]))
+    .where((eb) => eb.or([eb("nudged_on", "is", null), eb("nudged_on", "<", today)]))
     .orderBy("id")
     .execute();
 
   for (const candidate of candidates) {
-    const late = minutesOf(time) - minutesOf(candidate.nudge_time!);
-    if (late < 0 || late >= TRACK_NUDGE_WINDOW_MINUTES) continue;
+    if (!dueDay(candidate.nudge_time!, candidate.nudge_set_at)) continue;
     // Each in its own transaction with the row locked, so two workers never nudge the same day twice.
     const message: PushMessage | null = await db()
       .transaction()
       .execute(async (tx) => {
         const locked = await sql<TrackRow>`SELECT * FROM tracks WHERE id = ${candidate.id} FOR UPDATE SKIP LOCKED`.execute(tx);
         const row = locked.rows[0];
-        if (!row || row.status !== "active" || row.nudge_time !== candidate.nudge_time || row.nudged_on === today) return null;
-        const { stats } = await presentTrack(row, today, tx);
+        if (!row || row.status !== "active" || !row.nudge_time) return null;
+        const day = dueDay(row.nudge_time, row.nudge_set_at);
+        if (!day || (row.nudged_on !== null && row.nudged_on >= day)) return null;
+        // The stats as of the day it was due: due that day, and not kept that day.
+        const { stats } = await presentTrack(row, day, tx);
         if (!stats.due_today || stats.kind === "goal" || stats.kind === "avoid" || stats.today_state === "kept") return null;
-        await tx.updateTable("tracks").set({ nudged_on: today }).where("id", "=", row.id).execute();
+        await tx.updateTable("tracks").set({ nudged_on: day }).where("id", "=", row.id).execute();
         return { track_id: row.id, title: row.title, url: `/tracks/${row.id}` };
       });
     if (!message) continue;

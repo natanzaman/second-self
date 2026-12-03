@@ -3,7 +3,8 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api } from "../../lib/api";
-import { amountText, keptToday, numberText, sections, standingText, tally, todayAmount } from "../../lib/tracks";
+import { amountText, keptToday, numberText, runDays, sections, standingText, tally, todayAmount } from "../../lib/tracks";
+import { useForeground } from "../../lib/useForeground";
 import { useTheme } from "../../theme";
 import { LinkText } from "../../ui/controls";
 import { useGo } from "../../ui/Shell";
@@ -20,16 +21,20 @@ export function TracksBlock() {
   const go = useGo();
   const [tracks, setTracks] = useState<Track[] | null>(null);
 
-  useFocusEffect(
-    useCallback(() => {
-      // Tracks are extra here: if they cannot be read, Today shows without them.
-      api<TrackList>("/api/tracks")
-        .then((list) => setTracks(list.tracks))
-        .catch(() => undefined);
-    }, []),
-  );
+  // Tracks are extra here: if they cannot be read, Today shows without them.
+  const load = useCallback(() => {
+    api<TrackList>("/api/tracks")
+      .then((list) => setTracks(list.tracks))
+      .catch(() => undefined);
+  }, []);
+  useFocusEffect(load);
+  // Back from the background (or a hidden browser tab): today may be another day.
+  useForeground(load);
 
-  const { mark, busy, problems } = useMarks(useCallback((track: Track) => setTracks((current) => current && replaced(current, track)), []));
+  const { mark, busy, problems } = useMarks(
+    useCallback((track: Track) => setTracks((current) => current && replaced(current, track)), []),
+    load,
+  );
 
   const due = tracks ? sections(tracks, null).today : [];
   if (due.length === 0) return null;
@@ -64,7 +69,7 @@ function Tile({ track, busy, onMark }: { track: Track; busy: boolean; onMark(bod
     : track.target_per_day !== null && !kept
       ? `${numberText(amount ?? 0)} of ${amountText(track.target_per_day, track.unit)}`
       : avoid
-        ? `${stats.days_since_slip} ${stats.days_since_slip === 1 ? "day" : "days"}`
+        ? runDays(stats.current_run)
         : standingText(track);
 
   const tile = {
