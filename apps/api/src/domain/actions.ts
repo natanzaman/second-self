@@ -59,6 +59,7 @@ export async function presentTasks(rows: TaskRow[], conn: Db = db()): Promise<Ta
     done_moment: row.done_moment_id !== null ? (found.moments.get(row.done_moment_id) ?? null) : null,
     suggestion_id: row.suggestion_id,
     quote: row.suggestion_id !== null ? (found.quotes.get(row.suggestion_id) ?? null) : null,
+    track_id: row.track_id,
     created_at: row.created_at.toISOString(),
   }));
 }
@@ -79,6 +80,13 @@ export async function listTasks(status: string, conn: Db = db()): Promise<TaskRo
   return query.orderBy((eb) => eb.fn.coalesce("due_on", eb.val("9999-12-31")), "asc").orderBy("id", "desc").execute();
 }
 
+/** A task's track is a goal: only a goal has steps. */
+async function checkGoalTrack(id: number | null | undefined, conn: Db): Promise<void> {
+  if (id === null || id === undefined) return;
+  const track = await conn.selectFrom("tracks").select("kind").where("id", "=", id).executeTakeFirst();
+  if (!track || track.kind !== "goal") throw invalid("That goal does not exist.");
+}
+
 function checkDate(value: string | null | undefined, what: string): void {
   if (value !== null && value !== undefined && !isDate(value)) throw invalid(`${what} is not a real date.`);
 }
@@ -90,9 +98,17 @@ export async function createTask(
   const title = values.title.trim();
   if (!title) throw invalid("Give the task a title.");
   checkDate(values.due_on, "The due date");
+  await checkGoalTrack(values.track_id, conn);
   return conn
     .insertInto("tasks")
-    .values({ title, notes: values.notes?.trim() || null, due_on: values.due_on ?? null, suggestion_id: values.suggestion_id ?? null, core_memory_id: values.core_memory_id ?? null })
+    .values({
+      title,
+      notes: values.notes?.trim() || null,
+      due_on: values.due_on ?? null,
+      suggestion_id: values.suggestion_id ?? null,
+      core_memory_id: values.core_memory_id ?? null,
+      track_id: values.track_id ?? null,
+    })
     .returningAll()
     .executeTakeFirstOrThrow();
 }
@@ -107,6 +123,7 @@ export async function updateTask(id: number, changes: UpdateTaskRequest, conn: D
   const title = changes.title === undefined ? row.title : changes.title.trim();
   if (!title) throw invalid("Give the task a title.");
   checkDate(changes.due_on, "The due date");
+  if (changes.track_id !== undefined) await checkGoalTrack(changes.track_id, conn);
 
   const done =
     changes.status === undefined || changes.status === row.status
@@ -124,6 +141,7 @@ export async function updateTask(id: number, changes: UpdateTaskRequest, conn: D
       notes: changes.notes === undefined ? row.notes : changes.notes?.trim() || null,
       due_on: changes.due_on === undefined ? row.due_on : changes.due_on,
       status: changes.status ?? row.status,
+      track_id: changes.track_id === undefined ? row.track_id : changes.track_id,
       ...done,
       updated_at: new Date(),
     })

@@ -23,7 +23,7 @@ import { invalid } from "../../errors";
 export const exportPaging = { size: 200 };
 
 /** The tables exported whole, beyond the entries: each read a page at a time, in id order. */
-const TABLES = ["entities", "mentions", "extracted_items", "links", "suggestions", "tasks", "events", "reminders", "core_memories", "evidence", "level_changes"] as const;
+const TABLES = ["entities", "mentions", "extracted_items", "links", "suggestions", "tasks", "events", "reminders", "core_memories", "evidence", "level_changes", "track_groups", "tracks", "track_days"] as const;
 type ExportedTable = (typeof TABLES)[number];
 
 /**
