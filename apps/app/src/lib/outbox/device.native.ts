@@ -4,6 +4,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 import { absoluteUrl, api, ApiError } from "../api";
+import { EXTENSIONS, FOLDER, INDEX, INDEX_NEXT, INDEX_PREVIOUS, pickIndex, RECORDING_FOLDERS, recoverOrphans, type StoredFile } from "./recovery";
 import type { NewInput, OutboxDevice, OutboxInput, OutboxItem } from "./types";
 
 // The phone's side of the outbox. Media files live in the app's documents
@@ -11,31 +12,10 @@ import type { NewInput, OutboxDevice, OutboxInput, OutboxItem } from "./types";
 // them lists the items. Paths are stored relative to the documents directory,
 // because iOS moves the app's container between launches and updates.
 
-const FOLDER = "outbox";
-
-const EXTENSIONS: Record<string, string> = {
-  "audio/mp4": ".m4a",
-  "audio/x-m4a": ".m4a",
-  "audio/m4a": ".m4a",
-  "audio/mpeg": ".mp3",
-  "audio/wav": ".wav",
-  "audio/x-caf": ".caf",
-  "audio/webm": ".webm",
-  "video/mp4": ".mp4",
-  "video/quicktime": ".mov",
-  "image/jpeg": ".jpg",
-  "image/png": ".png",
-  "image/heic": ".heic",
-};
-
 function folder(): Directory {
   const directory = new Directory(Paths.document, FOLDER);
   if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
   return directory;
-}
-
-function indexFile(): File {
-  return new File(folder(), "index.json");
 }
 
 /** The file an input's bytes are in, if it has any. */
@@ -46,28 +26,83 @@ export function inputFile(input: OutboxInput): File | null {
 // The index is small, so it is held in memory and rewritten whole. Every change
 // goes through one queue so two writers can never interleave.
 let cache: OutboxItem[] | null = null;
+let loading: Promise<OutboxItem[]> | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 
-async function load(): Promise<OutboxItem[]> {
-  if (cache) return cache;
-  const file = indexFile();
+async function readCopy(name: string): Promise<string | null> {
   try {
-    cache = file.exists ? (JSON.parse(await file.text()) as OutboxItem[]) : [];
+    const file = new File(folder(), name);
+    return file.exists ? await file.text() : null;
   } catch {
-    // An unreadable index is treated as empty rather than blocking capture.
-    // The media files themselves stay where they are.
-    cache = [];
+    // Unreadable counts as damaged: the next copy is tried instead.
+    return "";
   }
-  return cache;
+}
+
+// Loaded once per launch. A damaged index never reads as an empty outbox: the
+// previous copy is used, and every capture file on the phone that no copy
+// lists is listed again (see recovery.ts), then the result is saved.
+function load(): Promise<OutboxItem[]> {
+  if (cache) return Promise.resolve(cache);
+  loading ??= (async () => {
+    const { items, damaged } = pickIndex({
+      current: await readCopy(INDEX),
+      next: await readCopy(INDEX_NEXT),
+      previous: await readCopy(INDEX_PREVIOUS),
+    });
+    // Also checked when the index read well: a crash between keeping a file
+    // and listing it leaves a capture that only this finds.
+    const recovered = recoverOrphans(items, storedFiles(), () => Crypto.randomUUID());
+    const loaded = [...items, ...recovered];
+    if (damaged || recovered.length > 0) await writeIndex(loaded);
+    cache = loaded;
+    return loaded;
+  })().finally(() => {
+    loading = null;
+  });
+  return loading;
+}
+
+/** Every file in the outbox and recording folders, relative to the documents. */
+function storedFiles(): StoredFile[] {
+  const found: StoredFile[] = [];
+  for (const name of [FOLDER, ...RECORDING_FOLDERS]) {
+    try {
+      const directory = new Directory(Paths.document, name);
+      if (!directory.exists) continue;
+      for (const entry of directory.list()) {
+        if (!(entry instanceof File)) continue;
+        // A file with no readable time is dated now rather than skipped.
+        found.push({ path: `${name}/${entry.name}`, modifiedMs: entry.modificationTime ?? Date.now(), size: entry.size });
+      }
+    } catch {
+      // A folder that cannot be read is left for the next launch.
+    }
+  }
+  return found;
+}
+
+// Crash-safe replace. The new index is written whole to a separate file
+// first. The current index is then moved aside as the previous copy, and the
+// new one moved into its place. A move with overwrite deletes the target
+// before moving (expo-file-system 58 on iOS), so nothing is ever moved over
+// the only good copy: at each step index.json, index.next.json or
+// index.prev.json is complete, and load() picks whichever is.
+async function writeIndex(items: OutboxItem[]): Promise<void> {
+  const next = new File(folder(), INDEX_NEXT);
+  if (next.exists) next.delete();
+  next.create();
+  await next.write(JSON.stringify(items));
+  const current = new File(folder(), INDEX);
+  if (current.exists) current.moveSync(new File(folder(), INDEX_PREVIOUS), { overwrite: true });
+  next.moveSync(new File(folder(), INDEX));
 }
 
 function change<T>(action: (items: OutboxItem[]) => T): Promise<T> {
   const run = queue.then(async () => {
     const items = await load();
     const result = action(items);
-    const file = indexFile();
-    if (!file.exists) file.create({ intermediates: true, overwrite: true });
-    await file.write(JSON.stringify(items));
+    await writeIndex(items);
     return result;
   });
   queue = run.catch(() => undefined);

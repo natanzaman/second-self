@@ -134,6 +134,15 @@ reminders scheduled as local notifications (and tapping one to open Today), the
 date and time pickers in the forms, the five tabs on a real screen, and reading
 the device's time zone.
 
+The phone's outbox index is replaced crash-safely: each change is written whole
+to `outbox/index.next.json`, the old index is kept as `index.prev.json`, and
+only then does the new copy become `index.json`. If the index is cut short or
+unreadable, the previous copy is used, and every capture file in `outbox/` or
+the recorder's folder (`ExpoAudio/`) that no copy lists is listed again as a
+new entry dated from the file (`lib/outbox/recovery.ts`). That decision logic
+has unit tests (`apps/app/test`, run by `npm test`); the file moves themselves
+have not run on a phone.
+
 One thing to test first: a voice recording is an `.m4a`, which iOS completes
 only when recording stops. If the app is killed mid-recording (not merely
 locked), the file may be unreadable. `lib/recorder.native.ts` says how to
