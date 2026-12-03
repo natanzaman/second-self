@@ -34,7 +34,7 @@ interface PickerProps {
 }
 
 function Picker({ label, mode, shown, value, isSet, optional, onPick, onClear }: PickerProps) {
-  const { colors, dark } = useTheme();
+  const { colors, dark, radius } = useTheme();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(value);
 
@@ -51,7 +51,7 @@ function Picker({ label, mode, shown, value, isSet, optional, onPick, onClear }:
             setDraft(value);
             setOpen(true);
           }}
-          style={{ minHeight: 46, minWidth: 150, paddingVertical: 10, paddingHorizontal: 14, justifyContent: "center", borderWidth: 1.5, borderColor: colors.line, borderRadius: 10, backgroundColor: colors.paperRaised }}
+          style={{ minHeight: 46, minWidth: 150, paddingVertical: 10, paddingHorizontal: 14, justifyContent: "center", borderWidth: 1.5, borderColor: colors.line, borderRadius: Math.min(radius.card, 23), backgroundColor: colors.paperRaised }}
         >
           <T soft={!isSet}>{shown}</T>
         </Pressable>

@@ -7,7 +7,7 @@ import { dayAndMonth, relativeDay, today, toISODate, weekday } from "../lib/date
 import { setInboxCount, useInboxCount } from "../lib/inbox";
 import { syncLocalReminders } from "../lib/localReminders";
 import { clockText, dayText, entryPhrase, lowerFirst, momentText, slotText } from "../lib/when";
-import { fonts, size, useTheme } from "../theme";
+import { displayType, size, useTheme } from "../theme";
 import { Button, LinkText, Notice, Row } from "../ui/controls";
 import { DateField } from "../ui/DateField";
 import { Screen, useGo, useWide } from "../ui/Shell";
@@ -28,7 +28,8 @@ export function Today() {
   const router = useRouter();
   const go = useGo();
   const wide = useWide();
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   const inbox = useInboxCount();
   const [date, setDate] = useState(today());
   const [data, setData] = useState<TodayData | null>(null);
@@ -113,7 +114,7 @@ export function Today() {
         <T variant="lead" weight="medium" soft>
           {relativeDay(date) ? `${relativeDay(date)}, ${weekday(date)}` : weekday(date)}
         </T>
-        <T accessibilityRole="header" testID="today-date" style={{ fontFamily: fonts.bold, fontSize: size.display, lineHeight: size.display + 2, letterSpacing: -1.3, marginTop: 2 }}>
+        <T accessibilityRole="header" testID="today-date" style={[displayType(theme, { fontSize: size.display, lineHeight: size.display + 2, letterSpacing: -1.3 }), { marginTop: 2 }]}>
           {dayAndMonth(date)}
         </T>
       </DateField>

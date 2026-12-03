@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { View } from "react-native";
-import { fonts, size, useTheme } from "../theme";
+import { size, useTheme } from "../theme";
 import { T } from "./Text";
 import type { DateInputProps, TimeInputProps } from "./pickers.types";
 
@@ -8,12 +8,13 @@ import type { DateInputProps, TimeInputProps } from "./pickers.types";
 // the browser's own date and time inputs, dressed like the other fields.
 
 function useInputStyle(focused: boolean): CSSProperties {
-  const { colors, dark } = useTheme();
+  const { colors, dark, fonts, radius } = useTheme();
   return {
     minHeight: 46,
-    padding: "10px 14px",
-    border: `1.5px solid ${focused ? colors.ink : colors.line}`,
-    borderRadius: 10,
+    // Focus shows as a heavier border in ink, whatever the look's line colour.
+    padding: focused ? "9px 13px" : "10px 14px",
+    border: `${focused ? 2.5 : 1.5}px solid ${focused ? colors.ink : colors.line}`,
+    borderRadius: Math.min(radius.card, 23),
     backgroundColor: colors.paperRaised,
     color: colors.ink,
     fontFamily: fonts.regular,

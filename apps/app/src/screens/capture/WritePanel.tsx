@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { TextInput, type TextInputKeyPressEvent } from "react-native";
+import { TextInput, type NativeSyntheticEvent, type TextInputKeyPressEvent, type TextInputProps } from "react-native";
 import { enqueue, newId } from "../../lib/outbox";
 import { getItem, removeItem, setItem } from "../../lib/storage";
-import { fonts, size, space, useTheme } from "../../theme";
+import { readingType, space, useTheme } from "../../theme";
 import { CheckGlyph, Key } from "../../ui/Key";
+import { MARGIN_INDENT, MARGIN_RULE, Paper } from "../../ui/Paper";
 import { Hint, KeyArea, Stage, type PanelProps } from "./parts";
 
 const DRAFT = "draft";
+/** Space above the first line, which the paper's rules count from. */
+const PAD = 4;
 
 export function WritePanel({ date, ways }: PanelProps) {
   const { colors } = useTheme();
@@ -37,7 +40,7 @@ export function WritePanel({ date, ways }: PanelProps) {
   return (
     <>
       <Stage>
-        <TextInput
+        <TextBox
           accessibilityLabel="Your entry"
           placeholder="Start writing"
           placeholderTextColor={colors.inkSoft}
@@ -50,16 +53,6 @@ export function WritePanel({ date, ways }: PanelProps) {
             const native = event.nativeEvent as { key: string; metaKey?: boolean; ctrlKey?: boolean };
             if (native.key === "Enter" && (native.metaKey || native.ctrlKey)) void save();
           }}
-          style={{
-            flex: 1,
-            minHeight: 192,
-            paddingVertical: 4,
-            paddingHorizontal: space.gutter,
-            color: colors.ink,
-            fontFamily: fonts.reading,
-            fontSize: size.lead,
-            lineHeight: Math.round(size.lead * 1.6),
-          }}
         />
       </Stage>
       {ways}
@@ -68,5 +61,43 @@ export function WritePanel({ date, ways }: PanelProps) {
         <Hint>Save entry</Hint>
       </KeyArea>
     </>
+  );
+}
+
+/** How far a scrolled text box has moved, read the same way on a phone and in a browser. */
+function scrollTopOf(event: NativeSyntheticEvent<unknown>): number {
+  // A phone reports contentOffset; react-native-web hands over the DOM event, whose target is the textarea.
+  const native = event.nativeEvent as { contentOffset?: { y?: number }; target?: { scrollTop?: number } } | undefined;
+  const target = (event as unknown as { target?: { scrollTop?: number } }).target;
+  return native?.contentOffset?.y ?? native?.target?.scrollTop ?? target?.scrollTop ?? 0;
+}
+
+/**
+ * The writing box on the look's paper. The rules follow the text as it
+ * scrolls; only this box re-renders for that, only on a ruled or dotted
+ * paper, and only when the rules' offset within a line changes.
+ */
+function TextBox(props: TextInputProps) {
+  const theme = useTheme();
+  const type = readingType(theme);
+  const [offset, setOffset] = useState(0);
+  // The margin rule sits a little inside the screen's gutter; the text starts past it.
+  const ruleX = space.gutter + 6;
+  return (
+    <Paper lineHeight={type.lineHeight} top={PAD} scrolled={offset} ruleX={ruleX} indent={false} style={{ flex: 1, minHeight: 192 }}>
+      <TextInput
+        {...props}
+        onScroll={theme.paper === "plain" ? undefined : (event) => setOffset(Math.round(scrollTopOf(event) % type.lineHeight))}
+        style={{
+          flex: 1,
+          minHeight: 192,
+          paddingVertical: PAD,
+          paddingHorizontal: space.gutter,
+          paddingLeft: theme.paper === "margin" ? ruleX + MARGIN_INDENT - MARGIN_RULE : space.gutter,
+          color: theme.colors.ink,
+          ...type,
+        }}
+      />
+    </Paper>
   );
 }

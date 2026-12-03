@@ -9,7 +9,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
-import { fonts, size, useTheme } from "../theme";
+import { size, useTheme } from "../theme";
 import { T, type TProps } from "./Text";
 
 interface ButtonProps extends Omit<PressableProps, "children" | "style"> {
@@ -20,7 +20,7 @@ interface ButtonProps extends Omit<PressableProps, "children" | "style"> {
 }
 
 export function Button({ label, quiet, disabled, style, ...rest }: ButtonProps) {
-  const { colors } = useTheme();
+  const { colors, radius } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
@@ -31,11 +31,11 @@ export function Button({ label, quiet, disabled, style, ...rest }: ButtonProps) 
         {
           minHeight: 44,
           paddingHorizontal: 18,
-          borderRadius: 32,
+          borderRadius: radius.button,
           alignItems: "center",
           justifyContent: "center",
           alignSelf: "flex-start",
-          backgroundColor: quiet ? "transparent" : colors.ink,
+          backgroundColor: quiet ? "transparent" : colors.accent,
           borderWidth: quiet ? 1.5 : 0,
           borderColor: colors.line,
           opacity: disabled ? 0.45 : pressed ? 0.8 : 1,
@@ -43,7 +43,7 @@ export function Button({ label, quiet, disabled, style, ...rest }: ButtonProps) 
         style,
       ]}
     >
-      <T weight="semibold" color={quiet ? colors.ink : colors.paper}>
+      <T weight="semibold" color={quiet ? colors.ink : colors.onAccent}>
         {label}
       </T>
     </Pressable>
@@ -80,7 +80,7 @@ interface FieldProps extends TextInputProps {
 }
 
 export function Field({ label, hint, inputStyle, ...rest }: FieldProps) {
-  const { colors } = useTheme();
+  const { colors, fonts, radius } = useTheme();
   const [focused, setFocused] = useState(false);
   return (
     <View style={{ gap: 6 }}>
@@ -96,11 +96,12 @@ export function Field({ label, hint, inputStyle, ...rest }: FieldProps) {
         style={[
           {
             minHeight: 46,
-            paddingVertical: 10,
-            paddingHorizontal: 14,
-            borderWidth: 1.5,
+            // Focus shows as a heavier border in ink, whatever the look's line colour; the padding gives back the extra width so nothing shifts.
+            paddingVertical: focused ? 9 : 10,
+            paddingHorizontal: focused ? 13 : 14,
+            borderWidth: focused ? 2.5 : 1.5,
             borderColor: focused ? colors.ink : colors.line,
-            borderRadius: 10,
+            borderRadius: Math.min(radius.card, 23),
             backgroundColor: colors.paperRaised,
             color: colors.ink,
             fontFamily: fonts.regular,
@@ -157,7 +158,7 @@ export function Choices<V extends string>({ label, options, value, onChange, sma
 }
 
 export function Notice({ children, problem, style }: { children: ReactNode; problem?: boolean; style?: StyleProp<ViewStyle> }) {
-  const { colors } = useTheme();
+  const { colors, radius } = useTheme();
   return (
     <View
       accessibilityRole={problem ? "alert" : undefined}
@@ -165,10 +166,10 @@ export function Notice({ children, problem, style }: { children: ReactNode; prob
         {
           paddingVertical: 12,
           paddingHorizontal: 14,
-          borderRadius: 10,
+          borderRadius: Math.min(radius.card, 18),
           backgroundColor: colors.paperRaised,
           borderWidth: 1.5,
-          borderColor: problem ? colors.record : colors.line,
+          borderColor: problem ? colors.alert : colors.line,
         },
         style,
       ]}

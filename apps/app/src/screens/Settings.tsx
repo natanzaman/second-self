@@ -9,6 +9,7 @@ import { disablePush, enablePush, exportEverything, pushAvailable, pushEnabled, 
 import { flush, remove } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { useSession } from "../session";
+import { LookPicker } from "./LookPicker";
 import { ReminderSettings } from "./ReminderSettings";
 import { useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
@@ -121,7 +122,7 @@ export function Settings() {
                 {new Date(item.createdAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
                 {item.inputs[0]?.durationMs ? `, ${duration(item.inputs[0].durationMs)}` : ""}
                 {item.state === "failed" && (
-                  <T weight="semibold" color={colors.record}>
+                  <T weight="semibold" color={colors.alert}>
                     {" "}
                     {item.error}
                   </T>
@@ -135,6 +136,13 @@ export function Settings() {
           <Button quiet label="Send now" onPress={() => void flush({ includeFailed: true })} style={{ marginTop: 12 }} />
         </Section>
       )}
+
+      <Section title="Look">
+        <T variant="small" soft style={{ marginBottom: 16 }}>
+          How Second Self looks on this {Platform.OS === "web" ? "browser" : "phone"}. Your other devices keep their own.
+        </T>
+        <LookPicker />
+      </Section>
 
       <Section title="Your journal">
         {status ? (
@@ -203,7 +211,7 @@ export function Settings() {
       </Section>
 
       {notice && (
-        <T variant="small" weight="semibold" color={colors.record} accessibilityRole="alert">
+        <T variant="small" weight="semibold" color={colors.alert} accessibilityRole="alert">
           {notice}
         </T>
       )}

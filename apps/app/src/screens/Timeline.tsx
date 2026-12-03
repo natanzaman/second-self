@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { clockTime, duration, fromISODate, toISODate } from "../lib/dates";
-import { fonts, size, useTheme } from "../theme";
+import { displayType, size, useTheme } from "../theme";
 import { Button, LinkText, Notice } from "../ui/controls";
 import { Screen, ScreenTitle, useGo, useWide } from "../ui/Shell";
 import { Mark, T } from "../ui/Text";
@@ -25,7 +25,8 @@ export function Timeline() {
   const router = useRouter();
   const go = useGo();
   const wide = useWide();
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -139,7 +140,7 @@ export function Timeline() {
               style={{ flexDirection: "row", gap: 16, paddingTop: heading ? 8 : 24, paddingBottom: 24, borderTopWidth: heading || index === 0 ? 0 : 1, borderColor: colors.line }}
             >
               <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 56 }}>
-                <T style={{ fontFamily: fonts.bold, fontSize: size.h1, lineHeight: size.h1, letterSpacing: -1 }}>{date.getDate()}</T>
+                <T style={displayType(theme, { fontSize: size.h1, lineHeight: size.h1, letterSpacing: -1 })}>{date.getDate()}</T>
                 <T variant="small" soft style={{ marginTop: 5 }}>
                   {date.toLocaleDateString(undefined, { weekday: "short" })}
                 </T>
@@ -203,7 +204,7 @@ function EntryRow({ entry, onOpen }: { entry: Entry; onOpen(): void }) {
         )}
         {status?.tone === "working" && <Working text={status.text} small />}
         {status?.tone === "failed" && (
-          <T variant="small" weight="semibold" color={colors.record}>
+          <T variant="small" weight="semibold" color={colors.alert}>
             {status.text}
           </T>
         )}

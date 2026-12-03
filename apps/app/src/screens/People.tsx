@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { dayText } from "../lib/when";
-import { fonts, size, useTheme } from "../theme";
+import { size, useTheme } from "../theme";
 import { Choices, Notice } from "../ui/controls";
 import { Screen, ScreenTitle } from "../ui/Shell";
 import { T } from "../ui/Text";
@@ -43,7 +43,7 @@ export function seenText(entity: Pick<Entity, "mention_count" | "last_seen_on">)
  */
 export function People() {
   const router = useRouter();
-  const { colors } = useTheme();
+  const { colors, fonts } = useTheme();
   const [kind, setKind] = useState<EntityKind>("person");
   const [query, setQuery] = useState("");
   const [focused, setFocused] = useState(false);

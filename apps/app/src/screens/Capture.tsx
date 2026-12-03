@@ -7,7 +7,7 @@ import { enqueue, flush, newId, onEntrySaved, remove, type OutboxItem } from "..
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { importSources, kindOf, pickImport, type PickedFile } from "../lib/pick";
 import { useSession } from "../session";
-import { fonts, size, useTheme } from "../theme";
+import { displayType, size, useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
 import { LinkText, Notice } from "../ui/controls";
 import { DateField } from "../ui/DateField";
@@ -32,7 +32,8 @@ export const KIND_NAMES: Record<string, string> = { text: "Written", voice: "Voi
 export function Capture() {
   const session = useSession();
   const router = useRouter();
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   const wide = useWide();
   const focused = useIsFocused();
   const params = useLocalSearchParams<{ way?: string }>();
@@ -110,7 +111,7 @@ export function Capture() {
         <T variant="lead" weight="medium" soft>
           {relativeDay(date) ? `${relativeDay(date)}, ${weekday(date)}` : weekday(date)}
         </T>
-        <T style={{ fontFamily: fonts.bold, fontSize: size.display, lineHeight: size.display + 2, letterSpacing: -1.3, marginTop: 2 }}>{dayAndMonth(date)}</T>
+        <T testID="capture-date" style={[displayType(theme, { fontSize: size.display, lineHeight: size.display + 2, letterSpacing: -1.3 }), { marginTop: 2 }]}>{dayAndMonth(date)}</T>
       </DateField>
       {date !== today() && (
         <T variant="small" soft style={{ marginTop: 8 }}>

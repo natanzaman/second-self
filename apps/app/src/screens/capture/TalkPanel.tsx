@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { duration } from "../../lib/dates";
 import { canRecord, PermissionDenied, startRecording, type Recording } from "../../lib/recorder";
-import { fonts, size, space } from "../../theme";
+import { space, timerType, useTheme } from "../../theme";
 import { LinkText } from "../../ui/controls";
 import { InkTrace } from "../../ui/InkTrace";
 import { Key } from "../../ui/Key";
@@ -11,6 +11,7 @@ import { Hint, KeyArea, Stage, type PanelProps } from "./parts";
 const HOLD_MS = 450;
 
 export function TalkPanel({ date, ways, onBusy, onProblem, active }: PanelProps) {
+  const theme = useTheme();
   const [recording, setRecording] = useState<Recording | null>(null);
   const [starting, setStarting] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -101,7 +102,8 @@ export function TalkPanel({ date, ways, onBusy, onProblem, active }: PanelProps)
           <T
             accessibilityRole="timer"
             accessibilityLabel="Recording time"
-            style={{ position: "absolute", left: space.gutter, bottom: 0, fontFamily: fonts.light, fontSize: size.timer, lineHeight: size.timer, letterSpacing: -2.4 }}
+            testID="recording-timer"
+            style={[timerType(theme), { position: "absolute", left: space.gutter, bottom: 0 }]}
           >
             {duration(elapsed)}
           </T>

@@ -171,7 +171,7 @@ export function ReminderSettings() {
         </T>
       )}
       {notice && (
-        <T variant="small" weight="semibold" color={colors.record} accessibilityRole="alert" testID="reminder-notice" style={{ marginTop: 8 }}>
+        <T variant="small" weight="semibold" color={colors.alert} accessibilityRole="alert" testID="reminder-notice" style={{ marginTop: 8 }}>
           {notice}
         </T>
       )}

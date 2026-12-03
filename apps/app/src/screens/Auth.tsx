@@ -5,7 +5,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApiError, confirmSetup, OfflineError, signIn, startSetup } from "../lib/api";
 import { useSession } from "../session";
-import { fonts, size, space, useTheme } from "../theme";
+import { displayType, size, space, useTheme } from "../theme";
 import { Button, Field, LinkText, Notice, Row } from "../ui/controls";
 import { QrCode } from "../ui/QrCode";
 import { T } from "../ui/Text";
@@ -17,7 +17,8 @@ function describe(error: unknown): string {
 }
 
 function AuthFrame({ title, children }: { title: string; children: ReactNode }) {
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   const insets = useSafeAreaInsets();
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.paper }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -35,7 +36,7 @@ function AuthFrame({ title, children }: { title: string; children: ReactNode }) 
           gap: 24,
         }}
       >
-        <T accessibilityRole="header" style={{ fontFamily: fonts.bold, fontSize: size.display, lineHeight: size.display, letterSpacing: -1.5 }}>
+        <T accessibilityRole="header" style={displayType(theme, { fontSize: size.display, lineHeight: size.display, letterSpacing: -1.5 })}>
           {title}
         </T>
         {children}
@@ -133,7 +134,7 @@ export function SignIn() {
 
 export function SetUp() {
   const session = useSession();
-  const { colors } = useTheme();
+  const { colors, radius } = useTheme();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState("");
@@ -174,7 +175,7 @@ export function SetUp() {
           Each recovery code signs you in once if you lose your phone. They are shown only now. Without your authenticator app or one of these codes, the
           journal cannot be opened.
         </T>
-        <View accessibilityRole="list" style={{ flexDirection: "row", flexWrap: "wrap", padding: 16, rowGap: 6, borderRadius: 10, backgroundColor: colors.paperRaised, borderWidth: 1.5, borderColor: colors.line }}>
+        <View accessibilityRole="list" style={{ flexDirection: "row", flexWrap: "wrap", padding: 16, rowGap: 6, borderRadius: Math.min(radius.card, 18), backgroundColor: colors.paperRaised, borderWidth: 1.5, borderColor: colors.line }}>
           {recoveryCodes.map((recovery) => (
             <T key={recovery} selectable weight="semibold" style={{ width: "50%", letterSpacing: 0.6 }}>
               {recovery}
