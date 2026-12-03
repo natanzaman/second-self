@@ -367,7 +367,16 @@ const UNMARKED_DAYS = 1;
  */
 async function pruneDumps(bucket: BackupBucket, current: string, now: Date, keepDays: number, keep: string | null, signal: AbortSignal): Promise<number> {
   const day = 24 * 60 * 60 * 1000;
-  const objects = await bucket.list("db/", signal);
+  // Pruning only tidies: a bucket lock that refuses a delete (or any other
+  // trouble here) is logged, and the run, whose backup is already whole, stands.
+  let objects: { key: string }[];
+  try {
+    objects = await bucket.list("db/", signal);
+  } catch (error) {
+    throwIfStopped(signal);
+    console.warn(`backup: could not list old dumps to delete: ${plainError(error)}`);
+    return 0;
+  }
   const present = new Set(objects.map((object) => object.key));
   let pruned = 0;
   for (const object of objects) {
@@ -376,9 +385,14 @@ async function pruneDumps(bucket: BackupBucket, current: string, now: Date, keep
     if (time === null) continue;
     const marked = present.has(markerKey(object.key));
     if (time >= now.getTime() - (marked ? keepDays : UNMARKED_DAYS) * day) continue;
-    await bucket.remove(object.key, signal);
-    if (marked) await bucket.remove(markerKey(object.key), signal);
-    pruned += 1;
+    try {
+      await bucket.remove(object.key, signal);
+      pruned += 1;
+      if (marked) await bucket.remove(markerKey(object.key), signal);
+    } catch (error) {
+      throwIfStopped(signal);
+      console.warn(`backup: could not delete the old dump ${object.key}: ${plainError(error)}`);
+    }
   }
   return pruned;
 }
@@ -392,8 +406,11 @@ function plainError(error: unknown): string {
   return `The backup stopped on ${failure?.name ?? "an error"}.`;
 }
 
+/** When this process started: with backups on and no run at all, overdue counts from here. */
+const PROCESS_STARTED = new Date();
+
 /** The last backup, for the status screen. */
-export async function backupStatus(now: Date = new Date()): Promise<BackupStatus> {
+export async function backupStatus(now: Date = new Date(), startedAt: Date = PROCESS_STARTED): Promise<BackupStatus> {
   if (!config().backup) return { enabled: false, last_run: null, last_success_at: null, overdue: false };
   const last = await db()
     .selectFrom("backup_runs")
@@ -410,8 +427,13 @@ export async function backupStatus(now: Date = new Date()): Promise<BackupStatus
   const limit = now.getTime() - BACKUP_OVERDUE_HOURS * 60 * 60 * 1000;
   const lastSuccess = success?.at ? new Date(success.at) : null;
   const lastDump = dumped?.at ? new Date(dumped.at) : null;
-  // Overdue: the last whole dump is too old, or none has been made since runs began long enough ago.
-  const overdue = lastDump ? lastDump.getTime() < limit : Boolean(first?.at && new Date(first.at).getTime() < limit);
+  // Overdue: the last whole dump is too old; or none has been made though runs
+  // began long enough ago; or there has been no run at all while this server
+  // has been up that long (a schedule that never fires). The server's own
+  // start is used rather than a stored "first turned on" time: a deploy
+  // restarts it, but a backup that never runs still shows within two days.
+  const since = first?.at ? new Date(first.at) : startedAt;
+  const overdue = lastDump ? lastDump.getTime() < limit : since.getTime() < limit;
   return {
     enabled: true,
     last_run: last

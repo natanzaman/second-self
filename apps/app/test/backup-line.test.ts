@@ -14,6 +14,7 @@ describe("backupLine", () => {
     expect(backupLine(undefined, format)).toBeNull();
     expect(backupLine({ enabled: false, last_run: null, last_success_at: null, overdue: false }, format)).toBe("Backups off");
     expect(backupLine(on({}), format)).toBe("No backup yet");
+    expect(backupLine(on({ overdue: true }), format)).toBe("No backup yet. None has worked yet.");
   });
 
   it("gives the time of the last good one", () => {

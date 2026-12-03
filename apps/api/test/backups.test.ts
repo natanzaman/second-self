@@ -292,6 +292,26 @@ describe("a backup run", () => {
     expect(standIn.log.filter((line) => line.startsWith("DELETE"))).toEqual([`DELETE ${oldMarked}.dump.age`, `DELETE ${oldMarked}.ok`, `DELETE ${unmarkedTwoDays}`]);
   });
 
+  test("a bucket lock that refuses a delete is logged and the run carries on", async () => {
+    turnOn({ BACKUP_KEEP_DAYS: "30" });
+    const now = new Date("2026-12-03T03:17:00Z");
+    const lockedDump = "db/2026-10-01T03-17-00Z";
+    const freeDump = "db/2026-10-02T03-17-00Z";
+    for (const key of [`${lockedDump}.dump.age`, `${lockedDump}.ok`, `${freeDump}.dump.age`, `${freeDump}.ok`]) standIn.objects.set(key, { body: Buffer.from("x"), lastModified: now });
+    standIn.locked = (key) => key.startsWith(lockedDump);
+    const warnings: string[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => void warnings.push(args.map(String).join(" ")));
+    try {
+      expect(await runBackup({ now })).toMatchObject({ status: "succeeded", dumps_pruned: 1 });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(standIn.objects.has(`${lockedDump}.dump.age`)).toBe(true);
+    expect(standIn.objects.has(`${lockedDump}.ok`)).toBe(true);
+    expect(standIn.objects.has(`${freeDump}.dump.age`)).toBe(false);
+    expect(warnings.join("\n")).toMatch(/could not delete .*ObjectLockedByBucketPolicy/);
+  });
+
   test("pg_dump that streams its output and then fails leaves no dump and no marker", async () => {
     const script = path.join(scratch, "dying-pg-dump.sh");
     writeFileSync(script, '#!/bin/sh\npg_dump "$@"\nexit 3\n', { mode: 0o755 });
@@ -533,6 +553,13 @@ describe("backup status", () => {
       overdue: false,
     });
     expect((await backupStatus(at("2026-12-03T03:20:00Z"))).overdue).toBe(true);
+  });
+
+  test("on with no run at all: overdue once the server has been up for 48 hours", async () => {
+    turnOn();
+    const now = new Date("2026-12-03T12:00:00Z");
+    expect((await backupStatus(now, new Date("2026-12-02T12:00:00Z"))).overdue).toBe(false);
+    expect((await backupStatus(now, new Date("2026-12-01T11:00:00Z"))).overdue).toBe(true);
   });
 
   test("a run left running past its deadline shows as stopped", async () => {
