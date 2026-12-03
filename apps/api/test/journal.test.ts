@@ -331,6 +331,21 @@ describe("the journal over HTTP", () => {
     }
   });
 
+  test("the export adds file after file without piling up listeners on the zip", async () => {
+    const warnings: Error[] = [];
+    const onWarning = (warning: Error) => warnings.push(warning);
+    globalThis.process.on("warning", onWarning);
+    try {
+      for (let i = 0; i < 8; i += 1) await textEntry(`Entry ${i}.`); // two files each, well past ten
+      const files = unzip((await api.get("/api/export")).raw);
+      expect(Object.keys(files).length).toBeGreaterThan(16);
+      await new Promise((resolve) => setImmediate(resolve)); // warnings are emitted on a later tick
+      expect(warnings.filter((warning) => warning.name === "MaxListenersExceededWarning").map((warning) => warning.message)).toEqual([]);
+    } finally {
+      globalThis.process.off("warning", onWarning);
+    }
+  });
+
   test("status reports the models in use and what is in the journal", async () => {
     await process(await textEntry("One."));
     const status = (await ai.with({ speech_to_text: new FakeSpeech([]) }, () => api.get("/api/status"))).json;

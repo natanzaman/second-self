@@ -1,9 +1,11 @@
 import { sql } from "kysely";
 import { describe, expect, test } from "vitest";
-import { ai } from "../src/ai";
-import { db } from "../src/db";
+import { AiError, ai } from "../src/ai";
+import { db, json } from "../src/db";
+import { currentRulebook } from "../src/domain/rulebooks";
 import { FakeEmbedding, FakeSpeech } from "./support/fake-ai";
-import { RoutedLlm, item } from "./support/fake-extraction";
+import { RoutedLlm, item, mention } from "./support/fake-extraction";
+import { createEntity } from "../src/domain/extraction";
 import { activeMoments, client, createOwner, firstAsset, mediaEntry, process as run, reload, runsOf, textEntry } from "./support/helpers";
 import { mediaFiles } from "./support/media-files";
 
@@ -33,8 +35,10 @@ const extracting = () =>
     segment: () => ({ moments: [{ first_sentence: 1, last_sentence: 7, label: "the day" }] }),
     // The intention, in whichever moment holds it.
     extraction: (input) => {
-      const moment = [...input.matchAll(/^\[(\d+)\]\n(.*)$/gm)].find((match) => match[2]!.includes("landlord"));
-      return { extractions: moment ? [{ moment: Number(moment[1]), mentions: [], items: [item("intention", "email the landlord", "email the landlord")] }] : [] };
+      const blocks = input.split(/^\[(\d+)\]\n/m).slice(1);
+      const index = blocks.findIndex((block, i) => i % 2 === 1 && block.includes("landlord"));
+      const moment = index > 0 ? Number(blocks[index - 1]) : null;
+      return { extractions: moment ? [{ moment, mentions: [], items: [item("intention", "email the landlord", "email the landlord")] }] : [] };
     },
   });
 
@@ -115,5 +119,80 @@ describe("the monthly model budget", () => {
     const entry = await ai.with({ llm }, async () => run(await textEntry(LONG)));
     expect(llm.count("extraction")).toBe(1);
     expect((await reload(entry)).status).toBe("ready");
+  });
+
+  describe("within one pass", () => {
+    /** Reads each moment in a request of its own; the second request breaks. */
+    async function oneMomentPerRequest() {
+      const rulebook = await currentRulebook("extract");
+      await db().updateTable("rulebooks").set({ params: json({ ...rulebook.params, window_moments: 1 }) }).where("id", "=", rulebook.id).execute();
+    }
+
+    test("a pass that paid for some requests and then failed still records what it spent", async () => {
+      await oneMomentPerRequest();
+      let calls = 0;
+      const llm = new RoutedLlm({
+        extraction: () => {
+          calls += 1;
+          if (calls === 2) throw new AiError("The model's answer could not be read");
+          return { extractions: [] };
+        },
+      });
+      const entry = await ai.with({ llm }, async () => run(await textEntry(LONG)));
+      expect(calls).toBe(2);
+      const [extract] = await runsOf(entry, "extract");
+      expect(extract!.status).toBe("failed");
+      expect(Number(extract!.cost_usd)).toBeCloseTo(0.003, 6);
+    });
+
+    test("the budget is checked between the requests of one pass, counting what the pass has spent so far", async () => {
+      await oneMomentPerRequest();
+      process.env.AI_MONTHLY_LIMIT_USD = "1";
+      await spent(0.998);
+      const llm = new RoutedLlm();
+      const entry = await ai.with({ llm }, async () => run(await textEntry(LONG)));
+      expect(llm.count("extraction")).toBe(1); // 0.998 + 0.003 reached the ceiling before the second
+      expect([entry.status, entry.status_detail]).toEqual(["failed", PAUSED]);
+      expect(Number((await runsOf(entry, "extract"))[0]!.cost_usd)).toBeCloseTo(0.003, 6);
+    });
+  });
+
+  describe("what needs no model goes on", () => {
+    test("resolve still matches names it knows when the budget stops the embeddings", async () => {
+      const dana = await createEntity({ kind: "person", name: "Dana" });
+      process.env.AI_MONTHLY_LIMIT_USD = "1";
+      await spent(0.998); // extraction's one request reaches the ceiling
+      const llm = new RoutedLlm({
+        extraction: () => ({ extractions: [{ moment: 1, mentions: [mention("Dana", "person"), mention("Lisbon", "place")], items: [] }] }),
+      });
+      const embedding = new FakeEmbedding();
+      const entry = await ai.with({ llm, embedding }, async () => run(await textEntry("Dana is moving to Lisbon.")));
+
+      expect(embedding.purposes).toHaveLength(0);
+      const mentions = await db().selectFrom("mentions").innerJoin("entities", "entities.id", "mentions.entity_id").select(["mentions.surface", "entities.id", "entities.name"]).where("mentions.entry_id", "=", entry.id).where("mentions.active", "=", true).orderBy("mentions.id").execute();
+      expect(mentions.map((row) => [row.surface, row.name])).toEqual([
+        ["Dana", "Dana"],
+        ["Lisbon", "Lisbon"],
+      ]);
+      expect(mentions[0]!.id).toBe(dana.id);
+      expect((await runsOf(entry, "resolve"))[0]!.status).toBe("succeeded");
+    });
+
+    test("moments split by the rules for the budget are split again by the model on a retry once it allows", async () => {
+      process.env.AI_MONTHLY_LIMIT_USD = "1";
+      await spent(1);
+      const llm = extracting();
+      const entry = await ai.with({ llm }, async () => run(await textEntry(LONG)));
+      expect(await activeMoments(entry)).toHaveLength(2); // by the rules
+      expect([entry.status, entry.status_detail]).toEqual(["failed", PAUSED]);
+
+      process.env.AI_MONTHLY_LIMIT_USD = "5";
+      const retried = await ai.with({ llm }, () => run(entry));
+      expect(llm.count("segment")).toBe(1);
+      const moments = await activeMoments(entry);
+      expect(moments.map((moment) => moment.label)).toEqual(["the day"]); // the model's split
+      expect(retried.status).toBe("ready");
+      expect(llm.count("extraction")).toBe(1);
+    });
   });
 });

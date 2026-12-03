@@ -8,7 +8,7 @@ import { mergeEntities } from "../domain/entities";
 import { createEntity, learnAbout, liveEntities, liveEntity, nameKey, nameSimilarity, supersedeMoments } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
 import { activeMomentsOf, type ExtractOutput, type MentionCandidate } from "./extract";
-import { budgetStop, checkBudget } from "./budget";
+import { BudgetReached, budgetStop } from "./budget";
 import { recordRun, type Outcome, type PassContext } from "./pass";
 
 // Pass 4. Decides who or what each mention is. An exact name or alias settles
@@ -311,7 +311,6 @@ async function askModel(
   });
 
   try {
-    await checkBudget();
     const result = await ai.for("llm", { use: "resolve" }).json({ instructions: rulebook.instructions, input: lines.join("\n\n"), schema: RESOLUTION_SCHEMA, name: "resolution" });
     const raw = Array.isArray(result.data.decisions) ? (result.data.decisions as Record<string, unknown>[]) : [];
     for (const decision of raw) {
@@ -332,7 +331,8 @@ async function askModel(
       accounting: { provider: result.provider, model: result.model, usage: result.usage, cost_usd: result.cost_usd },
     };
   } catch (error) {
-    if (error instanceof TransientError || !(error instanceof AiError)) throw error;
+    // Over the month's budget the model is not asked, as when it cannot answer.
+    if (!(error instanceof BudgetReached) && (error instanceof TransientError || !(error instanceof AiError))) throw error;
     // The model could not answer. Nothing is guessed: each of these becomes a question for you.
     return { decisions, nearby, record: { asked: unclear.length, failed: error.message }, accounting: null };
   }
@@ -359,7 +359,6 @@ async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<
     const embedder = ai.for("embedding");
     // Distances mean different things from model to model, so the cut-off is a share of the model's own search cut-off.
     const maxDistance = embedder.maxDistance * param(rulebook, "embedding_distance_factor", 0.8);
-    await checkBudget();
     const result = await embedder.embed(wanted.map(({ mention }) => mention.name || mention.surface), { purpose: "query" });
     for (const [position, { index, mention }] of wanted.entries()) {
       const { rows } = await sql<{ id: number; distance: number }>`
@@ -373,7 +372,8 @@ async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<
       if (close.length > 0) found.set(index, close);
     }
   } catch (error) {
-    if (error instanceof TransientError || !(error instanceof AiError)) throw error;
+    // Over the month's budget, as without embeddings: the names alone decide.
+    if (!(error instanceof BudgetReached) && (error instanceof TransientError || !(error instanceof AiError))) throw error;
     // Without embeddings the names alone decide.
   }
   return found;

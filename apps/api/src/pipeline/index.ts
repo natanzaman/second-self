@@ -3,8 +3,8 @@ import { TransientError } from "../ai";
 import { db } from "../db";
 import type { AssetRow, TranscriptRow } from "../db/schema";
 import { entryAssets, refreshPreview, setStatus } from "../domain/entries";
-import { BudgetReached } from "./budget";
-import { isCurrentChain, startChain, withEntryLock } from "./chain";
+import { BudgetReached, budgetStop } from "./budget";
+import { LockLost, advanceChain, chainState, startChain, withEntryLock } from "./chain";
 import { fetchRulebook, rulebookLabel } from "../domain/rulebooks";
 import { currentTranscript } from "../domain/transcripts";
 import { connect, link, summarise } from "./connect";
@@ -90,31 +90,87 @@ export function getQueue(): JobQueue {
 
 /** Queues the passes for one entry. The entry is already safely stored when this is called. */
 export async function enqueueProcessing(entryId: number, options: ProcessOptions = {}): Promise<void> {
-  const { chain, owed } = await startChain(entryId, { force: options.force ?? [], versions: options.versions ?? {} });
   const assets = await entryAssets(entryId);
-  const job: ChainJob = {
-    entryId,
-    chain,
-    assetIds: assets.map((asset) => asset.id),
-    index: 0,
-    failures: [],
-    trigger: options.trigger ?? "upload",
-    force: owed.force as PassName[],
-    versions: owed.versions,
-  };
-  await getQueue().send(job.assetIds.length > 0 ? QUEUES.normalize : QUEUES.extract, job);
+  try {
+    await startChain(entryId, { force: options.force ?? [], versions: options.versions ?? {} }, async (chain, owed) => {
+      const job: ChainJob = {
+        entryId,
+        chain,
+        assetIds: assets.map((asset) => asset.id),
+        index: 0,
+        failures: [],
+        trigger: options.trigger ?? "upload",
+        force: owed.force as PassName[],
+        versions: owed.versions,
+      };
+      await getQueue().send(job.assetIds.length > 0 ? QUEUES.normalize : QUEUES.extract, job);
+    });
+  } catch (error) {
+    // Nothing was queued. Unless an earlier chain is still at work and will settle it, say so on the entry.
+    await db()
+      .updateTable("entries")
+      .set({ status: "failed", status_detail: "Processing could not start. Try again.", updated_at: new Date() })
+      .where("id", "=", entryId)
+      .where("status", "=", "processing")
+      .where("pipeline_chain", "is", null)
+      .execute()
+      .catch(() => undefined);
+    throw error;
+  }
 }
 
 /** The handlers a worker runs, one per pass. */
 export function pipelineHandlers(): Record<string, JobHandler> {
   return {
-    [QUEUES.normalize]: guarded(normalizeJob),
-    [QUEUES.segment]: guarded(segmentJob),
-    [QUEUES.extract]: guarded(extractJob),
-    [QUEUES.resolve]: guarded(resolveJob),
-    [QUEUES.connect]: guarded(connectJob),
-    [QUEUES.propose]: guarded(proposeJob),
+    [QUEUES.normalize]: guarded("normalize", normalizeJob),
+    [QUEUES.segment]: guarded("segment", segmentJob),
+    [QUEUES.extract]: guarded("extract", extractJob),
+    [QUEUES.resolve]: guarded("resolve", resolveJob),
+    [QUEUES.connect]: guarded("connect", connectJob),
+    [QUEUES.propose]: guarded("propose", proposeJob),
   };
+}
+
+type Step = "normalize" | "segment" | "extract" | "resolve" | "connect" | "propose";
+const AFTER_EXTRACT: Step[] = ["extract", "resolve", "connect", "propose"];
+
+/**
+ * Where a job sits in its chain: normalize for each input, segment for each
+ * input, then extract, resolve, connect and propose. A chain with no inputs
+ * starts at extract, which is then step 0.
+ */
+function stepOf(pass: Step, job: ChainJob): number {
+  const inputs = job.assetIds.length;
+  if (pass === "normalize") return job.index;
+  if (pass === "segment") return inputs + job.index;
+  return 2 * inputs + AFTER_EXTRACT.indexOf(pass);
+}
+
+/** The forced passes that are wholly done once this step is. */
+function finishedBy(pass: Step, job: ChainJob): PassName[] {
+  const lastInput = job.index === job.assetIds.length - 1;
+  if (pass === "normalize") return lastInput ? ["normalize"] : [];
+  if (pass === "segment") return lastInput ? ["normalize", "segment"] : [];
+  return ["normalize", "segment", ...AFTER_EXTRACT.slice(0, AFTER_EXTRACT.indexOf(pass) + 1)];
+}
+
+/** The job that follows this one in the chain, or null after propose. */
+function nextOf(pass: Step, job: ChainJob): { name: string; job: ChainJob } | null {
+  const more = job.index + 1 < job.assetIds.length;
+  switch (pass) {
+    case "normalize":
+      return more ? { name: QUEUES.normalize, job: { ...job, index: job.index + 1 } } : { name: QUEUES.segment, job: { ...job, index: 0 } };
+    case "segment":
+      return more ? { name: QUEUES.segment, job: { ...job, index: job.index + 1 } } : { name: QUEUES.extract, job };
+    case "extract":
+      return { name: QUEUES.resolve, job };
+    case "resolve":
+      return { name: QUEUES.connect, job };
+    case "connect":
+      return { name: QUEUES.propose, job };
+    case "propose":
+      return null;
+  }
 }
 
 const contextOf = (job: ChainJob): PassContext => ({
@@ -140,28 +196,19 @@ async function normalizeJob(job: ChainJob, meta: JobMeta): Promise<void> {
     }
   }
 
-  const next = job.index + 1;
-  if (next < job.assetIds.length) await getQueue().send(QUEUES.normalize, { ...job, index: next });
-  else await getQueue().send(QUEUES.segment, { ...job, index: 0 });
 }
 
 async function segmentJob(job: ChainJob): Promise<void> {
   const transcript = await currentTranscript(job.assetIds[job.index]!);
   if (transcript && (await needsSegment(transcript, job))) await segment(transcript, contextOf(job));
-
-  const next = job.index + 1;
-  if (next < job.assetIds.length) await getQueue().send(QUEUES.segment, { ...job, index: next });
-  else await getQueue().send(QUEUES.extract, job);
 }
 
 async function extractJob(job: ChainJob, meta: JobMeta): Promise<void> {
   await later(job, meta, "extract", () => extract(job.entryId, contextOf(job), { force: job.force.includes("extract") }));
-  await getQueue().send(QUEUES.resolve, job);
 }
 
 async function resolveJob(job: ChainJob, meta: JobMeta): Promise<void> {
   await later(job, meta, "resolve", () => resolve(job.entryId, contextOf(job), { force: job.force.includes("resolve") }));
-  await getQueue().send(QUEUES.connect, job);
 }
 
 async function connectJob(job: ChainJob, meta: JobMeta): Promise<void> {
@@ -169,7 +216,6 @@ async function connectJob(job: ChainJob, meta: JobMeta): Promise<void> {
   await later(job, meta, "connect", () => connect(job.entryId, contextOf(job)));
   await later(job, meta, "connect", () => link(job.entryId, contextOf(job)));
   await later(job, meta, "connect", () => summarise(job.entryId, contextOf(job)));
-  await getQueue().send(QUEUES.propose, job);
 }
 
 async function proposeJob(job: ChainJob, meta: JobMeta): Promise<void> {
@@ -227,14 +273,35 @@ async function later(job: ChainJob, meta: JobMeta, pass: PassName, work: () => P
  * failed. Anything else is a bug: the entry is marked so you can retry it
  * yourself, and the job is not run again. The entry itself is never lost.
  */
-function guarded(handler: (job: ChainJob, meta: JobMeta) => Promise<void>): JobHandler {
-  return async (payload: ChainJob, meta: JobMeta) =>
-    withEntryLock(payload.entryId, meta.signal, async () => {
+function guarded(pass: Step, handler: (job: ChainJob, meta: JobMeta) => Promise<void>): JobHandler {
+  const run = (payload: ChainJob, meta: JobMeta) =>
+    withEntryLock(payload.entryId, meta.signal, async (signal) => {
+      const state = await chainState(payload.entryId);
       // A newer request has replaced this chain: stop quietly, queue nothing.
-      if (!(await isCurrentChain(payload.entryId, payload.chain))) return;
+      if (!state || (state.chain ?? null) !== (payload.chain ?? null)) return;
+      const step = stepOf(pass, payload);
+      if (payload.chain) {
+        // This step was done and the next queued, but that may not have reached the queue: queue it again.
+        // A copy of a job is harmless: it waits for the lock, then finds its step done.
+        if (step === state.step - 1) {
+          const next = nextOf(pass, payload);
+          if (next) await getQueue().send(next.name, next.job);
+          return;
+        }
+        // Delivered again after the chain moved on, or ahead of its turn: not this job's to do.
+        if (step !== state.step) return;
+      }
       try {
-        await handler(payload, meta);
+        await handler(payload, { ...meta, signal });
+        // The lock went while the work ran: the step is not counted done, and the retry does it again.
+        if (signal.aborted) throw signal.reason ?? new Error("The job was stopped");
+        // Recorded done before the next job is queued, so a copy of this job never repeats its work.
+        if (payload.chain) await advanceChain(payload.entryId, payload.chain, step, state.owed, finishedBy(pass, payload));
+        const next = nextOf(pass, payload);
+        if (next) await getQueue().send(next.name, next.job);
       } catch (error) {
+        // Told to stop (the queue gave up on this attempt, or the lock was lost): the retry takes over.
+        if (signal.aborted) throw error;
         // An unfinished chain keeps what it owes, so the retry you start takes it over.
         if (error instanceof TransientError) {
           if (!meta.lastAttempt) throw error;
@@ -245,6 +312,20 @@ function guarded(handler: (job: ChainJob, meta: JobMeta) => Promise<void>): JobH
         await settle(payload, "failed", "Processing stopped unexpectedly. Try again.", false).catch(() => undefined);
       }
     });
+
+  // What goes wrong around the work (waiting for the lock, a lost lock, the
+  // database) is retried by the queue; on the last attempt the entry is
+  // settled as failed, so it never stays "processing" with no job left.
+  return async (payload: ChainJob, meta: JobMeta) => {
+    try {
+      await run(payload, meta);
+    } catch (error) {
+      if (!meta.lastAttempt) throw error;
+      console.error(`pipeline job gave up for entry ${payload.entryId}: ${(error as Error).constructor.name}`);
+      const said = error instanceof TransientError && !(error instanceof LockLost) ? error.message : "Processing stopped unexpectedly. Try again.";
+      await settle(payload, "failed", said, false).catch(() => undefined);
+    }
+  };
 }
 
 /** A forced re-run never buries your own correction under a new machine reading. */
@@ -261,10 +342,13 @@ async function needsSegment(transcript: TranscriptRow, job: ChainJob): Promise<b
   const done = await db()
     .selectFrom("moments")
     .innerJoin("pipeline_runs", "pipeline_runs.id", "moments.pipeline_run_id")
-    .select("moments.id")
+    .select(["moments.id", "pipeline_runs.output"])
     .where("moments.transcript_id", "=", transcript.id)
     .where("moments.active", "=", true)
     .where("pipeline_runs.rule_version", "=", label)
     .executeTakeFirst();
-  return !done;
+  if (!done) return true;
+  // Split by the rules only for the budget: split again by the model once the budget allows.
+  if ((done.output as { for_budget?: boolean } | null)?.for_budget) return !(await budgetStop());
+  return false;
 }

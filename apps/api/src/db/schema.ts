@@ -77,6 +77,8 @@ export interface EntriesTable {
   pipeline_chain: string | null;
   /** What that chain was asked to redo, carried into a newer chain that replaces it unfinished. */
   pipeline_owed: ColumnType<PipelineOwed | null, string | null | undefined, string | null>;
+  /** How many of the current chain's steps are done (see migrations/008). */
+  pipeline_step: Generated<number>;
   created_at: Timestamp;
   updated_at: Timestamp;
 }

@@ -14,8 +14,14 @@ export type Db = Kysely<Database> | Transaction<Database>;
 let pool: pg.Pool | null = null;
 let kysely: Kysely<Database> | null = null;
 
+/** An idle connection that drops is replaced on next use; without a listener it would end the process. */
+const quietly = (name: string) => (error: Error) => console.error(`${name} connection lost: ${error.constructor.name}`);
+
 export function getPool(): pg.Pool {
-  pool ??= new pg.Pool({ connectionString: config().databaseUrl, max: 10 });
+  if (!pool) {
+    pool = new pg.Pool({ connectionString: config().databaseUrl, max: 10 });
+    pool.on("error", quietly("database"));
+  }
   return pool;
 }
 
@@ -32,7 +38,10 @@ let locks: pg.Pool | null = null;
  * waits on a connection that another lock holder has taken.
  */
 export function lockPool(): pg.Pool {
-  locks ??= new pg.Pool({ connectionString: config().databaseUrl, max: 6, idleTimeoutMillis: 30_000 });
+  if (!locks) {
+    locks = new pg.Pool({ connectionString: config().databaseUrl, max: 6, idleTimeoutMillis: 30_000 });
+    locks.on("error", quietly("lock"));
+  }
   return locks;
 }
 

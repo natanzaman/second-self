@@ -63,6 +63,15 @@ export class LocalStorage implements Storage {
     }
   }
 
+  async statStrict(key: string): Promise<{ size: number } | null> {
+    try {
+      return { size: (await stat(this.pathFor(key))).size };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
   async read(key: string, range?: ByteRange): Promise<Readable> {
     return createReadStream(this.pathFor(key), range);
   }

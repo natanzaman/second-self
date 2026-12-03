@@ -141,7 +141,16 @@ Postgres advisory lock while it works, on a small pool of its own, so a newer
 chain waits for an older job already mid-pass and then reads what it wrote.
 Passes an unfinished chain was asked to redo (`entries.pipeline_owed`) carry
 into the chain that replaces it, so a retry never drops what a date change
-asked for.
+asked for; a forced pass is dropped from it once done, so a later retry does
+not pay for it again. The entry also records how many of the chain's steps are
+done (`entries.pipeline_step`), marked before the next job is queued: a job the
+queue hands out twice, or late, does its work once and the chain never splits.
+If the lock's connection is lost mid-pass, the work is told to stop and the
+job is retried under a fresh lock. Whatever goes wrong around a pass (waiting
+for the lock, the database) is retried too; on the last attempt the entry is
+marked failed, so it never stays "processing" with no job left. A new chain is
+committed only once its first job is queued; if that cannot be queued, the
+entry says processing could not start.
 
 An entry is captured once its inputs are read and split into moments. If
 normalize or segment cannot finish, the entry is marked failed. The passes
@@ -152,7 +161,8 @@ Every hour the `uploads.cleanup` job clears away uploads that can never
 become an entry: a file record with no input whose bytes never landed (or
 landed short) a day after its upload link expired, and a local `.part` file
 untouched for a day. An upload whose bytes fully landed is never removed, even
-with no entry yet: the phone's offline outbox may make the entry days later.
+with no entry yet: the phone's offline outbox may make the entry days later. A file
+that cannot be checked (anything but "not there") is left for the next round.
 
 ## The passes
 
@@ -180,17 +190,22 @@ has reached it:
 - normalize does not send a recording to speech or a page to handwriting
   reading; the input says it is paused. Typed text needs no model and is read.
 - segment splits the entry by the rules instead, so the entry is still
-  captured; its run records why (force segment later for the model's split).
-- extract, resolve, connect's embeddings and summary sheets, and propose's
-  done-match wait: nothing is called and nothing is half-written. Suggestions
-  from intentions already read, and links, need no model and are still made.
+  captured; its run records why (`for_budget`), and a retry once the budget
+  allows splits it again by the model.
+- resolve still matches names it knows; names it would have asked the model
+  or the embeddings about are decided by name alone, and the unclear ones
+  become questions for you, as when no model is configured.
+- extract, connect's embeddings and summary sheets, and propose's done-match
+  wait: nothing is called and nothing is half-written. Suggestions from
+  intentions already read, and links, need no model and are still made.
 - The entry shows "Paused: this month's model budget of $25 is used up. Raise
   AI_MONTHLY_LIMIT_USD or wait until next month." Try again does what waited.
 
 The settings screen and `GET /api/status` show the month's spend
 (`spend_month_usd`) and the ceiling (`monthly_limit_usd`, null for none). A
-single pass can go a little past the ceiling: it is checked before each call,
-not during one.
+pass checks before each of its paid calls, counting what it has spent so far,
+so it goes past the ceiling by at most one call. A run that fails part-way
+still records the cost of the calls it already paid for.
 
 Date words ("tomorrow", "by Friday") are classified by the model and turned
 into dates in code (`src/domain/when.ts`), counted from the day the entry is
@@ -401,7 +416,10 @@ server has credentials for.
 ## Export
 
 `GET /api/export` streams a zip of everything, one entry at a time, so memory
-stays bounded however large the journal grows:
+stays bounded however large the journal grows. All its reads run in one
+read-only, repeatable-read transaction, so the zip is the journal as it was
+when the export began, even if entries are added or processed meanwhile; it
+holds one database connection until the download ends.
 
 - `entries/<date>-entry-<id>/`: each original file (`01-audio.m4a`,
   `02-text.txt`, ...), `transcript.txt` (the entry as it reads now), and

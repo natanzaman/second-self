@@ -58,6 +58,11 @@ export class S3Storage implements Storage {
     }
   }
 
+  /** `stat` already throws on anything but a missing object. */
+  statStrict(key: string): Promise<{ size: number } | null> {
+    return this.stat(key);
+  }
+
   async read(key: string, range?: ByteRange): Promise<Readable> {
     const object = await this.client.send(
       new GetObjectCommand({ Bucket: this.bucket, Key: key, Range: range ? `bytes=${range.start}-${range.end}` : undefined }),

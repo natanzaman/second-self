@@ -5,7 +5,7 @@ import { sql } from "kysely";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { ai } from "../../ai";
-import { db } from "../../db";
+import { type Db, db } from "../../db";
 import type { EntryRow } from "../../db/schema";
 import { entityCounts } from "../../domain/entities";
 import { currentText, entryAssets } from "../../domain/entries";
@@ -32,9 +32,9 @@ type ExportedTable = (typeof TABLES)[number];
  * other row is written as stored, including the superseded and merged ones,
  * since nothing is ever deleted.
  */
-async function tablePage(table: ExportedTable, after: number, limit: number): Promise<{ id: number }[]> {
+async function tablePage(conn: Db, table: ExportedTable, after: number, limit: number): Promise<{ id: number }[]> {
   if (table === "entities") {
-    return db()
+    return conn
       .selectFrom("entities")
       .select(["id", "kind", "name", "aliases", "relation", "summary", "summary_rule_version", "first_seen_on", "last_seen_on", "mention_count", "entry_count", "merged_into_id", "archived_at", "user_edited_at", "created_at", "updated_at"])
       .where("id", ">", after)
@@ -42,7 +42,7 @@ async function tablePage(table: ExportedTable, after: number, limit: number): Pr
       .limit(limit)
       .execute();
   }
-  return db().selectFrom(table).selectAll().where("id", ">", after).orderBy("id").limit(limit).execute();
+  return conn.selectFrom(table).selectAll().where("id", ">", after).orderBy("id").limit(limit).execute();
 }
 
 /** Every row of a query that is read a page at a time, the next page starting after the last row seen. */
@@ -58,9 +58,9 @@ async function* paged<T>(page: (last: T | null, limit: number) => Promise<T[]>):
 }
 
 /** The entries in the order of the days they are about. */
-const entries = () =>
+const entries = (conn: Db) =>
   paged<EntryRow>((last, limit) => {
-    let scope = db().selectFrom("entries").selectAll();
+    let scope = conn.selectFrom("entries").selectAll();
     if (last) scope = scope.where(sql<boolean>`(occurred_on, id) > (${last.occurred_on}::date, ${last.id})`);
     return scope.orderBy("occurred_on").orderBy("id").limit(limit).execute();
   });
@@ -84,23 +84,23 @@ async function* jsonArray<T>(rows: AsyncIterable<T>, shape: (row: T) => unknown 
  * decided, and the tasks, schedule items, reminders, goals and core memories
  * that came of them.
  */
-async function* journalJson(exportedAt: string): AsyncGenerator<string> {
+async function* journalJson(conn: Db, exportedAt: string): AsyncGenerator<string> {
   yield `{"exported_at": ${JSON.stringify(exportedAt)},\n"entries": [`;
-  yield* jsonArray(entries(), (entry) => ({ ...entryBase(entry), folder: folderOf(entry), details: `${folderOf(entry)}/entry.json` }));
-  const rulebooks = await db().selectFrom("rulebooks").select(["pass", "version", "instructions", "params", "notes", "active"]).orderBy("pass").orderBy("version").execute();
+  yield* jsonArray(entries(conn), (entry) => ({ ...entryBase(entry), folder: folderOf(entry), details: `${folderOf(entry)}/entry.json` }));
+  const rulebooks = await conn.selectFrom("rulebooks").select(["pass", "version", "instructions", "params", "notes", "active"]).orderBy("pass").orderBy("version").execute();
   yield `],\n"rulebooks": ${JSON.stringify(rulebooks)}`;
   for (const table of TABLES) {
     yield `,\n${JSON.stringify(table)}: [`;
-    yield* jsonArray(paged<{ id: number }>((last, limit) => tablePage(table, last?.id ?? 0, limit)));
+    yield* jsonArray(paged<{ id: number }>((last, limit) => tablePage(conn, table, last?.id ?? 0, limit)));
     yield "]";
   }
   yield "\n}\n";
 }
 
 /** One entry's details: its inputs with every transcript version, its moments, and every pipeline run with its full input and output. */
-async function entryDetails(entry: EntryRow, inputs: unknown[]): Promise<string> {
-  const moments = await db().selectFrom("moments").selectAll().where("entry_id", "=", entry.id).orderBy("asset_id").orderBy("active").orderBy("position").execute();
-  const runs = await db().selectFrom("pipeline_runs").selectAll().where("entry_id", "=", entry.id).orderBy("id").execute();
+async function entryDetails(conn: Db, entry: EntryRow, inputs: unknown[]): Promise<string> {
+  const moments = await conn.selectFrom("moments").selectAll().where("entry_id", "=", entry.id).orderBy("asset_id").orderBy("active").orderBy("position").execute();
+  const runs = await conn.selectFrom("pipeline_runs").selectAll().where("entry_id", "=", entry.id).orderBy("id").execute();
   return JSON.stringify(
     {
       ...entryBase(entry),
@@ -169,28 +169,43 @@ export function journalRoutes(app: FastifyInstance): void {
     reply.header("Content-Type", "application/zip").header("Content-Disposition", `attachment; filename="second-self-export-${stamp}.zip"`);
 
     // One file at a time: each is read from storage only when the zip is ready for it.
+    // One listener of each kind serves every file, so none pile up on the zip.
+    let waiting: { name: string; resolve: () => void; reject: (error: Error) => void } | null = null;
+    let failed: Error | null = null;
+    archive.on("entry", (entry: { name: string }) => {
+      if (!waiting || entry.name !== waiting.name) return;
+      const { resolve } = waiting;
+      waiting = null;
+      resolve();
+    });
+    const stop = (error: Error) => {
+      failed ??= error;
+      const pending = waiting;
+      waiting = null;
+      pending?.reject(failed);
+    };
+    archive.on("error", stop);
+    // Closed before the end (the download was cancelled): stop reading, so the transaction ends.
+    archive.on("close", () => stop(new Error("The export was closed before it finished")));
     const add = (source: Readable | string, name: string, store = false) =>
       new Promise<void>((resolve, reject) => {
-        const done = (entry: { name: string }) => {
-          if (entry.name !== name) return;
-          archive.off("entry", done);
-          resolve();
-        };
-        archive.on("entry", done);
-        archive.once("error", reject);
+        if (failed) return reject(failed);
+        waiting = { name, resolve, reject };
         archive.append(source, { name, store });
       });
 
     // One entry at a time, so memory stays bounded however large the journal grows: its
     // files, then its details as entries/<folder>/entry.json. journal.json comes last, streamed.
-    const build = async () => {
-      for await (const entry of entries()) {
+    // Every read is in one read-only, repeatable-read transaction, so all the pages see
+    // the journal as it was when the export began, whatever changes meanwhile.
+    const build = async (conn: Db) => {
+      for await (const entry of entries(conn)) {
         const folder = folderOf(entry);
-        const text = await currentText(entry.id);
+        const text = await currentText(entry.id, conn);
         if (text) await add(text, `${folder}/transcript.txt`);
 
-        const assets = await entryAssets(entry.id);
-        const files = assets.length ? await db().selectFrom("files").selectAll().where("asset_id", "in", assets.map((asset) => asset.id)).execute() : [];
+        const assets = await entryAssets(entry.id, conn);
+        const files = assets.length ? await conn.selectFrom("files").selectAll().where("asset_id", "in", assets.map((asset) => asset.id)).execute() : [];
         const inputs = [];
         for (const asset of assets) {
           const name = `${String(asset.position + 1).padStart(2, "0")}-${asset.kind}`;
@@ -198,21 +213,26 @@ export function journalRoutes(app: FastifyInstance): void {
           if (asset.kind === "text") await add(asset.body ?? "", `${folder}/${name}.txt`);
           else if (original) await add(await storage().read(original.key), `${folder}/${name}${path.extname(original.filename) || ".bin"}`, true);
 
-          const versions = await db().selectFrom("transcripts").selectAll().where("asset_id", "=", asset.id).orderBy("version").execute();
+          const versions = await conn.selectFrom("transcripts").selectAll().where("asset_id", "=", asset.id).orderBy("version").execute();
           const { media_url: _media, playback_url: _playback, ...summary } = inputSummary(asset, files);
           inputs.push({ ...summary, transcripts: versions.map((row) => ({ ...transcript(row), segments: row.segments, uncertain: row.uncertain })) });
         }
-        await add(await entryDetails(entry, inputs), `${folder}/entry.json`);
+        await add(await entryDetails(conn, entry, inputs), `${folder}/entry.json`);
       }
 
-      await add(Readable.from(journalJson(new Date().toISOString())), "journal.json");
+      await add(Readable.from(journalJson(conn, new Date().toISOString())), "journal.json");
       await archive.finalize();
     };
 
-    build().catch((error) => {
-      console.error(`export failed: ${(error as Error).constructor.name}`);
-      archive.destroy(error as Error);
-    });
+    db()
+      .transaction()
+      .setIsolationLevel("repeatable read")
+      .setAccessMode("read only")
+      .execute(build)
+      .catch((error) => {
+        console.error(`export failed: ${(error as Error).constructor.name}`);
+        archive.destroy(error as Error);
+      });
     return reply.send(archive);
   });
 }
