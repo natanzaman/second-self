@@ -1,6 +1,6 @@
-import { suggestionChanges } from "@second-self/shared";
+import { trackShapeProblems, type Track } from "@second-self/shared";
 import { describe, expect, it } from "vitest";
-import { offerChanges, offerHeadline, offerProblem, offerState, offerText } from "../src/lib/trackOffer";
+import { offerChanges, offerHeadline, offerProblem, offerState, offerStateFromTrack, offerText, problemShown } from "../src/lib/trackOffer";
 
 const daily = { title: "Read 10 pages", track_kind: "daily" as const, days_of_week: null, times_per_week: null, nudge_time: "22:00", group_id: null, started_on: "2026-12-01" };
 
@@ -20,9 +20,10 @@ describe("the offer to start a track", () => {
     expect(count).toMatchObject({ days_of_week: null, times_per_week: 4 });
     const stop = offerChanges({ ...state, kind: "avoid" });
     expect(stop).toMatchObject({ track_kind: "avoid", days_of_week: null, times_per_week: null, nudge_time: null });
-    for (const changes of [offerChanges(state), days, count, stop]) expect(suggestionChanges.safeParse(changes).success).toBe(true);
+    const problems = (changes: ReturnType<typeof offerChanges>) => trackShapeProblems(changes.track_kind!, { days_of_week: changes.days_of_week as never, times_per_week: changes.times_per_week });
+    for (const changes of [offerChanges(state), days, count, stop]) expect(problems(changes)).toEqual([]);
     // A weekly shape with no days is refused by the same rules the journal holds.
-    expect(suggestionChanges.safeParse({ track_kind: "weekly", days_of_week: null, times_per_week: null }).success).toBe(false);
+    expect(trackShapeProblems("weekly", { days_of_week: null, times_per_week: null })).not.toEqual([]);
   });
 
   it("says what is missing", () => {
@@ -43,5 +44,18 @@ describe("the offer to start a track", () => {
     expect(offerHeadline({ ...state, kind: "avoid", title: "Scrolling after midnight" })).toBe("Stop doing: Scrolling after midnight");
     expect(offerText(daily)).toBe("Every day, nudged at 22:00");
     expect(offerText({ ...daily, track_kind: "avoid" })).toBe("Stop doing");
+  });
+
+  it("shows why it can't start, even when the title was cleared", () => {
+    const state = offerState(daily, "Read 10 pages");
+    expect(problemShown({ ...state, title: "" })).toBe("Say what to track.");
+    expect(problemShown(state)).toBeNull();
+  });
+
+  it("starts again from the track made before, whose shape stays as it was made", () => {
+    const track = { id: 9, kind: "weekly", title: "Gym, renamed", group_id: 3, nudge_time: "07:30", days_of_week: [2, 4], times_per_week: null } as unknown as Track;
+    expect(offerStateFromTrack(track)).toEqual({ title: "Gym, renamed", kind: "weekly", byDays: true, days: [2, 4], times: 3, group: 3, nudge: "07:30" });
+    const count = { ...track, days_of_week: null, times_per_week: 2 } as Track;
+    expect(offerStateFromTrack(count)).toMatchObject({ byDays: false, times: 2, days: [1, 3, 5] });
   });
 });

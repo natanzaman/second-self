@@ -1,4 +1,4 @@
-import type { SuggestionProposal, TrackOfferKind } from "@second-self/shared";
+import type { SuggestionProposal, Track, TrackOfferKind } from "@second-self/shared";
 import { shapeText } from "./tracks";
 
 // The inbox's offer to start a track ("Want to start tracking this?"): what the
@@ -33,6 +33,24 @@ export function offerState(proposal: SuggestionProposal, title: string): OfferSt
   };
 }
 
+/**
+ * An offer accepted, undone and shown again: it starts from the track made the
+ * first time (kept, archived), whose title, group and nudge can still change.
+ * Its shape was set when it was made, so the card shows it without controls.
+ */
+export function offerStateFromTrack(track: Track): OfferState {
+  const kind: TrackOfferKind = track.kind === "weekly" || track.kind === "avoid" ? track.kind : "daily";
+  return {
+    title: track.title,
+    kind,
+    byDays: kind === "weekly" ? track.times_per_week == null : true,
+    days: track.days_of_week?.length ? [...track.days_of_week].sort((a, b) => a - b) : [1, 3, 5],
+    times: track.times_per_week ?? 3,
+    group: track.group_id,
+    nudge: track.nudge_time,
+  };
+}
+
 /** The whole shape, as accepting sends it. The journal keeps only what differs from its proposal. */
 export function offerChanges(state: OfferState): SuggestionProposal {
   const weekly = state.kind === "weekly";
@@ -51,6 +69,11 @@ export function offerProblem(state: OfferState): string | null {
   if (!state.title.trim()) return "Say what to track.";
   if (state.kind === "weekly" && state.byDays && state.days.length === 0) return "Choose at least one day.";
   return null;
+}
+
+/** The line under the buttons when "Start tracking" is off: any problem, a blank title included. */
+export function problemShown(state: OfferState): string | null {
+  return offerProblem(state);
 }
 
 /** "Every day", "Mon, Thu", "3 times a week", "Stop doing". */

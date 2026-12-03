@@ -12,7 +12,7 @@ import { SuggestionBlock } from "./SuggestionBlock";
 
 /**
  * The suggestion inbox. Your entries propose things here; nothing reaches your
- * tasks, schedule or reminders until you accept it.
+ * tasks, schedule, reminders or tracks until you accept it.
  */
 export function Inbox() {
   const router = useRouter();
@@ -87,7 +87,7 @@ export function Inbox() {
     <Screen>
       {!wide && <LinkText variant="small" soft label="Back to today" onPress={() => router.navigate("/today")} style={{ alignSelf: "flex-start", marginBottom: 24 }} />}
       <ScreenTitle>Inbox</ScreenTitle>
-      <T soft>What your entries suggested. Nothing becomes a task, a reminder or part of your schedule until you accept it.</T>
+      <T soft>What your entries suggested. Nothing becomes a task, a reminder, a track or part of your schedule until you accept it.</T>
 
       {problem && (
         <Notice style={{ marginTop: 16 }}>

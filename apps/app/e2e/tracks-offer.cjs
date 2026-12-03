@@ -173,7 +173,22 @@ function seed(today) {
   check("undone, the track leaves the Tracks tab", (await card("Read 10 pages").count()) === 0);
   await page.goto(`${BASE}/inbox`);
   await offer("Read 10 pages").waitFor();
-  await offer("Read 10 pages").locator('[aria-label="Start tracking: Read 10 pages"]').click();
+  const again = offer("Read 10 pages");
+  await again.locator('[data-testid="track-offer-shape-locked"]').waitFor();
+  check(
+    "offered again, it starts from the track it made: the shape is shown, not changeable",
+    /Read 10 pages, Mon, Thu/.test(await again.innerText()) && /Group:\s*Mind/.test(await again.innerText()) && (await again.locator('[role="radio"][aria-label="Every day"]').count()) === 0 && (await again.locator('[role="checkbox"]').count()) === 0,
+    (await again.innerText()).replace(/\n/g, " | "),
+  );
+
+  // --- a blank title says why it can't start ---
+  const swim = offer("Swim");
+  await swim.locator('[aria-label="Change what it\'s called"]').click();
+  await swim.getByRole("textbox", { name: "What" }).fill("");
+  check("with the title cleared, it says what is missing and won't start", /Say what to track\./.test(await swim.innerText()) && (await swim.locator('[aria-label="Start tracking: Swim"]').getAttribute("aria-disabled")) === "true");
+  await swim.getByRole("textbox", { name: "What" }).fill("Swim");
+
+  await again.locator('[aria-label="Start tracking: Read 10 pages"]').click();
   await decided("Read 10 pages").waitFor();
   await decided("Read 10 pages").getByRole("link", { name: "Open the track" }).click();
   await page.waitForURL(new RegExp(`/tracks/${made.id}$`));

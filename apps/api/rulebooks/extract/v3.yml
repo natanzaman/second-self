@@ -84,14 +84,19 @@ instructions: |
                       sunday). "times_per_week" for a number of times a week: "three times a week",
                       "twice a week", "once a week". Otherwise "none": a one-off plan ("tomorrow I'll
                       run"), "more often", "regularly", "most days", "a few times a week", or any
-                      frequency with no number or days said.
+                      frequency with no number or days said. A plan for a particular day is "none",
+                      even when a weekday is named: "on Friday I'll call the bank", "next Monday I'm
+                      seeing Dan", "this Saturday we go hiking". Only "every", "each", or a plural
+                      ("on Mondays") makes a weekday regular.
       weekdays        for weekly_days only: the days named, in lower case ("monday", "thursday").
                       Otherwise empty.
       times_per_week  for times_per_week only: the number said, 1 to 7. Otherwise 0.
       stop            true when the writer wants to stop, quit or cut out something: "I need to stop
                       scrolling after midnight", "no more coffee after 2", "never again", "I'm quitting
                       sugar", "cut out the late snacks". Then pattern is "none" unless a frequency was
-                      also said. Otherwise false.
+                      also said. Otherwise false. "Stop" for a visit or a pause is not a stop: "stop by
+                      the pharmacy", "stop at Mum's on the way", "stop off for petrol", "stop in at the
+                      office" are one-off plans, stop false.
       title           when pattern is not "none" or stop is true: what is done, without how often,
                       as a short instruction starting with a verb ("Read 10 pages", "Go to the gym");
                       for a stop, the thing to stop, as a short phrase starting with a capital

@@ -267,7 +267,8 @@ describe("accepting a track offer", () => {
     const today = dayIn("UTC");
     await api.request("PUT", `/api/tracks/${accepted.json.track.id}/days/${today}`, { body: { state: "kept" } });
     const reopened = await api.post(`/api/suggestions/${row.id}/reopen`);
-    expect(reopened.json.suggestion).toMatchObject({ status: "pending", result: null });
+    // Waiting again, it names the track it made, which accepting brings back.
+    expect(reopened.json.suggestion).toMatchObject({ status: "pending", result: { track_id: accepted.json.track.id } });
     const archived = await db().selectFrom("tracks").selectAll().executeTakeFirstOrThrow();
     expect([archived.status, archived.status_before_undo]).toEqual(["archived", "active"]);
     expect((await api.get("/api/tracks")).json.tracks).toEqual([]);
@@ -352,5 +353,151 @@ describe("accepting a track offer", () => {
     await db().updateTable("suggestions").set({ proposal: json({ title: "Broken" }) }).where("id", "=", broken.id).execute();
     const response = await api.post(`/api/suggestions/${broken.id}/accept`);
     expect([response.status, response.json.message]).toEqual([422, "Choose every day, certain days or stop doing."]);
+  });
+});
+
+describe("review fixes", () => {
+  let api: Client;
+  const setUp = async () => {
+    api = await client();
+    await api.signIn(await createOwner());
+  };
+  const offer = (title: string, proposal: Record<string, unknown>, at?: Awaited<ReturnType<typeof passage>>) =>
+    suggestion("track", title, { at, ruleVersion: "propose@3", proposal: { track_kind: "daily", days_of_week: null, times_per_week: null, nudge_time: null, group_id: null, started_on: "2026-11-20", ...proposal } });
+
+  test("1. accepted again after an undo, a new title, group and nudge are applied; a new shape is refused; the decision is what stands", async () => {
+    await setUp();
+    const group = (await api.post("/api/track-groups", { name: "Mind" })).json.group;
+    const row = await offer("Read 10 pages", { nudge_time: "22:00" });
+    const first = await api.post(`/api/suggestions/${row.id}/accept`, { changes: { track_kind: "weekly", days_of_week: [1, 4] } });
+    await api.post(`/api/suggestions/${row.id}/reopen`);
+
+    // Pending again, the offer says which track accepting will bring back.
+    const listed = (await api.get("/api/suggestions")).json.suggestions.find((one: { id: number }) => one.id === row.id);
+    expect(listed.result).toEqual({ track_id: first.json.track.id });
+
+    const shape = await api.post(`/api/suggestions/${row.id}/accept`, { changes: { track_kind: "daily", days_of_week: null } });
+    expect([shape.status, shape.json.message]).toEqual([422, "A track's shape is set when it is made. Change it on the track's page, or make a new track."]);
+    const days = await api.post(`/api/suggestions/${row.id}/accept`, { changes: { track_kind: "weekly", days_of_week: [2] } });
+    expect(days.status).toBe(422);
+    expect((await reloadSuggestion(row.id)).status).toBe("pending");
+
+    // The track's own shape sent back is no change; title, group and nudge are applied.
+    const again = await api.post(`/api/suggestions/${row.id}/accept`, {
+      changes: { title: "Read before bed", track_kind: "weekly", days_of_week: [1, 4], times_per_week: null, group_id: group.id, nudge_time: "21:00" },
+    });
+    expect(again.status).toBe(200);
+    expect(again.json.track).toMatchObject({ id: first.json.track.id, title: "Read before bed", kind: "weekly", days_of_week: [1, 4], group_id: group.id, nudge_time: "21:00", status: "active" });
+    expect(again.json.suggestion).toMatchObject({
+      edited: true,
+      decision: { title: "Read before bed", track_kind: "weekly", days_of_week: [1, 4], group_id: group.id, nudge_time: "21:00" },
+    });
+
+    // Undone and accepted again with nothing changed: the decision says what the track is, not nothing.
+    await api.post(`/api/suggestions/${row.id}/reopen`);
+    const plain = await api.post(`/api/suggestions/${row.id}/accept`);
+    expect(plain.json.suggestion).toMatchObject({ edited: true, decision: { title: "Read before bed", nudge_time: "21:00" } });
+
+    // A group that does not exist is refused as PATCH refuses it.
+    await api.post(`/api/suggestions/${row.id}/reopen`);
+    const bad = await api.post(`/api/suggestions/${row.id}/accept`, { changes: { group_id: 999 } });
+    expect([bad.status, bad.json.message]).toEqual([422, "That group does not exist."]);
+  });
+
+  test("2. a one-off day is not a habit: 'stop by the bank tomorrow' stays a task; 'every Monday' stays a track", async () => {
+    const tomorrow = addDays(TODAY, 1);
+    const monday = addDays(TODAY, ((1 - new Date(`${TODAY}T00:00:00Z`).getUTCDay() + 7) % 7) || 7);
+    const { entry } = await read("Tomorrow I need to stop by the bank. I'll run every day starting tomorrow. I'll go to the gym every Monday.", {
+      bank: {
+        items: [
+          intention("Stop by the bank", "Tomorrow I need to stop by the bank", "need", { when: when({ words: "Tomorrow", day: "tomorrow" }), recurrence: often({ stop: true, title: "The bank" }) }),
+          intention("Run", "I'll run every day starting tomorrow", "plan", { when: when({ words: "tomorrow", day: "tomorrow" }), recurrence: often({ pattern: "daily", title: "Run" }) }),
+          intention("Go to the gym", "I'll go to the gym every Monday", "plan", { when: when({ words: "every Monday", day: "monday" }), recurrence: often({ pattern: "weekly_days", weekdays: ["monday"], title: "Go to the gym" }) }),
+        ],
+      },
+    });
+    expect((await suggestions("pending")).map((row) => [row.kind, row.title, (row.proposal as { due_on?: string; date?: string }).due_on ?? (row.proposal as { date?: string }).date ?? null])).toEqual([
+      ["task", "Stop by the bank", tomorrow],
+      ["schedule_block", "Run", tomorrow],
+      ["track", "Go to the gym", null],
+    ]);
+    expect(monday).toBeTruthy();
+    expect(entry.id).toBeGreaterThan(0);
+  });
+
+  test("3. in one entry, a task and a track offer alike do not knock each other out, in either order", async () => {
+    const said = {
+      mum: {
+        items: [
+          intention("Call mum", "I need to call mum", "need"),
+          intention("Call mum every Sunday", "I'll call mum every Sunday", "plan", { recurrence: often({ pattern: "weekly_days", weekdays: ["sunday"], title: "Call mum" }) }),
+        ],
+      },
+    };
+    await read("I need to call mum. I'll call mum every Sunday.", said);
+    expect((await suggestions("pending")).map((row) => [row.kind, row.title])).toEqual([["task", "Call mum"], ["track", "Call mum"]]);
+
+    await db().updateTable("suggestions").set({ status: "withdrawn" }).execute();
+    await read("Mum. I'll call mum every Sunday, and I need to call mum.", { Mum: { items: [...said.mum.items].reverse() } });
+    expect((await suggestions("pending")).map((row) => [row.kind, row.title])).toEqual([["track", "Call mum"], ["task", "Call mum"]]);
+  });
+
+  test("4. a title longer than a track's is refused on accept, and createTrack refuses one on every path", async () => {
+    await setUp();
+    const row = await offer("Read 10 pages", {});
+    const long = await api.post(`/api/suggestions/${row.id}/accept`, { changes: { title: "x".repeat(201) } });
+    expect([long.status, long.json.message]).toEqual([422, "Keep the title to 200 characters."]);
+    expect(await db().selectFrom("tracks").selectAll().execute()).toEqual([]);
+    const { createTrack } = await import("../src/domain/tracks");
+    await expect(createTrack({ kind: "daily", title: "y".repeat(201) }, TODAY)).rejects.toThrow("Keep the title to 200 characters.");
+  });
+
+  test("5. part of a shape is accepted when, with the rest of the proposal, it fits", async () => {
+    await setUp();
+    const row = await offer("Gym", { track_kind: "weekly", days_of_week: [1, 3] });
+    const accepted = await api.post(`/api/suggestions/${row.id}/accept`, { changes: { track_kind: "weekly" , title: "Gym" } });
+    expect(accepted.status).toBe(200);
+    expect(accepted.json.track).toMatchObject({ kind: "weekly", days_of_week: [1, 3] });
+    const swim = await offer("Swim", { track_kind: "weekly", days_of_week: [1, 3] });
+    const counted = await api.post(`/api/suggestions/${swim.id}/accept`, { changes: { track_kind: "weekly", days_of_week: null, times_per_week: 2 } });
+    expect(counted.json.track).toMatchObject({ days_of_week: null, times_per_week: 2 });
+  });
+
+  test("6. an offer waiting from an archived entry does not block; an accepted offer's track title does", async () => {
+    await setUp();
+    const said = (words: string, title: string) => ({ [words]: { items: [intention(title, words, "need", { recurrence: often({ pattern: "daily", title }) })] } });
+    const hidden = await read("I need to floss every day.", said("I need to floss every day", "Floss"));
+    await api.post(`/api/entries/${hidden.entry.id}/archive`);
+    await read("Floss every day, I need to.", said("Floss every day", "Floss"));
+    expect((await suggestions("pending")).map((row) => row.entry_id)).toEqual([hidden.entry.id, hidden.entry.id + 1]);
+
+    // Accepted renamed, then archived by the owner: the new name is still what was decided lately.
+    const row = await offer("Read 10 pages", {});
+    const made = await api.post(`/api/suggestions/${row.id}/accept`, { changes: { title: "Evening reading" } });
+    await api.patch(`/api/tracks/${made.json.track.id}`, { status: "archived" });
+    const again = await read("I need some evening reading every day.", said("evening reading every day", "Evening reading"));
+    expect(await skippedOf(again.entry)).toEqual([["Evening reading", "already accepted before"]]);
+  });
+
+  test("7. a re-read entry offers no track beside what was accepted from it; a forced re-run withdraws waiting offers under any version", async () => {
+    const { entry } = await read(HABITS, habits, { versions: { propose: 2 } });
+    const task = (await suggestions("pending")).find((row) => row.title === "Swim three times a week")!;
+    await db().updateTable("suggestions").set({ status: "accepted", decided_at: new Date(Date.now() - 60 * 86_400_000) }).where("id", "=", task.id).execute();
+
+    const llm = new RoutedLlm({ extraction: extracting(habits) });
+    await ai.with({ llm }, () => process(entry, { trigger: "rerun", force: ["propose"] }));
+    expect((await suggestions("pending")).filter((row) => row.kind === "track").map((row) => row.title)).toEqual(["Read 10 pages", "Go to the gym", "Scrolling after midnight"]);
+    expect(await skippedOf(entry)).toContainEqual(["Swim", "already accepted from this entry"]);
+
+    await ai.with({ llm }, () => process(entry, { trigger: "rerun", force: ["propose"], versions: { propose: 2 } }));
+    expect((await suggestions("pending")).filter((row) => row.kind === "track")).toEqual([]);
+  });
+});
+
+describe("extract v3's instructions", () => {
+  test("2a: says what is not recurring and not a stop", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const text = await readFile(new URL("../rulebooks/extract/v3.yml", import.meta.url), "utf8");
+    for (const phrase of ["stop by", "stop at", "stop off", "for a particular day"]) expect(text).toContain(phrase);
   });
 });

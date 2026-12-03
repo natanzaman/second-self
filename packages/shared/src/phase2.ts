@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isoDate } from "./dates";
 import type { EntryKind, ISODate, ISODateTime } from "./domain";
-import { trackShapeProblems, type Track } from "./tracks";
+import type { Track } from "./tracks";
 
 // Phase 2: basic extraction and actions.
 //
@@ -166,19 +166,6 @@ export const suggestionProposal = z.object({
 });
 export type SuggestionProposal = z.infer<typeof suggestionProposal>;
 
-/**
- * Changes sent with an accept. A track's shape is checked by the same rules as
- * POST /api/tracks: with `track_kind`, its days or count a week must fit it.
- * The whole result (the proposal with the changes over it) is checked again
- * when it is accepted.
- */
-export const suggestionChanges = suggestionProposal.superRefine((changes, context) => {
-  if (!changes.track_kind) return;
-  for (const problem of trackShapeProblems(changes.track_kind, { days_of_week: changes.days_of_week, times_per_week: changes.times_per_week })) {
-    context.addIssue({ code: "custom", path: [problem.field], message: problem.message, params: { shape: true } });
-  }
-});
-
 export interface Suggestion {
   id: number;
   kind: SuggestionKind;
@@ -202,7 +189,7 @@ export interface Suggestion {
   decision: Record<string, unknown> | null;
   /**
    * What accepting it made. A goal makes a core memory and a goal track; its first step is a task on that track.
-   * A track offer makes a track (track_id).
+   * A track offer makes a track (track_id); an undone one, still pending, names the track accepting it again brings back.
    */
   result: { task_id?: number; event_id?: number; reminder_id?: number; core_memory_id?: number; track_id?: number } | null;
   created_at: ISODateTime;
@@ -216,8 +203,14 @@ export interface SuggestionList {
   next_cursor: string | null;
 }
 
-/** POST /api/suggestions/:id/accept -> SuggestionDecision. `changes` makes it an edit. */
-export const acceptSuggestionRequest = z.object({ changes: suggestionChanges.optional() });
+/**
+ * POST /api/suggestions/:id/accept -> SuggestionDecision. `changes` makes it an edit. Only the fields' formats are checked here: a
+ * track's shape is checked on the whole result, the proposal with the changes
+ * over it, by the same rules as POST /api/tracks (trackShapeProblems). Accepting
+ * an undone track offer again brings its track back with the shape it has: a
+ * new title, group or nudge is applied, a new shape is refused.
+ */
+export const acceptSuggestionRequest = z.object({ changes: suggestionProposal.optional() });
 export type AcceptSuggestionRequest = z.input<typeof acceptSuggestionRequest>;
 
 /** POST /api/suggestions/accept -> { decisions: SuggestionDecision[] }. One tap for a whole plan. */

@@ -9,9 +9,10 @@ import { archiveGoal, rememberGoal } from "./memories";
 import { addDays, localDate, localParts, zonedToUtc } from "./time";
 import { acceptGoalTrack, acceptTrackOffer, archiveGoalTrack, presentTrack } from "./tracks";
 
-// The inbox. The system proposes; nothing becomes a task, a schedule item or a
-// reminder until you accept it. Every decision is kept on the suggestion beside
-// the rule version that produced it, and that record is how the rules improve.
+// The inbox. The system proposes; nothing becomes a task, a schedule item, a
+// reminder or a track until you accept it. Every decision is kept on the
+// suggestion beside the rule version that produced it, and that record is how
+// the rules improve.
 
 const PAGE = 50;
 
@@ -104,6 +105,9 @@ export async function presentSuggestions(rows: SuggestionRow[], conn: Db = db())
       if (made.reminders.has(row.id)) result.reminder_id = made.reminders.get(row.id);
       if (row.core_memory_id !== null) result.core_memory_id = row.core_memory_id;
       if ((row.kind === "goal" || row.kind === "track") && tracks.has(row.id)) result.track_id = tracks.get(row.id);
+    } else if (row.status === "pending" && row.kind === "track" && tracks.has(row.id)) {
+      // An undone track offer: accepting it again brings this track back, with the shape it has.
+      result = { track_id: tracks.get(row.id) };
     }
     return {
       id: row.id,
@@ -179,6 +183,7 @@ async function acceptIn(tx: Db, id: number, changes: SuggestionProposal, now: Da
 
   const made: Made = {};
   let coreMemoryId: number | null = null;
+  let standing: Record<string, unknown> | null = null;
 
   switch (row.kind) {
     case "task":
@@ -208,16 +213,18 @@ async function acceptIn(tx: Db, id: number, changes: SuggestionProposal, now: Da
     }
     case "track":
       // An offer to start keeping track of something: made as POST /api/tracks makes one (src/domain/tracks.ts).
-      made.track = await acceptTrackOffer(tx, row, { ...final, title }, localDate(now, await ownerZone(tx)));
+      // Accepted again after an undo, the track it made comes back, and the decision is what stands on it.
+      ({ track: made.track, decision: standing } = await acceptTrackOffer(tx, row, { ...final, title }, changes, localDate(now, await ownerZone(tx))));
       break;
     default:
       throw invalid("This one is a question. Answer it instead.");
   }
 
-  const edited = Object.keys(edits).length > 0;
+  const decision = standing ?? edits;
+  const edited = Object.keys(decision).length > 0;
   const updated = await tx
     .updateTable("suggestions")
-    .set({ status: "accepted", edited, decision: edited ? json(edits) : null, core_memory_id: coreMemoryId, decided_at: now, updated_at: now })
+    .set({ status: "accepted", edited, decision: edited ? json(decision) : null, core_memory_id: coreMemoryId, decided_at: now, updated_at: now })
     .where("id", "=", row.id)
     .returningAll()
     .executeTakeFirstOrThrow();

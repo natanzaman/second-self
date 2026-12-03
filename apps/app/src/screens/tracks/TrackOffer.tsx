@@ -1,8 +1,8 @@
-import { TRACK_OFFER_KINDS, type Suggestion, type SuggestionProposal, type TrackGroup, type TrackOfferKind } from "@second-self/shared";
+import { TRACK_OFFER_KINDS, type Suggestion, type SuggestionProposal, type Track, type TrackGroup, type TrackOfferKind } from "@second-self/shared";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { api } from "../../lib/api";
-import { offerChanges, offerHeadline, offerProblem, offerState, type OfferState } from "../../lib/trackOffer";
+import { offerChanges, offerHeadline, offerShape, offerState, offerStateFromTrack, problemShown, type OfferState } from "../../lib/trackOffer";
 import { SHAPE_NAMES } from "../../lib/tracks";
 import { useTheme } from "../../theme";
 import { Button, Field, LinkText, Row } from "../../ui/controls";
@@ -23,6 +23,8 @@ interface Props {
  * The offer to start a track, under the words it came from: the proposed title
  * and shape, and what can be changed before starting it (the shape, its days
  * or count a week, a group and a nudge). Nothing is made until "Start tracking".
+ * An offer accepted and then undone already has its track: the card starts from
+ * that track, and its shape can no longer change here (the journal refuses it).
  */
 export function TrackOffer({ suggestion, busy, onAccept, onDismiss }: Props) {
   const { colors } = useTheme();
@@ -30,6 +32,15 @@ export function TrackOffer({ suggestion, busy, onAccept, onDismiss }: Props) {
   const [groups, setGroups] = useState<TrackGroup[]>([]);
   const [open, setOpen] = useState<"title" | "group" | "nudge" | null>(null);
   const change = (next: Partial<OfferState>) => setState((current) => ({ ...current, ...next }));
+  const madeBefore = suggestion.result?.track_id ?? null;
+  const locked = madeBefore !== null;
+
+  useEffect(() => {
+    if (madeBefore === null) return;
+    api<{ track: Track }>(`/api/tracks/${madeBefore}`)
+      .then(({ track }) => setState(offerStateFromTrack(track)))
+      .catch(() => undefined);
+  }, [madeBefore]);
 
   useEffect(() => {
     api<{ groups: TrackGroup[] }>("/api/track-groups")
@@ -37,7 +48,7 @@ export function TrackOffer({ suggestion, busy, onAccept, onDismiss }: Props) {
       .catch(() => undefined);
   }, []);
 
-  const problem = offerProblem(state);
+  const problem = problemShown(state);
   const groupName = groups.find((group) => group.id === state.group)?.name ?? "None";
   const nudgeable = state.kind !== "avoid";
 
@@ -52,6 +63,12 @@ export function TrackOffer({ suggestion, busy, onAccept, onDismiss }: Props) {
         </T>
       </View>
 
+      {locked ? (
+        <T variant="small" soft testID="track-offer-shape-locked">
+          {offerShape(state)}. You started this before, so its shape stays as it was made; change it on the track's page.
+        </T>
+      ) : (
+        <>
       <View accessibilityRole="radiogroup" accessibilityLabel="Shape" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         {(TRACK_OFFER_KINDS as readonly TrackOfferKind[]).map((kind) => (
           <Chip key={kind} label={SHAPE_NAMES[kind]} selected={state.kind === kind} onPress={() => change({ kind })} />
@@ -74,6 +91,9 @@ export function TrackOffer({ suggestion, busy, onAccept, onDismiss }: Props) {
             <LinkText variant="small" label={state.byDays ? `any ${state.times} days a week` : "on set days"} onPress={() => change({ byDays: !state.byDays })} />
           </T>
         </View>
+      )}
+
+        </>
       )}
 
       <View style={{ borderTopWidth: 1, borderColor: colors.line, paddingTop: 10, gap: 10 }}>
@@ -107,7 +127,7 @@ export function TrackOffer({ suggestion, busy, onAccept, onDismiss }: Props) {
         <Button label="Start tracking" accessibilityLabel={`Start tracking: ${suggestion.title}`} disabled={busy || !!problem} onPress={() => onAccept(offerChanges(state))} />
         <Button quiet label="Not now" accessibilityLabel={`Not now: ${suggestion.title}`} disabled={busy} onPress={onDismiss} />
       </Row>
-      {problem && state.title.trim() !== "" && (
+      {problem && (
         <T variant="small" soft>
           {problem}
         </T>

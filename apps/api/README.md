@@ -449,12 +449,21 @@ worked out on read from the marked days (`track_days`, one row per marked day).
   `days_of_week` or `times_per_week`, `nudge_time` (the time said, or the
   part of the day's hour from `part_of_day_times`; never for a stop),
   `group_id` and `started_on` (the entry's day). It is not offered when an
-  active or paused track's title is alike, or the same offer is waiting or was
-  decided within `duplicate_window_days`. Accepting (with changes to the
-  title, shape, days, group or nudge, checked by the same shape rules) makes
-  the track through `createTrack`, as `POST /api/tracks` does, linked by
-  `suggestion_id`, and `result.track_id` points at it. Undo and accepting again
-  work as for a goal's track. A rulebook version only applies to entries read
+  active or paused track's title is alike (its own title, or the title of the
+  track an accepted offer made), the same offer is waiting (from an entry not
+  archived) or was decided within `duplicate_window_days`, or something alike
+  was already accepted from the same entry. An intention with a one-off day
+  ("tomorrow", "on Friday") is not a habit, except a weekday that is one of
+  its set days. In one entry, offers are only compared with other offers, and
+  tasks never with offers. Accepting (with changes to the title, shape, days,
+  group or nudge; the shape is checked on the proposal with the changes, by
+  the same rules) makes the track through `createTrack`, as `POST /api/tracks`
+  does, linked by `suggestion_id`, and `result.track_id` points at it (also
+  while it waits again after an undo). Undo puts the track aside; accepting
+  again brings the same track back, applies a new title, group or nudge as
+  `PATCH` would, and refuses a new shape (422): the decision kept is what the
+  track then is. A forced re-run withdraws waiting offers under any propose
+  version. A rulebook version only applies to entries read
   after it is active, or read again (`pipeline:rerun`, a correction, Try
   again): old entries are not offered anything on their own.
 
