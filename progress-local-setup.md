@@ -439,3 +439,28 @@ piece 3; not on main and not deployed to Render.
 ## 2026-12-03: Backups merged to main
 - Natan said "merge it". origin/main had moved to 84ce7e9 (Tracks piece 1, with migration 009_tracks), so I merged it into claude/project-thread-yccdn6 and renamed the unreleased 009_backups.sql to 010_backups.sql (it never ran on real data). Conflicts in schema.ts, port.test.ts, test setup and this log: both sides kept.
 - Checks on the merged tree: npm test 530 API + 24 app passed; typecheck 0; build 0. Then merged --no-ff into main and pushed as a fast-forward.
+
+## 2026-12-03: Tracks, piece 2 (app screens and nudges)
+
+What: the Tracks tab (Today / Not today / Goals, group chips and a group manager), a
+track's page (stats, month grid to mark, clear, slip, add amounts and notes; edit,
+pause, finish, archive), a goal's page (steps as tasks, add a step, progress), the
+new-track form, a Tracks block on Today, and nudges at a track's nudge time (server push
+through the reminder engine, at most once per due day; local notifications on a phone
+without the server's Apple key). Phone tabs: Capture, Today, Tracks, Timeline, People;
+Search moved to the top of Timeline. Wide rail keeps Search and adds Tracks.
+
+Commits: ee4f18f (nudges), 0d686a4 (UI), b58e8fd (11 findings of an independent Opus
+high review, each with a regression test seen failing where runnable: APNs payload under
+`body` so a tap opens the track, reload on foreground and no stale-day marks, local
+nudges without push, no immediate nudge for a time already past (`nudge_set_at`), the
+nudge window crossing midnight, avoid card counts, month from the journal's day,
+Search on Timeline's error state, double group creation). Merged origin/main (backups,
+which took migration 010), so the nudge migration is now `011_track_nudges.sql`.
+
+Checks (by me on the merged branch): npm test 545 API + 49 app passing, typecheck and
+build clean, browser checks tracks.cjs, phase2-screens.cjs, looks.cjs passing.
+
+Not verified: anything native (the nudge tap and local nudges on an iPhone), push to a
+real device. Not done: the inbox "start tracking" offer and entries ticking tracks
+(pieces 3 and 4). Not deployed to Render.
