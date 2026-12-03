@@ -1,11 +1,3 @@
-import { BricolageGrotesque_300Light } from "@expo-google-fonts/bricolage-grotesque/300Light";
-import { BricolageGrotesque_400Regular } from "@expo-google-fonts/bricolage-grotesque/400Regular";
-import { BricolageGrotesque_500Medium } from "@expo-google-fonts/bricolage-grotesque/500Medium";
-import { BricolageGrotesque_600SemiBold } from "@expo-google-fonts/bricolage-grotesque/600SemiBold";
-import { BricolageGrotesque_700Bold } from "@expo-google-fonts/bricolage-grotesque/700Bold";
-import { Literata_400Regular } from "@expo-google-fonts/literata/400Regular";
-import { Literata_400Regular_Italic } from "@expo-google-fonts/literata/400Regular_Italic";
-import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -17,39 +9,45 @@ import { prepareNotifications, syncLocalReminders, useNotificationTaps } from ".
 import { registerServiceWorker } from "../lib/serviceWorker";
 import { NotConfigured, SetUp, SignIn } from "../screens/Auth";
 import { SessionProvider, useSession } from "../session";
-import { useTheme } from "../theme";
-import { Shell } from "../ui/Shell";
+import { statusBarStyle } from "../looks";
+import { ThemeProvider, useLooks, useTheme } from "../theme";
+import { Shell, useWide } from "../ui/Shell";
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 registerServiceWorker();
 prepareNotifications();
 
 export default function RootLayout() {
-  // The fonts ship inside the app, so the journal reads the same with no connection.
-  const [fontsLoaded, fontError] = useFonts({
-    BricolageGrotesque_300Light,
-    BricolageGrotesque_400Regular,
-    BricolageGrotesque_500Medium,
-    BricolageGrotesque_600SemiBold,
-    BricolageGrotesque_700Bold,
-    Literata_400Regular,
-    Literata_400Regular_Italic,
-  });
-  const { colors, dark } = useTheme();
-
   return (
     <SafeAreaProvider>
-      <StatusBar style={dark ? "light" : "dark"} />
+      <ThemeProvider>
+        <Root />
+      </ThemeProvider>
+    </SafeAreaProvider>
+  );
+}
+
+function Root() {
+  // The fonts ship inside the app, so the journal reads the same with no
+  // connection. Only the chosen look's are loaded; the splash stays until they are.
+  const { ready: fontsReady } = useLooks();
+  const theme = useTheme();
+  const { colors } = theme;
+
+  return (
+    <>
+      {/* The paper is behind the bar here; the Shell takes over where it draws a skin's cover band. */}
+      <StatusBar style={statusBarStyle(theme, false)} />
       <View style={{ flex: 1, backgroundColor: colors.paper }}>
         {apiConfigured ? (
           <SessionProvider>
-            <Gate fontsReady={fontsLoaded || !!fontError} />
+            <Gate fontsReady={fontsReady} />
           </SessionProvider>
         ) : (
-          <Unconfigured fontsReady={fontsLoaded || !!fontError} />
+          <Unconfigured fontsReady={fontsReady} />
         )}
       </View>
-    </SafeAreaProvider>
+    </>
   );
 }
 
@@ -64,6 +62,7 @@ function Unconfigured({ fontsReady }: { fontsReady: boolean }) {
 function Gate({ fontsReady }: { fontsReady: boolean }) {
   const session = useSession();
   const { colors } = useTheme();
+  const wide = useWide();
   const ready = fontsReady && session.auth !== "loading";
 
   useEffect(() => {
@@ -77,7 +76,7 @@ function Gate({ fontsReady }: { fontsReady: boolean }) {
   return (
     <Shell>
       <Reminders />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: wide && colors.cover ? colors.cover : colors.paper } }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="entries/[id]" />
         <Stack.Screen name="people/[id]" />

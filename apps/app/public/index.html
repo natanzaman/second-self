@@ -3,8 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#edeff4" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#10142a" media="(prefers-color-scheme: dark)" />
+    <!-- The default look's paper (Afterhours). The app sets both to the chosen look's colours as it starts. -->
+    <meta name="theme-color" content="#141016" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141016" media="(prefers-color-scheme: dark)" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Second Self" />
     <meta name="referrer" content="no-referrer" />
@@ -13,22 +14,17 @@
     <link rel="apple-touch-icon" href="/icon-180.png" />
     <title>Second Self</title>
     <!--
-      Only what React Native for Web cannot express: the page behind the app, the
+      Only what React Native for Web cannot express: the page behind the app (in
+      the default look's colours until the app puts the chosen look's on it), the
       keyboard focus ring, and the sizing of the two pieces of raw markup
       (the QR code and the date control). No scripts live here, so the page works
       under a script-src 'self' policy; the service worker is registered by the app.
     -->
     <style id="expo-reset">
       :root {
-        --paper: #edeff4;
-        --ink: #1a2142;
-        color-scheme: light dark;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --paper: #10142a;
-          --ink: #e7e9f4;
-        }
+        --paper: #141016;
+        --ink: #f2eae1;
+        color-scheme: dark;
       }
       html,
       body {
@@ -56,6 +52,10 @@
         outline: 2.5px solid var(--ink) !important;
         outline-offset: 3px;
         border-radius: 4px;
+      }
+      /* On a journal skin's cover (the rail of a wide screen) the ring takes the cover's own text colour. */
+      [data-cover] :focus-visible {
+        outline-color: var(--ring-on-cover, var(--ink)) !important;
       }
       input:focus-visible,
       textarea:focus-visible {

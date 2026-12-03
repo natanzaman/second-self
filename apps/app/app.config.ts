@@ -47,8 +47,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         image: "./assets/splash-icon.png",
         imageWidth: 160,
         resizeMode: "contain",
-        backgroundColor: "#edeff4",
-        dark: { image: "./assets/splash-icon.png", backgroundColor: "#10142a" },
+        // The default look's paper (Afterhours), light and dark alike: a new phone opens on that look.
+        backgroundColor: "#141016",
+        dark: { image: "./assets/splash-icon.png", backgroundColor: "#141016" },
       },
     ],
     [

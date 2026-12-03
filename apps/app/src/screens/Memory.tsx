@@ -14,7 +14,7 @@ import { useCallback, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api, ApiError, OfflineError } from "../lib/api";
 import { dayAndMonth, weekday } from "../lib/dates";
-import { fonts, size, useTheme } from "../theme";
+import { displayType, size, useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
 import { Button, Choices, Field, LinkText, Notice, Row } from "../ui/controls";
 import { Screen, Section, useGo } from "../ui/Shell";
@@ -49,6 +49,7 @@ function shortDate(iso: string): string {
  */
 export function Memory() {
   const go = useGo();
+  const theme = useTheme();
   const params = useLocalSearchParams<{ id: string }>();
   const id = Number(params.id);
   const [detail, setDetail] = useState<CoreMemoryDetail | null>(null);
@@ -120,7 +121,7 @@ export function Memory() {
       <T variant="lead" soft>
         {MEMORY_KIND_NAMES[memory.kind]}
       </T>
-      <T accessibilityRole="header" testID="memory-title" style={{ fontFamily: fonts.bold, fontSize: size.h1, lineHeight: 38, letterSpacing: -0.64, marginTop: 2 }}>
+      <T accessibilityRole="header" testID="memory-title" style={[displayType(theme, { fontSize: size.h1, lineHeight: 38, letterSpacing: -0.64 }), { marginTop: 2 }]}>
         {memory.statement}
       </T>
       <T variant="small" soft testID="memory-level" style={{ marginTop: 8 }}>

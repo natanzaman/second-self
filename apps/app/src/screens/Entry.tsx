@@ -26,13 +26,14 @@ import { useOutbox } from "../lib/outbox/useOutbox";
 import { kindOf, pickAddition } from "../lib/pick";
 import { canRecord, startRecording, type Recording } from "../lib/recorder";
 import { SUGGESTION_NAMES } from "../lib/when";
-import { fonts, size, useTheme } from "../theme";
+import { displayType, readingType, size, useTheme, type Theme } from "../theme";
 import { confirm } from "../ui/confirm";
 import { Button, Disclosure, LinkText, Notice, Row } from "../ui/controls";
 import { DateField } from "../ui/DateField";
 import { AudioPlayer, VideoPlayer, type PlayerHandle } from "../ui/players";
 import { Screen, Section, useGo, type ScrollHandle } from "../ui/Shell";
 import { Mark, T } from "../ui/Text";
+import { Paper } from "../ui/Paper";
 import { KIND_FOR_ITEM, RememberForm, type Passage } from "./Remember";
 import { entryStatus } from "./Timeline";
 import { Working } from "./Working";
@@ -42,7 +43,8 @@ const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, {
 
 export function EntryScreen() {
   const go = useGo();
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   const params = useLocalSearchParams<{ id: string; moment?: string }>();
   const id = Number(params.id);
   const target = params.moment ? Number(params.moment) : null;
@@ -109,7 +111,7 @@ export function EntryScreen() {
       <T variant="lead" soft>
         {weekday(entry.occurred_on)}
       </T>
-      <T accessibilityRole="header" testID="entry-date" style={{ fontFamily: fonts.bold, fontSize: size.display, lineHeight: size.display + 2, letterSpacing: -1.3 }}>
+      <T accessibilityRole="header" testID="entry-date" style={displayType(theme, { fontSize: size.display, lineHeight: size.display + 2, letterSpacing: -1.3 })}>
         {dayAndMonth(entry.occurred_on)}
       </T>
       <Row style={{ marginTop: 10 }}>
@@ -215,7 +217,8 @@ interface InputBlockProps {
 }
 
 function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorrect, onConfirm, onRemembered }: InputBlockProps) {
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -258,7 +261,7 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
       {input.media_url && <InputMedia input={input} registerPlayer={registerPlayer} />}
 
       {input.status === "failed" && (
-        <T variant="small" weight="semibold" color={colors.record}>
+        <T variant="small" weight="semibold" color={colors.alert}>
           {input.status_detail}
         </T>
       )}
@@ -277,7 +280,7 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
 
       {editing ? (
         <View style={{ gap: 16 }}>
-          <TextInput accessibilityLabel="Corrected text" multiline autoFocus textAlignVertical="top" value={draft} onChangeText={setDraft} style={[textArea(colors), { minHeight: 224 }]} />
+          <TextInput accessibilityLabel="Corrected text" multiline autoFocus textAlignVertical="top" value={draft} onChangeText={setDraft} style={[textArea(theme), { minHeight: 224 }]} />
           <T variant="small" soft>
             The original stays on record. Saving also marks the flagged words as checked.
           </T>
@@ -301,9 +304,11 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
               />
             ))
           ) : (
-            <T variant="reading" selectable>
-              {markUncertain(transcript.text, 0, flagged)}
-            </T>
+            <Paper lineHeight={readingType(theme).lineHeight}>
+              <T variant="reading" selectable>
+                {markUncertain(transcript.text, 0, flagged)}
+              </T>
+            </Paper>
           )}
           {flagged.length === 0 && <LinkText variant="small" label={input.kind === "text" ? "Edit the text" : "Correct the text"} onPress={startEditing} style={{ marginTop: 12, alignSelf: "flex-start" }} />}
           {(transcript.versions ?? 1) > 1 && <Versions inputId={input.id} current={transcript} />}
@@ -315,18 +320,17 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
   );
 }
 
-function textArea(colors: ReturnType<typeof useTheme>["colors"]) {
+function textArea(theme: Theme) {
+  const { colors } = theme;
   return {
     paddingVertical: 14,
     paddingHorizontal: 16,
     borderWidth: 1.5,
     borderColor: colors.ink,
-    borderRadius: 10,
+    borderRadius: Math.min(theme.radius.card, 18),
     backgroundColor: colors.paperRaised,
     color: colors.ink,
-    fontFamily: fonts.reading,
-    fontSize: size.lead,
-    lineHeight: Math.round(size.lead * 1.62),
+    ...readingType(theme),
   } as const;
 }
 
@@ -377,7 +381,8 @@ interface MomentProps {
 }
 
 function MomentBlock({ moment, flagged, isTarget, scroll, onSeek, onRemembered }: MomentProps) {
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   const block = useRef<ComponentRef<typeof View>>(null);
   const [remembering, setRemembering] = useState<Passage | null>(null);
 
@@ -414,9 +419,11 @@ function MomentBlock({ moment, flagged, isTarget, scroll, onSeek, onRemembered }
             {moment.label}
           </T>
         )}
-        <T variant="reading" selectable testID="moment-text">
-          {markUncertain(moment.text, moment.start_char, flagged)}
-        </T>
+        <Paper lineHeight={readingType(theme).lineHeight}>
+          <T variant="reading" selectable testID="moment-text">
+            {markUncertain(moment.text, moment.start_char, flagged)}
+          </T>
+        </Paper>
         <Found moment={moment} onRemember={remembering ? undefined : setRemembering} />
         <Remembered moment={moment} />
         {remembering ? (
@@ -571,7 +578,7 @@ function markUncertain(text: string, offset: number, flagged: Uncertain[]): Reac
 }
 
 function Versions({ inputId, current }: { inputId: number; current: Transcript }) {
-  const { colors } = useTheme();
+  const { colors, readingScale } = useTheme();
   const [versions, setVersions] = useState<Transcript[] | null>(null);
   const names = { typed: "As you typed it", machine: "Machine reading", user: "Your correction" };
 
@@ -593,7 +600,7 @@ function Versions({ inputId, current }: { inputId: number; current: Transcript }
               <T variant="small" soft>
                 {names[version.source]}, {new Date(version.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
               </T>
-              <T variant="readingSmall" selectable style={{ fontSize: 16, lineHeight: 26 }}>
+              <T variant="readingSmall" selectable style={{ fontSize: Math.round(16 * readingScale), lineHeight: Math.round(26 * readingScale) }}>
                 {version.text}
               </T>
             </View>
@@ -604,7 +611,8 @@ function Versions({ inputId, current }: { inputId: number; current: Transcript }
 }
 
 function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
   const [mode, setMode] = useState<"closed" | "note">("closed");
   const [note, setNote] = useState("");
   const [recording, setRecording] = useState<Recording | null>(null);
@@ -663,7 +671,7 @@ function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
       </T>
       {mode === "note" ? (
         <View style={{ gap: 16 }}>
-          <TextInput accessibilityLabel="Note" placeholder="Add a note" placeholderTextColor={colors.inkSoft} multiline autoFocus textAlignVertical="top" value={note} onChangeText={setNote} style={[textArea(colors), { minHeight: 128 }]} />
+          <TextInput accessibilityLabel="Note" placeholder="Add a note" placeholderTextColor={colors.inkSoft} multiline autoFocus textAlignVertical="top" value={note} onChangeText={setNote} style={[textArea(theme), { minHeight: 128 }]} />
           <Row>
             <Button label="Add note" disabled={!note.trim()} onPress={() => void addNote()} />
             <Button quiet label="Cancel" onPress={() => setMode("closed")} />
@@ -718,7 +726,7 @@ function Runs({ entryId, refreshKey }: { entryId: number; refreshKey: string }) 
         <View key={run.id} testID="run" style={{ paddingVertical: 12, marginTop: 12, borderTopWidth: 1, borderStyle: "dashed", borderColor: colors.line }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 16 }}>
             <T weight="bold">{names[run.pass] ?? run.pass}</T>
-            <T variant="small" soft={run.status !== "failed"} color={run.status === "failed" ? colors.record : undefined}>
+            <T variant="small" soft={run.status !== "failed"} color={run.status === "failed" ? colors.alert : undefined}>
               {outcomes[run.status]}
             </T>
           </View>
@@ -730,7 +738,7 @@ function Runs({ entryId, refreshKey }: { entryId: number; refreshKey: string }) 
             {run.trigger === "rerun" ? ", after a re-run" : run.trigger === "addition" ? ", after an addition" : run.trigger === "correction" ? ", after a correction" : ""}
           </T>
           {run.error && (
-            <T variant="small" weight="semibold" color={colors.record}>
+            <T variant="small" weight="semibold" color={colors.alert}>
               {run.error}
             </T>
           )}

@@ -44,6 +44,40 @@ on in Settings. Nothing asks for permission at launch.
 
 All record and request types come from `@second-self/shared`.
 
+## Looks
+
+The app can wear twelve looks, picked under "Look" at the top of Settings:
+Original (which follows the system's light or dark setting), seven design
+directions and four journal skins. Each look is one object in `src/looks.ts`:
+its colours (including the primary button's `accent`, the voice line's
+`trace` and a skin's `cover`), its faces (five interface weights, a display
+face for big dates and titles, a timer face and a reading face), how the
+display face is sized and cased, corner radii, the paper behind reading text
+(plain, ruled, dots or margin) and how the round key is drawn. Screens never
+name a look; they read the active one with `useTheme()` from `src/theme.ts`,
+and big titles go through `displayType()`.
+
+To add a look: add its object to `src/looks.ts` and to `LOOKS`, put any new
+font files in `src/lookFonts.ts` (installed with `npx expo install
+@expo-google-fonts/<family>`, one import per weight), then run
+`node apps/app/e2e/looks-data.cjs` (looks.cjs also runs it first). It checks,
+for every look: ink, soft ink, `ok` and `alert` on both papers 4.5:1; button
+text on the accent 4.5:1; marker text on the marker 4.5:1; recording red on the
+paper 3:1; ink against `line` 3:1 (a focused field turns its border to ink);
+the accent is neither the marker nor the recording red; on a skin, text and the
+focus ring on the cover; the status bar's text on the cover band; and that the
+phone's splash is the default look's paper. `alert` (error text) is derived
+from `record`, darkened or lightened until it reads; `record` itself is kept for
+the record key, its dot and the pen while recording. `e2e/looks.cjs` drives the
+picker in a browser.
+
+The choice is kept on the device (`lib/storage`), so a phone and a browser
+each have their own; a device with none starts on Afterhours. Only the active
+look's faces are loaded: the starting look's before the app shows, a newly
+picked look's when it is picked (the picker also loads each look's display face
+for its own name). Red still means only recording, and the marker only an
+unsure word, in every look.
+
 ## Web
 
 ```sh

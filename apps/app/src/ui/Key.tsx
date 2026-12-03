@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Platform, Pressable, View, type PressableProps } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
+import { shade } from "../looks";
 import { useTheme } from "../theme";
 
 interface KeyProps extends Pick<PressableProps, "onPressIn" | "onPressOut" | "onPress" | "disabled" | "testID"> {
@@ -14,11 +15,19 @@ interface KeyProps extends Pick<PressableProps, "onPressIn" | "onPressOut" | "on
 const SIZE = 96;
 const noop = () => undefined;
 
-/** The one button. */
+/**
+ * The one button. The look decides how it is drawn: plain (a raised disc of
+ * paper), "glow" (a soft halo in the recording colour while recording) or
+ * "raised" (a hardware key: the record key filled with the recording colour,
+ * a darker lower edge, and its dot in paper).
+ */
 export function Key({ label, recording, glyph, disabled, ...press }: KeyProps) {
-  const { colors } = useTheme();
+  const { colors, key } = useTheme();
   const ink = glyph !== undefined;
+  const raised = key === "raised";
+  const fill = ink ? colors.ink : raised ? colors.record : colors.paperRaised;
   const dot = recording ? SIZE * 0.36 : SIZE * 0.62;
+  const glow = key === "glow" && recording;
 
   return (
     <Pressable
@@ -40,8 +49,8 @@ export function Key({ label, recording, glyph, disabled, ...press }: KeyProps) {
           borderRadius: SIZE / 2,
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: ink ? colors.ink : colors.paperRaised,
-          borderWidth: ink ? 0 : 1.5,
+          backgroundColor: fill,
+          borderWidth: ink || raised ? 0 : 1.5,
           borderColor: colors.line,
           opacity: disabled ? 0.4 : 1,
           transform: [{ scale: pressed ? 0.96 : 1 }],
@@ -51,11 +60,13 @@ export function Key({ label, recording, glyph, disabled, ...press }: KeyProps) {
           shadowOffset: { width: 0, height: 9 },
           elevation: 6,
         },
+        raised && { borderBottomWidth: pressed ? 3 : 6, borderBottomColor: shade(fill, 0.32) },
+        glow && { shadowColor: colors.record, shadowOpacity: 0.85, shadowRadius: 28, shadowOffset: { width: 0, height: 0 } },
         // Holding the key must not select text or open a menu in the browser.
         Platform.OS === "web" && ({ userSelect: "none", touchAction: "none" } as object),
       ]}
     >
-      {ink ? glyph : <View style={{ width: dot, height: dot, borderRadius: recording ? dot * 0.18 : dot / 2, backgroundColor: colors.record }} />}
+      {ink ? glyph : <View testID={recording ? "key-square" : "key-dot"} style={{ width: dot, height: dot, borderRadius: recording ? dot * 0.18 : dot / 2, backgroundColor: raised ? colors.paperRaised : colors.record }} />}
     </Pressable>
   );
 }

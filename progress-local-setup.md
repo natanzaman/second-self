@@ -324,6 +324,47 @@ Not verified: no live call with the new names; Natan's Mac shell not tried.
 - apps/app/eas.json: preview and production EXPO_PUBLIC_API_URL set to that address; development still points at the Mac. HANDOFF.md updated.
 - Not verified: a request from outside (this cloud session's proxy refuses onrender.com), account setup, an entry going through the pipeline on Render, ffmpeg in the real image.
 
+## 2026-12-02: Switchable looks (themes and journal skins)
+
+What: twelve looks in the app, picked under Settings, Look. Original (the old
+look, following the system light/dark setting), seven directions (Afterhours,
+Mirror, Front Page, Pocket, Sunset Club, Conservatory, Lipstick) and four
+journal skins (Black Notebook, Field Book, Leather Diary, Composition Book).
+Each sets colours, fonts, corner radii, a record-key style, a paper pattern
+behind reading text (ruled, dots, margin) and, for skins, a cover colour. The
+choice is kept per device (`look` in lib/storage); a device with none starts on
+Afterhours. Only the active look's fonts load. Defined in apps/app/src/looks.ts
+and lookFonts.ts; see "Looks" in apps/app/README.md.
+
+Why: Natan asked for the design concepts on the canvas
+https://claude.ai/artifact/WJwGWXMe3TjhEesPj28cfU to be kept as looks he can
+switch between whenever he wants. Presentation only: no server or data change.
+
+How: implemented by an Opus subagent (medium) in its own worktree (4172d7d);
+reviewed by a fresh Opus high from a written brief and the diff (10 findings:
+Sunset's buttons in the marker colour, a web scroll error in the write box,
+status bar on light skins without a cover band, Front Page focus, rail focus
+ring on covers, small-text contrast for ok and error text, phone splash colour,
+remount on switching, and smaller ones). All fixed test-first in 37fd3b6 except
+one that did not reproduce in Chromium (48px scroll on wide skins), which keeps
+a test. New `colors.alert` carries error text; `record` stays for recording only.
+Original light's `ok` moved from #2c7a68 to #2c7967 for contrast.
+
+Checks run on this branch (claude/project-thread-gb6w9z): npm run typecheck 0;
+TEST_DATABASE_URL=postgres:///second_self_looks_test npm test 0 (370 tests);
+npm run build 0; e2e looks.cjs 0 (52 checks, includes looks-data.cjs colour
+checks), smoke.cjs 0, settings.cjs with AI_LLM_EXTRACT=openai:gpt-5.4-mini 0.
+
+Not verified: anything native (no simulator): fonts on a phone, the glow and
+raised keys, status bar over a cover, paper lines aligning on iOS (iOS places
+text lower in a line than a browser), the 48px scroll on a phone. The phone app
+now bundles about 63 font files. A browser set to a non-default look paints
+Afterhours colours until the app starts. Not merged to main: this session may
+only push its own branch.
+
+2026-12-03: merged the looks into main as 3dc1c4c (--no-ff, main had no new
+commits, so the checks above stand). Render not redeployed yet.
+
 ## 2026-12-02: Full review; sign-in bypass found and fixed (not yet on main or Render)
 - Found in review: the sign-in and CSRF checks in apps/api/src/http/auth.ts ran only when the raw address started with /api/. The router decodes percent-encoding before matching, so /%61pi/export reached the export route with no session and no CSRF token. Every API route was open this way, reads and writes. Shown on a throwaway database with no session: /%61pi/entries, /status, /search 200; /%61pi/export returned the zip.
 - Fix (83eae38): the check goes by the matched route's pattern (request.routeOptions.url) and also still refuses any address spelled under /api/. Three tests in apps/api/test/auth.test.ts, the first two seen failing before the fix. Written by the reviewing session itself, not an Opus subagent (a two-line change already diagnosed); an Opus high review in a fresh context, given a brief and the diff, found no remaining way past and asked for the extra cases, which were added.
