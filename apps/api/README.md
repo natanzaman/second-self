@@ -408,7 +408,10 @@ server has credentials for.
 ## Export
 
 `GET /api/export` streams a zip of everything, one entry at a time, so memory
-stays bounded however large the journal grows:
+stays bounded however large the journal grows. All its reads run in one
+read-only, repeatable-read transaction, so the zip is the journal as it was
+when the export began, even if entries are added or processed meanwhile; it
+holds one database connection until the download ends.
 
 - `entries/<date>-entry-<id>/`: each original file (`01-audio.m4a`,
   `02-text.txt`, ...), `transcript.txt` (the entry as it reads now), and
