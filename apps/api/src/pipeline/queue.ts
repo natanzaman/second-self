@@ -162,6 +162,8 @@ export class MemoryQueue implements JobQueue {
   errors: Error[] = [];
   /** The stop signal handed to each job run, in order. */
   signals: AbortSignal[] = [];
+  /** What aborts each of those signals, so a test can give up on an attempt. */
+  stoppers: AbortController[] = [];
 
   async send(name: string, payload: object): Promise<void> {
     // Through JSON, as a real queue would carry it.
@@ -184,18 +186,30 @@ export class MemoryQueue implements JobQueue {
         this.retryNow();
         continue;
       }
-      const handler = this.handlers[job.name];
-      if (!handler) throw new Error(`No handler for ${job.name}`);
+      await this.run(job);
+    }
+  }
 
-      this.ran.push(job.name);
-      const signal = new AbortController().signal;
-      this.signals.push(signal);
-      try {
-        await handler(job.payload, { attempt: job.attempt, lastAttempt: job.attempt >= RETRY_LIMIT, signal });
-      } catch (error) {
-        this.errors.push(error as Error);
-        if (job.attempt < RETRY_LIMIT) this.retrying.push({ ...job, attempt: job.attempt + 1 });
-      }
+  /** Runs only the next ready job, so a test can step through a chain. */
+  async drainOne(): Promise<void> {
+    const job = this.ready.shift();
+    if (job) await this.run(job);
+  }
+
+  private async run(job: MemoryJob): Promise<void> {
+    const handler = this.handlers[job.name];
+    if (!handler) throw new Error(`No handler for ${job.name}`);
+
+    this.ran.push(job.name);
+    const stopper = new AbortController();
+    const signal = stopper.signal;
+    this.stoppers.push(stopper);
+    this.signals.push(signal);
+    try {
+      await handler(job.payload, { attempt: job.attempt, lastAttempt: job.attempt >= RETRY_LIMIT, signal });
+    } catch (error) {
+      this.errors.push(error as Error);
+      if (job.attempt < RETRY_LIMIT) this.retrying.push({ ...job, attempt: job.attempt + 1 });
     }
   }
 

@@ -36,6 +36,7 @@ describe("losing the lock's connection", () => {
       llm.release();
       await running;
       expect(queue.errors.map((error) => error.constructor.name)).toEqual(["LockLost"]);
+      expect(queue.ran.join(",")).toBe("pipeline.normalize,pipeline.segment,pipeline.extract"); // nothing queued past the lost step
       expect(queue.retrying).toHaveLength(1);
 
       await queue.drain({ retry: true });

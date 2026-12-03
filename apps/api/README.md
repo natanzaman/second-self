@@ -133,7 +133,12 @@ Postgres advisory lock while it works, on a small pool of its own, so a newer
 chain waits for an older job already mid-pass and then reads what it wrote.
 Passes an unfinished chain was asked to redo (`entries.pipeline_owed`) carry
 into the chain that replaces it, so a retry never drops what a date change
-asked for.
+asked for; a forced pass is dropped from it once done, so a later retry does
+not pay for it again. The entry also records how many of the chain's steps are
+done (`entries.pipeline_step`), marked before the next job is queued: a job the
+queue hands out twice, or late, does its work once and the chain never splits.
+If the lock's connection is lost mid-pass, the work is told to stop and the
+job is retried under a fresh lock.
 
 An entry is captured once its inputs are read and split into moments. If
 normalize or segment cannot finish, the entry is marked failed. The passes

@@ -38,16 +38,31 @@ export async function startChain(entryId: number, request: { force: PassName[]; 
         force: [...new Set([...(before?.force ?? []), ...request.force])],
         versions: { ...before?.versions, ...request.versions } as Record<string, number>,
       };
-      await tx.updateTable("entries").set({ pipeline_chain: chain, pipeline_owed: json(owed) }).where("id", "=", entryId).execute();
+      await tx.updateTable("entries").set({ pipeline_chain: chain, pipeline_owed: json(owed), pipeline_step: 0 }).where("id", "=", entryId).execute();
       return owed;
     });
   return { chain, owed };
 }
 
-/** Whether a job's chain is still the one that may work on the entry. Jobs queued before chains existed carry none. */
-export async function isCurrentChain(entryId: number, chain: string | undefined): Promise<boolean> {
-  const row = await db().selectFrom("entries").select("pipeline_chain").where("id", "=", entryId).executeTakeFirst();
-  return !!row && (row.pipeline_chain ?? null) === (chain ?? null);
+/** The entry's current chain: its id, what it owes, and how many of its steps are done. */
+export async function chainState(entryId: number): Promise<{ chain: string | null; owed: PipelineOwed | null; step: number } | null> {
+  const row = await db().selectFrom("entries").select(["pipeline_chain", "pipeline_owed", "pipeline_step"]).where("id", "=", entryId).executeTakeFirst();
+  return row ? { chain: row.pipeline_chain, owed: row.pipeline_owed, step: row.pipeline_step } : null;
+}
+
+/**
+ * Marks a step of the chain done, and drops from what it owes each forced
+ * pass now finished, so a later retry does not pay for it again. Only while
+ * the chain is still the entry's.
+ */
+export async function advanceChain(entryId: number, chain: string, step: number, owed: PipelineOwed | null, finished: PassName[]): Promise<void> {
+  const left = owed ? { ...owed, force: owed.force.filter((pass) => !finished.includes(pass as PassName)) } : null;
+  await db()
+    .updateTable("entries")
+    .set({ pipeline_step: step + 1, pipeline_owed: left ? json(left) : null })
+    .where("id", "=", entryId)
+    .where("pipeline_chain", "=", chain)
+    .execute();
 }
 
 /**
