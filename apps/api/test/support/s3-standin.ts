@@ -19,6 +19,8 @@ export class S3StandIn {
   log: string[] = [];
   /** A key for which this answers true is refused with 403 AccessDenied. */
   refuse: (key: string) => boolean = () => false;
+  /** A key for which this answers true cannot be deleted, as under an R2 bucket lock (409 ObjectLockedByBucketPolicy). */
+  locked: (key: string) => boolean = () => false;
   /** A key for which this answers true gets no answer at all to a write: the request hangs. */
   hang: (key: string) => boolean = () => false;
   private uploads = new Map<string, { key: string; parts: Map<number, Buffer> }>();
@@ -49,6 +51,7 @@ export class S3StandIn {
     this.log = [];
     this.refuse = () => false;
     this.hang = () => false;
+    this.locked = () => false;
     this.server?.closeAllConnections();
   }
 
@@ -125,6 +128,10 @@ export class S3StandIn {
       response.setHeader("Content-Length", object.body.length);
       response.setHeader("Last-Modified", object.lastModified.toUTCString());
       return void response.end(method === "GET" ? object.body : undefined);
+    }
+    if (method === "DELETE" && this.locked(key)) {
+      this.log.push(`LOCKED ${key}`);
+      return error(response, 409, "ObjectLockedByBucketPolicy");
     }
     if (method === "DELETE") {
       this.log.push(`DELETE ${key}`);
