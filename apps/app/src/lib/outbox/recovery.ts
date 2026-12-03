@@ -49,8 +49,22 @@ const TYPES: Record<string, string> = {};
 for (const [mime, extension] of Object.entries(EXTENSIONS)) TYPES[extension] ??= mime;
 TYPES[".jpeg"] = "image/jpeg";
 
+/**
+ * What the index holds: the items, and the files that were meant to be
+ * deleted but could not be yet. The second list keeps the orphan scan from
+ * bringing a sent or discarded capture back, and the deletes are retried.
+ */
+export interface IndexState {
+  items: OutboxItem[];
+  deleted: string[];
+}
+
+export function serializeIndex(state: IndexState): string {
+  return JSON.stringify(state);
+}
+
 /** One copy of the index, or null when it is missing, cut short or not an index. */
-export function parseIndex(text: string | null | undefined): OutboxItem[] | null {
+export function parseIndex(text: string | null | undefined): IndexState | null {
   if (!text) return null;
   let value: unknown;
   try {
@@ -58,27 +72,43 @@ export function parseIndex(text: string | null | undefined): OutboxItem[] | null
   } catch {
     return null;
   }
-  if (!Array.isArray(value)) return null;
-  const whole = value.every(
-    (item) => item && typeof item === "object" && typeof item.id === "string" && typeof item.createdAt === "string" && Array.isArray(item.inputs),
-  );
-  return whole ? (value as OutboxItem[]) : null;
+  // The first form of the index was the bare list of items.
+  const state = Array.isArray(value) ? { items: value, deleted: [] } : (value as Partial<Record<keyof IndexState, unknown>> | null);
+  if (!state || typeof state !== "object" || !Array.isArray(state.items) || !Array.isArray(state.deleted)) return null;
+  const whole =
+    state.items.every(
+      (item) => item && typeof item === "object" && typeof item.id === "string" && typeof item.createdAt === "string" && Array.isArray(item.inputs),
+    ) && state.deleted.every((path) => typeof path === "string");
+  return whole ? { items: state.items as OutboxItem[], deleted: state.deleted as string[] } : null;
 }
+
+/**
+ * A copy that is there but could not be read: a passing I/O error, or iOS file
+ * protection before the phone is first unlocked. Unlike a copy that was read
+ * and is damaged, it says nothing about what the outbox holds.
+ */
+export const UNREADABLE = Symbol("unreadable");
+export type CopyRead = string | null | typeof UNREADABLE;
 
 /**
  * Chooses the copy to trust: the index, else the finished new copy (a swap
  * cut off before the index was back), else the previous one. `damaged` means
  * something was there but the index itself did not read, so the files on the
  * phone should be checked for captures that no copy lists.
+ *
+ * Returns null when a copy it would need could not be read: then nothing is
+ * known, and the caller must neither use an empty outbox nor write any copy
+ * until a later attempt reads it.
  */
-export function pickIndex(copies: { current: string | null; next: string | null; previous: string | null }): {
-  items: OutboxItem[];
-  damaged: boolean;
-} {
-  const current = parseIndex(copies.current);
-  if (current) return { items: current, damaged: false };
-  if (copies.current === null && copies.next === null && copies.previous === null) return { items: [], damaged: false };
-  return { items: parseIndex(copies.next) ?? parseIndex(copies.previous) ?? [], damaged: true };
+export function pickIndex(copies: { current: CopyRead; next: CopyRead; previous: CopyRead }): (IndexState & { damaged: boolean }) | null {
+  const order: CopyRead[] = [copies.current, copies.next, copies.previous];
+  for (const copy of order) {
+    if (copy === UNREADABLE) return null;
+    const state = parseIndex(copy);
+    if (state) return { ...state, damaged: copy !== copies.current };
+  }
+  const damaged = order.some((copy) => copy !== null);
+  return { items: [], deleted: [], damaged };
 }
 
 /** A file found on the phone: its path relative to the documents folder. */
@@ -95,6 +125,18 @@ export interface StoredFile {
  * (`outbox/<item id>-<input number><ext>`, recordings `ExpoAudio/<item id>.m4a`).
  * Each comes back as a new entry, waiting to be sent, dated from the file.
  */
+/**
+ * Lists again every capture file that no item lists. Files are grouped back
+ * into the items they were kept for, by the names the outbox gives them
+ * (`outbox/<item id>-<input number><ext>`, recordings `ExpoAudio/<item id>.m4a`).
+ * Each comes back as a new entry, waiting to be sent, dated from the file.
+ */
+/** The files still waiting to be deleted: those that are still on the phone. */
+export function stillToDelete(deleted: string[], files: StoredFile[]): string[] {
+  const present = new Set(files.map((file) => samePath(file.path)));
+  return deleted.filter((path) => present.has(samePath(path)));
+}
+
 export function recoverOrphans(items: OutboxItem[], files: StoredFile[], newId: () => string): OutboxItem[] {
   const listed = new Set(items.flatMap((item) => item.inputs.flatMap((input) => (input.path ? [samePath(input.path)] : []))));
   const taken = new Set(items.map((item) => item.id));

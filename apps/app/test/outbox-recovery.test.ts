@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INDEX_FILES, parseIndex, pickIndex, recoverOrphans, type StoredFile } from "../src/lib/outbox/recovery";
+import { INDEX_FILES, parseIndex, pickIndex, recoverOrphans, serializeIndex, UNREADABLE, type StoredFile } from "../src/lib/outbox/recovery";
 import type { OutboxItem } from "../src/lib/outbox/types";
 
 const item = (id: string, paths: string[] = []): OutboxItem => ({
@@ -19,8 +19,15 @@ const newId = () => `fresh-${++counter}`;
 
 describe("parseIndex", () => {
   it("reads a whole index", () => {
-    expect(parseIndex(JSON.stringify([item("a")]))).toEqual([item("a")]);
-    expect(parseIndex("[]")).toEqual([]);
+    // The first form was a bare list; it still reads.
+    expect(parseIndex(JSON.stringify([item("a")]))).toEqual({ items: [item("a")], deleted: [] });
+    expect(parseIndex("[]")).toEqual({ items: [], deleted: [] });
+  });
+
+  it("reads the files still to delete, and writes what it reads", () => {
+    const state = { items: [item("a")], deleted: ["outbox/b-0.m4a"] };
+    expect(parseIndex(serializeIndex(state))).toEqual(state);
+    expect(parseIndex('{"items":[],"deleted":[3]}')).toBeNull();
   });
 
   it("refuses a missing, cut-short or foreign index instead of treating it as empty", () => {
@@ -38,24 +45,33 @@ describe("pickIndex", () => {
   const newer = JSON.stringify([item("a"), item("b")]);
 
   it("uses index.json when it reads", () => {
-    expect(pickIndex({ current: good, next: newer, previous: "[]" })).toEqual({ items: [item("a")], damaged: false });
+    expect(pickIndex({ current: good, next: newer, previous: "[]" })).toEqual({ items: [item("a")], deleted: [], damaged: false });
+    // A copy it never needed does not have to be readable.
+    expect(pickIndex({ current: good, next: UNREADABLE, previous: UNREADABLE })).toEqual({ items: [item("a")], deleted: [], damaged: false });
+  });
+
+  it("waits, rather than guessing, when a copy it needs could not be read", () => {
+    expect(pickIndex({ current: UNREADABLE, next: null, previous: good })).toBeNull();
+    expect(pickIndex({ current: "[{", next: UNREADABLE, previous: good })).toBeNull();
+    expect(pickIndex({ current: "[{", next: null, previous: UNREADABLE })).toBeNull();
+    expect(pickIndex({ current: null, next: null, previous: UNREADABLE })).toBeNull();
   });
 
   it("is an empty, undamaged outbox on a fresh install", () => {
-    expect(pickIndex({ current: null, next: null, previous: null })).toEqual({ items: [], damaged: false });
+    expect(pickIndex({ current: null, next: null, previous: null })).toEqual({ items: [], deleted: [], damaged: false });
   });
 
   it("takes the finished new copy when the swap was cut off before index.json was back", () => {
-    expect(pickIndex({ current: null, next: newer, previous: good })).toEqual({ items: [item("a"), item("b")], damaged: true });
+    expect(pickIndex({ current: null, next: newer, previous: good })).toEqual({ items: [item("a"), item("b")], deleted: [], damaged: true });
   });
 
   it("falls back to the previous good copy when index.json is cut short", () => {
-    expect(pickIndex({ current: good.slice(0, 10), next: null, previous: good })).toEqual({ items: [item("a")], damaged: true });
-    expect(pickIndex({ current: good.slice(0, 10), next: "[{", previous: good })).toEqual({ items: [item("a")], damaged: true });
+    expect(pickIndex({ current: good.slice(0, 10), next: null, previous: good })).toEqual({ items: [item("a")], deleted: [], damaged: true });
+    expect(pickIndex({ current: good.slice(0, 10), next: "[{", previous: good })).toEqual({ items: [item("a")], deleted: [], damaged: true });
   });
 
   it("reports damage when no copy reads, so the files are recovered", () => {
-    expect(pickIndex({ current: "[{", next: null, previous: null })).toEqual({ items: [], damaged: true });
+    expect(pickIndex({ current: "[{", next: null, previous: null })).toEqual({ items: [], deleted: [], damaged: true });
   });
 });
 
@@ -124,3 +140,4 @@ describe("recoverOrphans", () => {
     expect(recoverOrphans([], [file("outbox/z-0.m4a", Date.now(), 0)], newId)).toEqual([]);
   });
 });
+
