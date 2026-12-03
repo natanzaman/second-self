@@ -12,6 +12,7 @@ import { memoryCount } from "../../domain/memories";
 import { pendingCount } from "../../domain/suggestions";
 import { entryBase, inputSummary, moment, pipelineRun, transcript } from "../../domain/present";
 import { search } from "../../domain/search";
+import { monthSpendUsd, monthlyLimitUsd } from "../../pipeline/budget";
 import { storage } from "../../storage";
 
 const isDate = (value: string | undefined): value is string => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
@@ -84,6 +85,8 @@ export function journalRoutes(app: FastifyInstance): void {
         core_memories: await memoryCount(),
       },
       spend_usd: Math.round(Number(spend.rows[0]!.total ?? 0) * 1e4) / 1e4,
+      spend_month_usd: Math.round((await monthSpendUsd()) * 1e4) / 1e4,
+      monthly_limit_usd: monthlyLimitUsd(),
     };
   });
 

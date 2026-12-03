@@ -12,6 +12,8 @@ export interface PassContext {
   versions: Partial<Record<PassName, number>>;
   /** The job's stop signal: aborted when the queue has given up on this attempt. */
   signal?: AbortSignal;
+  /** Called when a pass left paid work undone because this month's model budget is used up. */
+  onBudgetReached?: (reason: string) => void;
 }
 
 export interface Outcome {

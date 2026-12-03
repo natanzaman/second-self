@@ -3,6 +3,7 @@ import { TransientError } from "../ai";
 import { db } from "../db";
 import type { AssetRow, TranscriptRow } from "../db/schema";
 import { entryAssets, refreshPreview, setStatus } from "../domain/entries";
+import { BudgetReached } from "./budget";
 import { isCurrentChain, startChain, withEntryLock } from "./chain";
 import { fetchRulebook, rulebookLabel } from "../domain/rulebooks";
 import { currentTranscript } from "../domain/transcripts";
@@ -69,6 +70,8 @@ interface ChainJob {
   index: number;
   /** Reasons inputs could not be read, gathered along the way. */
   failures: string[];
+  /** Set when a pass left paid work undone because this month's model budget is used up. */
+  paused?: string;
   trigger: RunTrigger;
   force: PassName[];
   versions: Partial<Record<PassName, number>>;
@@ -114,7 +117,13 @@ export function pipelineHandlers(): Record<string, JobHandler> {
   };
 }
 
-const contextOf = (job: ChainJob): PassContext => ({ trigger: job.trigger, versions: job.versions });
+const contextOf = (job: ChainJob): PassContext => ({
+  trigger: job.trigger,
+  versions: job.versions,
+  onBudgetReached: (reason) => {
+    job.paused ??= reason;
+  },
+});
 
 async function normalizeJob(job: ChainJob, meta: JobMeta): Promise<void> {
   if (job.index === 0) await setStatus(job.entryId, "processing");
@@ -125,8 +134,9 @@ async function normalizeJob(job: ChainJob, meta: JobMeta): Promise<void> {
       await normalize(asset, { ...contextOf(job), signal: meta.signal });
     } catch (error) {
       // This input could not be read. The others still can; the entry reports it at the end.
-      if (!isInputFailure(error)) throw error;
-      job.failures.push((error as Error).message);
+      if (error instanceof BudgetReached) job.paused ??= error.message;
+      else if (!isInputFailure(error)) throw error;
+      else job.failures.push((error as Error).message);
     }
   }
 
@@ -167,7 +177,9 @@ async function proposeJob(job: ChainJob, meta: JobMeta): Promise<void> {
 
   // The chain has settled: say how the entry reads now, and whether its inputs were all read.
   await refreshPreview(job.entryId);
-  await settle(job, job.failures.length > 0 ? "failed" : "ready", job.failures[0] ?? null);
+  // Paused on the budget, the entry asks for a retry the same way a failure does.
+  const problem = job.failures[0] ?? job.paused ?? null;
+  await settle(job, problem ? "failed" : "ready", problem);
 }
 
 /**
@@ -200,6 +212,10 @@ async function later(job: ChainJob, meta: JobMeta, pass: PassName, work: () => P
   try {
     await work();
   } catch (error) {
+    if (error instanceof BudgetReached) {
+      job.paused ??= error.message;
+      return;
+    }
     if (error instanceof TransientError && !meta.lastAttempt) throw error;
     console.warn(`${pass} pass failed for entry ${job.entryId}: ${(error as Error).constructor.name}`);
   }

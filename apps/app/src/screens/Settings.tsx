@@ -170,6 +170,12 @@ export function Settings() {
               return <Fact key={key} name={name} value={choice ? `${choice.model} (${choice.provider})` : `None. ${missing}`} />;
             })}
             <Fact name="Spent so far" value={`$${status.spend_usd.toFixed(2)}, where the model's price is known`} />
+            {status.spend_month_usd !== undefined && (
+              <Fact
+                name="This month"
+                value={`$${status.spend_month_usd.toFixed(2)} ${status.monthly_limit_usd ? `of a $${status.monthly_limit_usd.toFixed(2)} budget` : "with no budget set"}`}
+              />
+            )}
             <Fact name="Rulebooks" value={status.rulebooks.map((rulebook) => `${rulebook.pass} v${rulebook.version}`).join(", ")} />
           </Facts>
         </Section>
