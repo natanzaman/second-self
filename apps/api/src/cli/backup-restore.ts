@@ -13,8 +13,12 @@ import { backupBucketSettings, localDatabaseUrl } from "../config";
 // takes the newest database dump (or --dump db/<time>.dump.age), decrypts it
 // with the age identity and restores it into the database named, which must
 // exist and be empty (createdb). Then every file goes into --to-storage, laid
-// out as STORAGE_ROOT expects. Files already there are left alone, so a restore
-// that stopped part-way can be run again with --files-only.
+// out as STORAGE_ROOT expects, by the restored database's list of files, each
+// checked against its record. Every file that is missing or wrong is named and
+// the command exits non-zero. To carry on after that (or after any stop during
+// the files), run it again with --files-only: it skips the database and
+// restores the files the restored database lists; files already there and
+// whole are left alone.
 //
 // pg_restore must be at least as new as the server the dump came from
 // (Render runs Postgres 17); --pg-restore takes its path.
@@ -26,6 +30,7 @@ const { values } = parseArgs({
     "to-storage": { type: "string" },
     dump: { type: "string" },
     "pg-restore": { type: "string" },
+    "files-only": { type: "boolean", default: false },
   },
 });
 
@@ -55,9 +60,10 @@ try {
     storageRoot: path.resolve(here, values["to-storage"]!),
     dumpKey: values.dump,
     pgRestore: values["pg-restore"],
+    filesOnly: values["files-only"],
     log: (line) => console.log(line),
   });
-  console.log(`Restored ${result.dump} and ${result.files} file(s).`);
+  console.log(result.dump ? `Restored ${result.dump} and ${result.files} file(s).` : `Restored ${result.files} file(s).`);
 } catch (error) {
   fail(`Restore stopped: ${(error as Error).message}`);
 }

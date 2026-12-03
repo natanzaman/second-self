@@ -464,6 +464,26 @@ describe("restore", () => {
     for (const key of [missing, swapped, "strangerkey01"]) expect(() => readFileSync(local.pathFor(key))).toThrow();
   });
 
+  test("--files-only carries on a restore whose files stopped part-way, by the restored database's list", async () => {
+    turnOn();
+    const first = await storedFile("first bytes");
+    const second = await storedFile("second bytes");
+    await runBackup();
+    const held = standIn.objects.get(`files/${second}.age`)!;
+    standIn.objects.delete(`files/${second}.age`);
+    await freshTarget();
+    const identityFile = path.join(scratch, "identity.txt");
+    writeFileSync(identityFile, `${identity}\n`);
+    const root = path.join(scratch, "restored");
+    await expect(restoreBackup({ bucket: bucket(), identityFile, databaseUrl: targetUrl(), storageRoot: root })).rejects.toThrow(/not in the bucket/);
+
+    standIn.objects.set(`files/${second}.age`, held);
+    const again = await restoreBackup({ bucket: bucket(), identityFile, databaseUrl: targetUrl(), storageRoot: root, filesOnly: true });
+    expect(again).toEqual({ dump: null, files: 1, present: 1 });
+    const local = new LocalStorage(root);
+    expect([readFileSync(local.pathFor(first)).toString(), readFileSync(local.pathFor(second)).toString()]).toEqual(["first bytes", "second bytes"]);
+  });
+
   test("takes the newest dump that is marked complete, never an unmarked one", async () => {
     turnOn();
     await storedFile("one");

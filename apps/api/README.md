@@ -524,11 +524,16 @@ npm run backup:restore -- --identity ~/second-self-backup-identity.txt \
   --to-database postgres:///second_self_restored --to-storage ~/second-self-restored-storage
 ```
 
-It takes the newest dump (or `--dump db/<time>.dump.age`), restores it into the
-database, which must be empty (it refuses any other, so it can never write over
-a journal), then writes every file into the storage folder in the layout
-`STORAGE_ROOT` expects. Files already there are left alone, so it can be run
-again into the same folder. `--pg-restore <path>` picks a `pg_restore` (e.g.
+It takes the newest dump marked complete (or `--dump db/<time>.dump.age`),
+restores it into the database, which must be empty (it refuses any other, so it
+can never write over a journal), then writes into the storage folder, in the
+layout `STORAGE_ROOT` expects, every file the restored database lists, each
+checked against its record (length and checksum). Files in the bucket that the
+restored database does not know (uploaded after that dump) are left out. If any
+file is missing or does not match, the command names every one and exits with
+an error; once that is put right, run it again with `--files-only` (same
+options): it skips the database and restores the files still missing, leaving
+those already there. `--pg-restore <path>` picks a `pg_restore` (e.g.
 Homebrew's `/opt/homebrew/opt/postgresql@17/bin/pg_restore`). Then point a
 server at both (`DATABASE_URL`, `STORAGE_ROOT`) with the same
 `SECRET_KEY_BASE` as before. To bring it back to Render: create a new database

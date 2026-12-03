@@ -27,12 +27,18 @@ export interface RestoreOptions {
   /** A dump's key (db/...dump.age). The newest when left out. */
   dumpKey?: string;
   pgRestore?: string;
+  /**
+   * Only the files, into a database already restored: no emptiness check and
+   * no dump. For carrying on a restore whose files stopped part-way.
+   */
+  filesOnly?: boolean;
   /** Progress lines. Nothing from the journal is in them. */
   log?: (line: string) => void;
 }
 
 export interface RestoreResult {
-  dump: string;
+  /** The dump restored; null with filesOnly. */
+  dump: string | null;
   /** Files written. */
   files: number;
   /** Files already in the storage folder, left as they were. */
@@ -43,6 +49,7 @@ export async function restoreBackup(options: RestoreOptions): Promise<RestoreRes
   const log = options.log ?? (() => undefined);
   const identities = identitiesIn(await readFile(options.identityFile, "utf8"));
   if (identities.length === 0) throw new Error(`${options.identityFile} holds no age identity (a line starting AGE-SECRET-KEY-).`);
+  if (options.filesOnly) return { dump: null, ...(await restoreFiles(options, identities)) };
 
   await assertEmpty(options.databaseUrl);
 
