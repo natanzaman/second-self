@@ -37,13 +37,27 @@ export async function findUserByEmail(email: string, conn: Db = db()): Promise<U
 export async function createUser(email: string, password: string, conn: Db = db()): Promise<User> {
   const normalised = String(email ?? "").trim().toLowerCase();
   if (!EMAIL.test(normalised)) throw invalid("Email is invalid");
-  if (String(password ?? "").length < 12) throw invalid("Password is too short (minimum is 12 characters)");
+  checkPassword(password);
 
   return conn
     .insertInto("users")
     .values({ email: normalised, password_digest: await bcrypt.hash(password, cost("password")), recovery_code_digests: json([]) })
     .returningAll()
     .executeTakeFirstOrThrow();
+}
+
+/** Refuses a password too weak to keep. */
+export function checkPassword(password: string): void {
+  if (String(password ?? "").length < 12) throw invalid("Password is too short (minimum is 12 characters)");
+}
+
+export async function setPassword(user: User, password: string, conn: Db = db()): Promise<void> {
+  checkPassword(password);
+  await conn
+    .updateTable("users")
+    .set({ password_digest: await bcrypt.hash(password, cost("password")), updated_at: new Date() })
+    .where("id", "=", user.id)
+    .execute();
 }
 
 export async function authenticate(user: User, password: string): Promise<boolean> {

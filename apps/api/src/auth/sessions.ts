@@ -60,6 +60,30 @@ export async function destroySession(session: Session, conn: Db = db()): Promise
   await conn.deleteFrom("sessions").where("id", "=", session.id).execute();
 }
 
+/** The user's live sessions, most recently used first. */
+export async function listSessions(userId: number, conn: Db = db()): Promise<Session[]> {
+  return conn
+    .selectFrom("sessions")
+    .selectAll()
+    .where("user_id", "=", userId)
+    .where("expires_at", ">", new Date())
+    .orderBy("last_seen_at", "desc")
+    .orderBy("id", "desc")
+    .execute();
+}
+
+/** Ends one of the user's sessions. False when the user has no session with that id. */
+export async function endSession(userId: number, id: number, conn: Db = db()): Promise<boolean> {
+  const result = await conn.deleteFrom("sessions").where("user_id", "=", userId).where("id", "=", id).executeTakeFirst();
+  return Number(result.numDeletedRows) > 0;
+}
+
+/** Ends every session of the user's except the one kept. Returns how many ended. */
+export async function endOtherSessions(userId: number, keepId: number, conn: Db = db()): Promise<number> {
+  const result = await conn.deleteFrom("sessions").where("user_id", "=", userId).where("id", "!=", keepId).executeTakeFirst();
+  return Number(result.numDeletedRows);
+}
+
 /** The token a browser must echo in X-CSRF-Token, derived from a secret only its cookies can name. */
 export function csrfToken(secret: string): string {
   return hmac("csrf", secret);

@@ -80,6 +80,24 @@ Two forms, chosen by `session` in the sign-in and setup requests.
 - `token` (the iPhone app): the response carries a bearer token once; send it as
   `Authorization: Bearer …`. No cookies are set and no CSRF token is needed.
 
+A session lasts 30 days from its last use. The owner manages them in Settings
+(`src/http/routes/account.ts`, behind the sign-in like everything else):
+
+- `GET /api/account/sessions` lists every signed-in browser and phone: kind,
+  user agent, when it signed in and was last used, and which one is asking.
+  Never the token or its digest.
+- `DELETE /api/account/sessions/:id` ends one; `DELETE /api/account/sessions`
+  ends every one but the one asking. For a lost phone: end its session, then
+  change the password.
+- `POST /api/account/password` needs the current password and a code from the
+  authenticator app or a recovery code (spent), and ends every other session.
+- `POST /api/account/recovery-codes` needs a current code from the app; it
+  replaces the old codes and returns the new ones once.
+
+Wrong passwords and codes on the last two count against the same throttle as
+signing in. Replacing the second-factor secret itself (a new authenticator app)
+is not offered yet.
+
 ## Jobs
 
 One job per pipeline pass: `pipeline.normalize` and `pipeline.segment` per

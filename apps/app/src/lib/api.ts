@@ -1,5 +1,18 @@
 import { Platform } from "react-native";
-import type { ApiErrorBody, SessionState, SetupConfirmRequest, SetupConfirmResponse, SetupRequest, SetupResponse, SignInRequest } from "@second-self/shared";
+import type {
+  ApiErrorBody,
+  ChangePasswordRequest,
+  ChangePasswordResponse,
+  NewRecoveryCodesRequest,
+  RecoveryCodesResponse,
+  SessionsResponse,
+  SessionState,
+  SetupConfirmRequest,
+  SetupConfirmResponse,
+  SetupRequest,
+  SetupResponse,
+  SignInRequest,
+} from "@second-self/shared";
 import { tokens } from "./storage";
 
 // Every call the app makes goes through here.
@@ -151,4 +164,30 @@ export async function signOut(): Promise<void> {
     bearer = null;
     await tokens.clear();
   }
+}
+
+// --- the owner's account --------------------------------------------------------
+
+/** Every device signed in to the journal, this one marked. */
+export function listSessions(): Promise<SessionsResponse> {
+  return api<SessionsResponse>("/api/account/sessions");
+}
+
+/** Signs one other device out. (This device signs out with `signOut`.) */
+export function endSession(id: number): Promise<SessionsResponse> {
+  return api<SessionsResponse>(`/api/account/sessions/${id}`, { method: "DELETE" });
+}
+
+export function endOtherSessions(): Promise<SessionsResponse> {
+  return api<SessionsResponse>("/api/account/sessions", { method: "DELETE" });
+}
+
+/** Every other device is signed out once it is changed. */
+export function changePassword(request: ChangePasswordRequest): Promise<ChangePasswordResponse> {
+  return api<ChangePasswordResponse>("/api/account/password", { method: "POST", body: request });
+}
+
+/** The old codes stop working. The new ones are in this reply only. */
+export function newRecoveryCodes(request: NewRecoveryCodesRequest): Promise<RecoveryCodesResponse> {
+  return api<RecoveryCodesResponse>("/api/account/recovery-codes", { method: "POST", body: request });
 }
