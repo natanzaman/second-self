@@ -81,6 +81,13 @@ Two forms, chosen by `session` in the sign-in and setup requests.
 - `token` (the iPhone app): the response carries a bearer token once; send it as
   `Authorization: Bearer …`. No cookies are set and no CSRF token is needed.
 
+Every route needs a signed-in owner unless its route config says `public: true`
+(the session and setup routes, `/up`, `/`, the web app's files and its shell
+for screens) or `tokenSigned: true` (upload and media links signed by this
+server). A new route is behind the sign-in, wherever it is mounted, until it
+says otherwise (`src/http/auth.ts`). An unknown address under `/api/`, however
+it is spelled, answers 401 signed out and 404 signed in.
+
 A session lasts 30 days from its last use. The owner manages them in Settings
 (`src/http/routes/account.ts`, behind the sign-in like everything else):
 
