@@ -28,7 +28,7 @@ You need Node 22, Postgres 16 with the `vector` extension, and ffmpeg.
 ```sh
 npm install
 npm run dev         # builds the web app, then the API on :3000 serves it
-npm test            # backend tests, against a real Postgres
+npm test            # backend tests against a real Postgres, then the app's unit tests
 npm run typecheck   # all three packages
 npm run build       # web app into apps/app/dist, API into apps/api/dist
 ```

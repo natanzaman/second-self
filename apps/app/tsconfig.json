@@ -7,5 +7,5 @@
     "moduleSuffixes": [".ios", ".native", "", ".web"],
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "app.config.ts", ".expo/types/**/*.ts", "expo-env.d.ts"]
+  "include": ["src", "test", "app.config.ts", ".expo/types/**/*.ts", "expo-env.d.ts"]
 }
