@@ -47,7 +47,14 @@ async function sweepRows(): Promise<number> {
       .limit(PAGE)
       .execute();
     for (const row of rows) {
-      const landed = await storage().stat(row.key);
+      let landed: { size: number } | null;
+      try {
+        landed = await storage().statStrict(row.key);
+      } catch (error) {
+        // Could not tell whether the bytes landed: leave it for a later round.
+        console.error(`upload clean-up: could not check file ${row.id}: ${(error as NodeJS.ErrnoException).code ?? (error as Error).constructor.name}`);
+        continue;
+      }
       // Whole: it may yet become an entry. Kept.
       if (landed && landed.size === row.byte_size) continue;
       if (landed) await storage().discardIncomplete(row.key);

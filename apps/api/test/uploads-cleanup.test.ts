@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { config } from "../src/config";
@@ -55,6 +55,24 @@ describe("clearing away abandoned uploads", () => {
     expect(await rowExists(shortButRecent.id)).toBe(true);
     expect(existsSync(local().pathFor(shortButRecent.key))).toBe(true);
     expect(await rowExists(attached.id)).toBe(true);
+  });
+
+  test("a file that cannot be checked (anything but missing) is left for a later round; the rest are still swept", async () => {
+    const unreadable = await upload(10, 72, "none");
+    const neverSent = await upload(10, 72, "none");
+    // A link to itself: checking it fails with ELOOP, not "no such file". Any
+    // such failure (permissions, a disk error) says nothing about whether the bytes landed.
+    const target = local().pathFor(unreadable.key);
+    await mkdir(path.dirname(target), { recursive: true });
+    await symlink(target, target);
+    try {
+      const result = await sweepAbandonedUploads();
+      expect(result.files).toBe(1);
+      expect(await rowExists(unreadable.id)).toBe(true);
+      expect(await rowExists(neverSent.id)).toBe(false);
+    } finally {
+      await rm(target, { force: true });
+    }
   });
 
   test("leftover partial uploads older than a day are removed from disk; newer ones and real files stay", async () => {
