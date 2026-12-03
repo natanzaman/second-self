@@ -26,8 +26,17 @@ const LOCK_CLASS = 4_210;
 /** How often a job waiting for the entry's lock tries again. */
 const LOCK_POLL_MS = 100;
 
-/** Starts a new chain for the entry, carrying forward what an unfinished one still owed. */
-export async function startChain(entryId: number, request: { force: PassName[]; versions: Partial<Record<PassName, number>> }): Promise<{ chain: string; owed: PipelineOwed }> {
+/**
+ * Starts a new chain for the entry, carrying forward what an unfinished one
+ * still owed. `queueFirst` queues the chain's first job before the new chain
+ * is committed: if it cannot, nothing changes on the entry, so an entry never
+ * holds a chain that has no job.
+ */
+export async function startChain(
+  entryId: number,
+  request: { force: PassName[]; versions: Partial<Record<PassName, number>> },
+  queueFirst: (chain: string, owed: PipelineOwed) => Promise<void>,
+): Promise<{ chain: string; owed: PipelineOwed }> {
   const chain = randomUUID();
   const owed = await db()
     .transaction()
@@ -39,6 +48,8 @@ export async function startChain(entryId: number, request: { force: PassName[]; 
         versions: { ...before?.versions, ...request.versions } as Record<string, number>,
       };
       await tx.updateTable("entries").set({ pipeline_chain: chain, pipeline_owed: json(owed), pipeline_step: 0 }).where("id", "=", entryId).execute();
+      // A job sent here waits for the entry's lock, and so for this commit, before it reads the chain.
+      await queueFirst(chain, owed);
       return owed;
     });
   return { chain, owed };

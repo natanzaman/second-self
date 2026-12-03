@@ -138,7 +138,11 @@ not pay for it again. The entry also records how many of the chain's steps are
 done (`entries.pipeline_step`), marked before the next job is queued: a job the
 queue hands out twice, or late, does its work once and the chain never splits.
 If the lock's connection is lost mid-pass, the work is told to stop and the
-job is retried under a fresh lock.
+job is retried under a fresh lock. Whatever goes wrong around a pass (waiting
+for the lock, the database) is retried too; on the last attempt the entry is
+marked failed, so it never stays "processing" with no job left. A new chain is
+committed only once its first job is queued; if that cannot be queued, the
+entry says processing could not start.
 
 An entry is captured once its inputs are read and split into moments. If
 normalize or segment cannot finish, the entry is marked failed. The passes

@@ -4,7 +4,7 @@ import { db } from "../db";
 import type { AssetRow, TranscriptRow } from "../db/schema";
 import { entryAssets, refreshPreview, setStatus } from "../domain/entries";
 import { BudgetReached, budgetStop } from "./budget";
-import { advanceChain, chainState, startChain, withEntryLock } from "./chain";
+import { LockLost, advanceChain, chainState, startChain, withEntryLock } from "./chain";
 import { fetchRulebook, rulebookLabel } from "../domain/rulebooks";
 import { currentTranscript } from "../domain/transcripts";
 import { connect, link, summarise } from "./connect";
@@ -90,19 +90,33 @@ export function getQueue(): JobQueue {
 
 /** Queues the passes for one entry. The entry is already safely stored when this is called. */
 export async function enqueueProcessing(entryId: number, options: ProcessOptions = {}): Promise<void> {
-  const { chain, owed } = await startChain(entryId, { force: options.force ?? [], versions: options.versions ?? {} });
   const assets = await entryAssets(entryId);
-  const job: ChainJob = {
-    entryId,
-    chain,
-    assetIds: assets.map((asset) => asset.id),
-    index: 0,
-    failures: [],
-    trigger: options.trigger ?? "upload",
-    force: owed.force as PassName[],
-    versions: owed.versions,
-  };
-  await getQueue().send(job.assetIds.length > 0 ? QUEUES.normalize : QUEUES.extract, job);
+  try {
+    await startChain(entryId, { force: options.force ?? [], versions: options.versions ?? {} }, async (chain, owed) => {
+      const job: ChainJob = {
+        entryId,
+        chain,
+        assetIds: assets.map((asset) => asset.id),
+        index: 0,
+        failures: [],
+        trigger: options.trigger ?? "upload",
+        force: owed.force as PassName[],
+        versions: owed.versions,
+      };
+      await getQueue().send(job.assetIds.length > 0 ? QUEUES.normalize : QUEUES.extract, job);
+    });
+  } catch (error) {
+    // Nothing was queued. Unless an earlier chain is still at work and will settle it, say so on the entry.
+    await db()
+      .updateTable("entries")
+      .set({ status: "failed", status_detail: "Processing could not start. Try again.", updated_at: new Date() })
+      .where("id", "=", entryId)
+      .where("status", "=", "processing")
+      .where("pipeline_chain", "is", null)
+      .execute()
+      .catch(() => undefined);
+    throw error;
+  }
 }
 
 /** The handlers a worker runs, one per pass. */
@@ -260,7 +274,7 @@ async function later(job: ChainJob, meta: JobMeta, pass: PassName, work: () => P
  * yourself, and the job is not run again. The entry itself is never lost.
  */
 function guarded(pass: Step, handler: (job: ChainJob, meta: JobMeta) => Promise<void>): JobHandler {
-  return async (payload: ChainJob, meta: JobMeta) =>
+  const run = (payload: ChainJob, meta: JobMeta) =>
     withEntryLock(payload.entryId, meta.signal, async (signal) => {
       const state = await chainState(payload.entryId);
       // A newer request has replaced this chain: stop quietly, queue nothing.
@@ -298,6 +312,20 @@ function guarded(pass: Step, handler: (job: ChainJob, meta: JobMeta) => Promise<
         await settle(payload, "failed", "Processing stopped unexpectedly. Try again.", false).catch(() => undefined);
       }
     });
+
+  // What goes wrong around the work (waiting for the lock, a lost lock, the
+  // database) is retried by the queue; on the last attempt the entry is
+  // settled as failed, so it never stays "processing" with no job left.
+  return async (payload: ChainJob, meta: JobMeta) => {
+    try {
+      await run(payload, meta);
+    } catch (error) {
+      if (!meta.lastAttempt) throw error;
+      console.error(`pipeline job gave up for entry ${payload.entryId}: ${(error as Error).constructor.name}`);
+      const said = error instanceof TransientError && !(error instanceof LockLost) ? error.message : "Processing stopped unexpectedly. Try again.";
+      await settle(payload, "failed", said, false).catch(() => undefined);
+    }
+  };
 }
 
 /** A forced re-run never buries your own correction under a new machine reading. */
