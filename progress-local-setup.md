@@ -386,3 +386,32 @@ commits, so the checks above stand). Render not redeployed yet.
 - Natan said "Merge it" in the thread. origin/main had moved to fee3fa4 (switchable looks), so I merged it into claude/project-thread-yccdn6 rather than rebasing (the branch was already pushed with merge commits). Conflicts: Auth.tsx (kept the shared RecoveryCodes component, which now takes the look's card radius as main's inline version did), Settings.tsx (both imports), this log (both entries kept).
 - Checks on the merged tree: npm test 456 API + 19 app passed; typecheck 0; build 0; e2e account-security.cjs and looks.cjs passed.
 - Then git merge --no-ff into main and pushed as a fast-forward. Not deployed: Natan runs the Manual Deploy on Render. After it: /%61pi/status signed out must answer 401; migrations 007 and 008 run on deploy.
+
+## 2026-12-03: Tracks, piece 1 (backend)
+
+What: a new "Tracks" feature Natan asked for (habits, things to stop, things on
+certain days, long-term goals). Design: https://claude.ai/artifact/TNQ1Zh3LUgAiMgM3G6d9Lh ;
+mockups: https://claude.ai/artifact/WcqX68CiJxCszV71kE4Rs3 . Natan said "looks great";
+taken as yes to the five recommended answers (name Tracks; an accepted goal is both a
+core memory and a goal track; entries tick tracks only when certain, with undo; Tracks
+replaces Search on the phone's tabs; optional nudge time).
+
+Piece 1 is backend only: `packages/shared/src/tracks.ts`, migration `009_tracks.sql`
+(track_groups, tracks, track_days, tasks.track_id), `src/domain/tracks.ts` (stats per
+shape in the owner's time zone), `/api/tracks`, `/api/tracks/:id/days/:day`,
+`/api/tracks/:id/steps`, `/api/track-groups`. Accepting a goal suggestion also makes a
+goal track; undo archives it and re-accept restores its earlier status. Export includes
+the new tables. README has a Tracks section.
+
+Commits: 994c148 (implementation, Opus medium in a worktree), ef0eb9e (six findings of
+an independent Opus high review, each with a regression test seen failing: count-mode
+switch kept history, start-day bounds and year 0000 500, note-only marks, owner steps
+after undo pinned, re-accept restores status, shape message on POST), merged as 79f4bae
+on claude/project-thread-dp94ix.
+
+Checks (run by me on the merged branch): npm test 486 API + 19 app passing, typecheck
+and build clean.
+
+Not done or not verified: no app screens; nudges are stored, not sent; nothing marks
+days from entries yet; the inbox "start tracking" suggestion (extract@3/propose@3) is
+piece 3; not on main and not deployed to Render.

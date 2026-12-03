@@ -39,7 +39,7 @@ beforeEach(async () => {
   }
 
   await getPool().query(
-    "TRUNCATE reminders, events, tasks, suggestions, links, mentions, extracted_items, entities, level_changes, evidence, core_memories, moments, transcripts, pipeline_runs, vendor_transcripts, files, assets, entries, devices, sessions, users, rulebooks RESTART IDENTITY CASCADE",
+    "TRUNCATE track_days, tracks, track_groups, reminders, events, tasks, suggestions, links, mentions, extracted_items, entities, level_changes, evidence, core_memories, moments, transcripts, pipeline_runs, vendor_transcripts, files, assets, entries, devices, sessions, users, rulebooks RESTART IDENTITY CASCADE",
   );
   await syncRulebooks();
   await rm(config().storage.root, { recursive: true, force: true });
