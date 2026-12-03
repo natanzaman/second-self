@@ -404,25 +404,29 @@ describe("review fixes", () => {
     expect([bad.status, bad.json.message]).toEqual([422, "That group does not exist."]);
   });
 
-  test("2. a one-off day is not a habit: 'stop by the bank tomorrow' stays a task; 'every Monday' stays a track", async () => {
+  test("2. a one-off day cancels a stop, not a habit: 'stop by the bank tomorrow' stays a task; 'every day starting tomorrow' starts tomorrow", async () => {
     const tomorrow = addDays(TODAY, 1);
-    const monday = addDays(TODAY, ((1 - new Date(`${TODAY}T00:00:00Z`).getUTCDay() + 7) % 7) || 7);
-    const { entry } = await read("Tomorrow I need to stop by the bank. I'll run every day starting tomorrow. I'll go to the gym every Monday.", {
+    await read("Tomorrow I need to stop by the bank. I'll run every day starting tomorrow. I'll go to the gym every Monday. From yesterday on I floss every day.", {
       bank: {
         items: [
           intention("Stop by the bank", "Tomorrow I need to stop by the bank", "need", { when: when({ words: "Tomorrow", day: "tomorrow" }), recurrence: often({ stop: true, title: "The bank" }) }),
           intention("Run", "I'll run every day starting tomorrow", "plan", { when: when({ words: "tomorrow", day: "tomorrow" }), recurrence: often({ pattern: "daily", title: "Run" }) }),
           intention("Go to the gym", "I'll go to the gym every Monday", "plan", { when: when({ words: "every Monday", day: "monday" }), recurrence: often({ pattern: "weekly_days", weekdays: ["monday"], title: "Go to the gym" }) }),
+          intention("Floss", "From yesterday on I floss every day", "plan", { when: when({ words: "From yesterday", day: "yesterday" }), recurrence: often({ pattern: "daily", title: "Floss" }) }),
         ],
       },
     });
-    expect((await suggestions("pending")).map((row) => [row.kind, row.title, (row.proposal as { due_on?: string; date?: string }).due_on ?? (row.proposal as { date?: string }).date ?? null])).toEqual([
-      ["task", "Stop by the bank", tomorrow],
-      ["schedule_block", "Run", tomorrow],
-      ["track", "Go to the gym", null],
+    const rows = await suggestions("pending");
+    expect(rows.map((row) => [row.kind, row.title])).toEqual([
+      ["task", "Stop by the bank"],
+      ["track", "Run"],
+      ["track", "Go to the gym"],
+      ["track", "Floss"],
     ]);
-    expect(monday).toBeTruthy();
-    expect(entry.id).toBeGreaterThan(0);
+    const proposal = (title: string) => rows.find((row) => row.title === title)!.proposal as { due_on?: string; started_on?: string };
+    expect(proposal("Stop by the bank").due_on).toBe(tomorrow);
+    // A future day said starts the track then; the habit's own weekday and a past day leave the entry's day.
+    expect([proposal("Run").started_on, proposal("Go to the gym").started_on, proposal("Floss").started_on]).toEqual([tomorrow, TODAY, TODAY]);
   });
 
   test("3. in one entry, a task and a track offer alike do not knock each other out, in either order", async () => {

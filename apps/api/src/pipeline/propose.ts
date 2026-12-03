@@ -186,12 +186,14 @@ export function planFor(item: ExtractedItemRow, entry: Pick<EntryRow, "occurred_
   const when = resolveWhen(details.when, entry.occurred_on);
   // From propose@3: something to be done regularly, or stopped, is offered as a track.
   const regular = regularIntention(item, commitment, details.when, rulebook);
+  // A day said with a habit ("every day starting tomorrow") is when it starts, if it is still ahead.
+  const startsOn = regular && !regular.stop && oneOffDay(details.when, regular) && when.date !== null && when.date > entry.occurred_on ? when.date : null;
 
   if (commitment === "wish" && !regular) return { reason: "a wish: counted toward a goal, not a task" };
   const maxAge = param(rulebook, "max_entry_age_days", 14);
   if (daysBetween(entry.occurred_on, clock.today) > maxAge) return { reason: `the entry is more than ${maxAge} days old` };
   if (STRENGTHS.indexOf(details.strength || "normal") < STRENGTHS.indexOf(param(rulebook, "min_strength", "normal"))) return { reason: "said in passing" };
-  if (regular) return trackOffer(item, regular, title, when, entry, clock, rulebook);
+  if (regular) return trackOffer(item, regular, title, when, startsOn, entry, clock, rulebook);
 
   const past = when.date !== null && when.date < clock.today;
   // From propose@2: a part of the day said for a task is kept in its notes, since a task has no time.
@@ -255,8 +257,8 @@ function regularIntention(item: ExtractedItemRow, commitment: string, words: Par
   if (!param<string[]>(rulebook, "track_commitments", ["plan", "need", "wish", "promise"]).includes(commitment)) return null;
   const recurrence = item.details.recurrence as Recurrence | undefined;
   if (!recurrence || typeof recurrence !== "object") return null;
-  if (oneOffDay(words, recurrence)) return null;
-  if (recurrence.stop === true) return recurrence;
+  // "Tomorrow I need to stop by the bank" is not a habit to stop: a one-off day cancels a stop.
+  if (recurrence.stop === true) return oneOffDay(words, recurrence) ? null : recurrence;
   if (recurrence.pattern === "daily") return recurrence;
   if (recurrence.pattern === "weekly_days" && Array.isArray(recurrence.days_of_week) && recurrence.days_of_week.length > 0) return recurrence;
   if (recurrence.pattern === "times_per_week" && Number.isInteger(recurrence.times_per_week) && recurrence.times_per_week! >= 1 && recurrence.times_per_week! <= 7) return recurrence;
@@ -267,10 +269,10 @@ const WEEKDAY_WORDS = ["monday", "tuesday", "wednesday", "thursday", "friday", "
 
 /**
  * Whether the date words name one particular day ("tomorrow", "on the 3rd",
- * "next week", "tonight"), which makes it a one-off, whatever the model said
- * about how often: "Tomorrow I need to stop by the bank" is not a habit to
- * stop. A weekday is not a one-off when it is one of a weekly habit's own
- * days ("every Monday"), unless it is "next Monday".
+ * "next week", "tonight"). With a stop it makes a one-off ("Tomorrow I need to
+ * stop by the bank" is not a habit to stop); with a habit it is the day it
+ * starts, when that is ahead. A weekday is not a one-off when it is one of a
+ * weekly habit's own days ("every Monday"), unless it is "next Monday".
  */
 function oneOffDay(words: Partial<WhenWords> | undefined, recurrence: Recurrence): boolean {
   const day = String(words?.day ?? "").toLowerCase();
@@ -290,7 +292,8 @@ const EARLIEST_START = "2000-01-01";
 
 /**
  * The offer to start a track: daily for every day, weekly for set days or a
- * count a week, avoid for something to stop. It starts on the entry's day and
+ * count a week, avoid for something to stop. It starts on a later day said
+ * with it ("starting tomorrow"), otherwise on the entry's day, and it
  * is nudged at the time said, or at the hour of the part of the day said; an
  * avoid track is never nudged.
  */
@@ -299,6 +302,7 @@ function trackOffer(
   recurrence: Recurrence,
   action: string,
   when: ReturnType<typeof resolveWhen>,
+  startsOn: ISODate | null,
   entry: Pick<EntryRow, "occurred_on">,
   clock: { today: ISODate },
   rulebook: Rulebook,
@@ -312,7 +316,8 @@ function trackOffer(
   const hours = param<Record<string, string>>(rulebook, "part_of_day_times", { morning: "09:00", afternoon: "14:00", evening: "18:00" });
   const nudge = kind === "avoid" ? null : (when.time ?? (when.part_of_day ? (hours[when.part_of_day] ?? null) : null));
   // A start the track rules accept: from 2000 on, and not more than a year ahead.
-  const startedOn = entry.occurred_on >= EARLIEST_START && entry.occurred_on <= addDays(clock.today, 366) ? entry.occurred_on : clock.today;
+  const fits = (day: ISODate) => day >= EARLIEST_START && day <= addDays(clock.today, 366);
+  const startedOn = startsOn && fits(startsOn) ? startsOn : fits(entry.occurred_on) ? entry.occurred_on : clock.today;
   const proposal: SuggestionProposal = {
     title,
     track_kind: kind,

@@ -452,9 +452,11 @@ worked out on read from the marked days (`track_days`, one row per marked day).
   active or paused track's title is alike (its own title, or the title of the
   track an accepted offer made), the same offer is waiting (from an entry not
   archived) or was decided within `duplicate_window_days`, or something alike
-  was already accepted from the same entry. An intention with a one-off day
-  ("tomorrow", "on Friday") is not a habit, except a weekday that is one of
-  its set days. In one entry, offers are only compared with other offers, and
+  was already accepted from the same entry. A stop said with a one-off day
+  ("tomorrow I need to stop by the bank") is not a stop; a habit said with a
+  day still ahead ("every day starting tomorrow") starts that day, and one
+  with a past day or its own weekday ("every Monday") starts on the entry's
+  day. In one entry, offers are only compared with other offers, and
   tasks never with offers. Accepting (with changes to the title, shape, days,
   group or nudge; the shape is checked on the proposal with the changes, by
   the same rules) makes the track through `createTrack`, as `POST /api/tracks`
