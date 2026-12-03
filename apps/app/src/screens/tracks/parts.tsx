@@ -2,7 +2,7 @@ import type { TrackGroup } from "@second-self/shared";
 import type { ReactNode } from "react";
 import { Platform, Pressable, View, type StyleProp, type ViewStyle } from "react-native";
 import Svg, { Path } from "react-native-svg";
-import type { CellState } from "../../lib/tracks";
+import { WEEKDAY_LETTERS, WEEKDAY_NAMES, type CellState } from "../../lib/tracks";
 import { displayType, size, useTheme } from "../../theme";
 import { T } from "../../ui/Text";
 
@@ -278,5 +278,35 @@ export function Problem({ text }: { text: string | null }) {
     <T variant="small" weight="semibold" color={colors.alert} accessibilityRole="alert" style={{ marginTop: 8 }}>
       {text}
     </T>
+  );
+}
+
+/** The seven days of the week as round toggles, Monday first: ISO weekdays 1 .. 7. `compact` fits them on one line in a card. */
+export function WeekdayPicker({ days, onChange, label = "Which days", compact }: { days: number[]; onChange(days: number[]): void; label?: string; compact?: boolean }) {
+  const side = compact ? 34 : 44;
+  const { colors } = useTheme();
+  return (
+    <View accessibilityLabel={label} style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+      {WEEKDAY_LETTERS.map((letter, index) => {
+        const day = index + 1;
+        const on = days.includes(day);
+        return (
+          <Pressable
+            key={day}
+            accessibilityRole="checkbox"
+            accessibilityLabel={WEEKDAY_NAMES[index]}
+            accessibilityState={{ checked: on }}
+            aria-checked={on}
+            onPress={() => onChange(on ? days.filter((item) => item !== day) : [...days, day])}
+            hitSlop={compact ? 5 : 0}
+            style={{ width: side, height: side, borderRadius: side / 2, borderWidth: 1, borderColor: colors.line, backgroundColor: on ? colors.ink : "transparent", alignItems: "center", justifyContent: "center" }}
+          >
+            <T variant="small" weight="medium" color={on ? colors.paper : colors.inkSoft}>
+              {letter}
+            </T>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }

@@ -1,5 +1,6 @@
 import type { PartOfDay, ScheduleItem, Suggestion, SuggestionKind, SuggestionProposal } from "@second-self/shared";
 import { fromISODate, today, toISODate } from "./dates";
+import { offerText } from "./trackOffer";
 
 // How days and times of day are said in the interface: the way you would say
 // them, with the year only when it is not this one.
@@ -73,6 +74,7 @@ export const SUGGESTION_NAMES: Record<SuggestionKind, string> = {
   schedule_block: "For your schedule",
   check_in: "Check-in",
   question: "Question",
+  track: "Track",
 };
 
 /** What accepting a suggestion would set, as a short line. Empty when the title says it all. */
@@ -89,6 +91,7 @@ export function proposalText(kind: SuggestionKind, proposal: SuggestionProposal)
     return [day, day ? lowerFirst(slot) : slot].filter(Boolean).join(", ");
   }
   if (kind === "goal") return proposal.first_step ? `First step: ${proposal.first_step}` : "";
+  if (kind === "track") return offerText(proposal);
   if (kind === "check_in") return "You were reminded of this a few times and didn't answer. What happened?";
   return "";
 }
@@ -112,6 +115,7 @@ export function outcomeText(suggestion: Suggestion): string {
     const kept = suggestion.result?.task_id ? "Kept as a goal, with its first step in your tasks" : "Kept as a goal";
     return suggestion.edited ? `${kept}, as you changed it` : kept;
   }
+  if (suggestion.kind === "track") return suggestion.edited ? "Now tracking, as you changed it" : "Now tracking";
   const made = suggestion.kind === "task" ? "Added to your tasks" : suggestion.kind === "reminder" ? "Reminder set" : "Added to your schedule";
   return suggestion.edited ? `${made}, with your changes` : made;
 }

@@ -91,7 +91,7 @@ describe("extract: what each moment holds", () => {
 
     const [run] = await runsOf(entry, "extract");
     const output = run!.output as { moment_ids: number[]; mentions: { surface: string }[]; dropped: { text: string; reason: string }[] };
-    expect([run!.status, run!.rule_version, run!.model, Number(run!.cost_usd)]).toEqual(["succeeded", "extract@2", "fake-llm", 0.003]);
+    expect([run!.status, run!.rule_version, run!.model, Number(run!.cost_usd)]).toEqual(["succeeded", "extract@3", "fake-llm", 0.003]);
     expect(output.moment_ids).toEqual([moment!.id]);
     expect((run!.input as { moments: { text: string }[] }).moments[0]!.text).toBe(moment!.text); // the full input is saved
     expect(output.mentions.map((found) => found.surface)).toEqual(["my sister", "the landlord", "sailing"]);
@@ -423,12 +423,12 @@ describe("extract@2: dates said in an entry", () => {
     (schema as { properties: { extractions: { items: { properties: { items: { items: { properties: { when: { properties: Record<string, unknown>; required: string[] } } } } } } } } }).properties.extractions.items.properties.items.items
       .properties.when;
 
-  test("is the current rulebook: the model gets its instructions, the entry's own date, and a way to say 'before'", async () => {
+  test("the model gets its instructions, the entry's own date, and a way to say 'before'", async () => {
     const written = addDays(TODAY, -3);
-    const { entry, llm } = await read("I'll call the landlord tomorrow morning.", {}, { on: written });
+    const llm = new RoutedLlm({ extraction: extracting({}) });
+    const entry = await ai.with({ llm }, async () => process(await textEntry("I'll call the landlord tomorrow morning.", written), { versions: { extract: 2 } }));
     const call = llm.calls.find((made) => made.name === "extraction")!;
-    const rulebook = await db().selectFrom("rulebooks").selectAll().where("pass", "=", "extract").where("active", "=", true).executeTakeFirstOrThrow();
-    expect(rulebook.version).toBe(2);
+    const rulebook = await db().selectFrom("rulebooks").selectAll().where("pass", "=", "extract").where("version", "=", 2).executeTakeFirstOrThrow();
     expect(call.instructions).toBe(rulebook.instructions);
     expect(call.instructions).toMatch(/entry date/i);
     expect(call.instructions).toMatch(/before/);
@@ -556,7 +556,7 @@ describe("propose: from what you said you intend to the inbox", () => {
       ["task", "Fix the bike", { title: "Fix the bike", due_on: null, notes: null }],
     ]);
     for (const row of made) {
-      expect([row.status, row.rule_version, row.entry_id, row.edited, row.decision]).toEqual(["pending", "propose@2", entry.id, false, null]);
+      expect([row.status, row.rule_version, row.entry_id, row.edited, row.decision]).toEqual(["pending", "propose@3", entry.id, false, null]);
       expect(plan).toContain(row.quote); // the words that triggered it
       expect(row.extracted_item_id).not.toBeNull();
     }
@@ -620,10 +620,10 @@ describe("propose: from what you said you intend to the inbox", () => {
       { on: written },
     );
     expect((await suggestions("pending")).map((row) => [row.kind, row.title, row.proposal, row.rule_version])).toEqual([
-      ["task", "Call the landlord about the heating", { title: "Call the landlord about the heating", due_on: addDays(written, 1), notes: "In the morning" }, "propose@2"],
-      ["task", "Ring the plumber", { title: "Ring the plumber", due_on: addDays(written, 1), notes: "In the afternoon" }, "propose@2"],
+      ["task", "Call the landlord about the heating", { title: "Call the landlord about the heating", due_on: addDays(written, 1), notes: "In the morning" }, "propose@3"],
+      ["task", "Ring the plumber", { title: "Ring the plumber", due_on: addDays(written, 1), notes: "In the afternoon" }, "propose@3"],
     ]);
-    expect((await runsOf(entry, "propose"))[0]!.rule_version).toBe("propose@2");
+    expect((await runsOf(entry, "propose"))[0]!.rule_version).toBe("propose@3");
   });
 
   test("something to be done before an event is a task due before it, never planned on the event's day", async () => {
@@ -934,12 +934,12 @@ describe("the life of what was read", () => {
   test("re-running extraction under a new rulebook replaces what the old one read, and both runs stay", async () => {
     const llm = new RoutedLlm();
     const { entry } = await read(TEXT, found, { llm });
-    await db().insertInto("rulebooks").values({ pass: "extract", version: 3, instructions: "v3", params: json({}), checksum: "x" }).execute();
+    await db().insertInto("rulebooks").values({ pass: "extract", version: 4, instructions: "v4", params: json({}), checksum: "x" }).execute();
 
     llm.handlers.extraction = extracting({ Lunch: { mentions: [mention("Dana", "person", { name: "Dana" })], items: [intention("Email the landlord", "I should email the landlord", "need")] } });
-    await ai.with({ llm }, () => process(entry, { trigger: "rerun", force: ["extract"], versions: { extract: 3 } }));
+    await ai.with({ llm }, () => process(entry, { trigger: "rerun", force: ["extract"], versions: { extract: 4 } }));
 
-    expect((await runsOf(entry, "extract")).map((run) => [run.rule_version, run.trigger])).toEqual([["extract@2", "upload"], ["extract@3", "rerun"]]);
+    expect((await runsOf(entry, "extract")).map((run) => [run.rule_version, run.trigger])).toEqual([["extract@3", "upload"], ["extract@4", "rerun"]]);
     expect((await itemsOf(entry)).map((row) => row.text)).toEqual(["Email the landlord"]);
     expect(await itemsOf(entry, false)).toHaveLength(2);
     expect((await entities("person")).map((person) => [person.name, person.mention_count])).toEqual([["Dana", 1], ["The landlord", 0]]);
@@ -1002,7 +1002,7 @@ describe("what the pipeline writes is what the inbox, the day and the people scr
     const inbox = (await api.get("/api/suggestions")).json;
     expect(inbox.pending_count).toBe(3);
     const byKind = Object.fromEntries(inbox.suggestions.map((suggestion: { kind: string }) => [suggestion.kind, suggestion]));
-    expect(byKind.task).toMatchObject({ title: "Email the landlord", quote: "I should email the landlord", entry_id: entry.id, rule_version: "propose@2" });
+    expect(byKind.task).toMatchObject({ title: "Email the landlord", quote: "I should email the landlord", entry_id: entry.id, rule_version: "propose@3" });
     expect(byKind.question).toMatchObject({ title: "Is Dana the same person as Dana Levi?", rule_version: "resolve@1" });
 
     // The plan you said this morning waits on the day, to confirm in one tap.

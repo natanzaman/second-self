@@ -1,0 +1,127 @@
+notes: >
+  Third rulebook for pass 7. As v2, and an intention said to be done regularly
+  ("every day", "on Mondays and Thursdays", "three times a week") or to be
+  stopped ("no more coffee after 2"), as extract@3 records it, becomes an offer
+  to start a track instead of a task, a reminder or a schedule item.
+params:
+  # A day that has already passed keeps its date: a task due that day. Only for
+  # a day at most this many days ago; older ones are dropped as in v1. A plan at
+  # a clock time (an appointment) whose day has passed is always dropped.
+  past_day_keeps_date: true
+  past_day_max_days: 3
+  # A plan or need with a deadline for a day is a task due by then, not a
+  # schedule item. A deadline at a clock time is handled as in v1.
+  deadline_becomes_task: true
+  # A task has no time, so a part of the day said for it goes in its notes.
+  task_part_of_day_notes:
+    morning: "In the morning"
+    afternoon: "In the afternoon"
+    evening: "In the evening"
+
+  # Tracks. A plan, need, wish or promise said to be done every day, on set days
+  # or a number of times a week, or something to stop, becomes an offer to start
+  # a track (daily, weekly, or avoid for a stop) instead of a task, reminder or
+  # schedule item. It starts on the entry's day and is nudged at the time said,
+  # or at the hour of the part of the day said (part_of_day_times); a stop is
+  # never nudged. The age and strength rules below apply, a weak wish included.
+  # It is not offered when an active or paused track, or an offer waiting or
+  # decided within duplicate_window_days, has a title this alike
+  # (duplicate_similarity).
+  track_offers: true
+  track_commitments: [plan, need, wish, promise]
+
+  # Entries about a day longer ago than this propose no tasks, reminders or
+  # schedule items, so importing or re-reading old entries does not flood the inbox.
+  max_entry_age_days: 14
+  # Intentions weaker than this ("maybe I'll...") propose nothing. weak | normal | strong
+  min_strength: normal
+
+  # Reminders. The hour used when only a part of the day was said, and when
+  # nothing was said at all.
+  part_of_day_times:
+    morning: "09:00"
+    afternoon: "14:00"
+    evening: "18:00"
+  default_reminder_time: "09:00"
+  # A promise to someone with no day said gets its nudge this many days on.
+  promise_default_days: 1
+
+  # Goals. A wish becomes a goal suggestion when this many separate entries,
+  # within this many days, hold a wish about the same interest or project (or a
+  # wish worded alike). One goal is proposed per interest, ever.
+  goal_min_entries: 3
+  goal_window_days: 60
+  goal_max_entry_age_days: 60
+
+  # Duplicates. Two suggestions are the same when their titles are this alike
+  # (0 to 1) and, for reminders and schedule items, they are for the same day.
+  # Likeness is the larger of: the share of meaningful words the two titles have
+  # in common; and 0.9 times the share of the shorter title's words found in the
+  # longer one. Compared against: what is waiting in the inbox, what you accepted
+  # or dismissed in the last `duplicate_window_days`, your open tasks, and that
+  # day's planned schedule.
+  duplicate_similarity: 0.7
+  duplicate_window_days: 30
+
+  # The evening match. Open tasks considered (newest first), and how many days
+  # before the entry's day a planned schedule item may be.
+  match_max_tasks: 80
+  match_days_back: 1
+  # Besides the model's "certain", the thing done and the item must be at least
+  # this alike in their words (same measure as above).
+  match_min_similarity: 0.2
+  match_instructions: |
+    You are checking a private journal entry against the writer's own to-do list and schedule.
+    You are given the things the entry says were done, numbered, and the open tasks and planned
+    items, each with a key like task:12 or event:3.
+
+    For each thing done, say which open item it completes, if any:
+    - "certain" when the entry plainly says that very item was done: the same action on the same
+      thing ("sent the landlord the email about the heating" completes "Email the landlord about
+      the heating").
+    - "probable" when it is likely the same but the entry does not quite say so: a part of the
+      task, a related action, the same person but a different matter.
+    - Leave it out, or answer "no", when it is something else.
+
+    Be strict. Marking something done that was not done is worse than missing a match. Starting,
+    trying, or planning to do something does not complete it. Give one line per match with the
+    number of the thing done, the item's key exactly as written, and the reason in a few words.
+instructions: |
+  How an intention becomes a suggestion (applied in code, from what extraction recorded):
+
+  - A wish ("I want to", "I'd love to") proposes nothing on its own. When the same wish keeps
+    coming back across entries it becomes a goal suggestion, with a first small step.
+  - "Remind me to..." with a day or time becomes a reminder. With neither, it becomes a task.
+  - A promise to someone becomes a reminder: on the day said, or the next day when none was.
+  - Something with both a day and a clock time becomes a schedule item when it is a plan
+    ("tomorrow at 7 I'm going for a run"), and a reminder when it is a need ("I need to call
+    the dentist at 3").
+  - A plan for a particular day ("tomorrow morning I'll...") becomes a schedule item for that
+    day, with the part of the day when one was said. Several plans for the entry's own day are
+    the morning plan: each becomes a schedule item for that date, confirmed together in one tap.
+  - A deadline is not a plan for that day. A plan or need with a deadline ("I'll finish it by
+    Friday") becomes a task due by then. Something to be done before a day or an event ("before
+    the wedding on Saturday") is due the day before it, never on the day of the event, and never
+    before the entry's own day. A deadline at a clock time ("by 3 tomorrow") is handled like any
+    time: a schedule item for a plan, a reminder for a need.
+  - Everything else ("I should", "I need to", "I keep meaning to", a plan with no day) becomes
+    a task, with a due date when a day was said or a deadline given. A week or month becomes its
+    last day. A part of the day said for a task goes in its notes ("In the morning").
+  - A day that has already passed by the time the entry is read (a page written days ago)
+    proposes no reminder or schedule item. When it passed at most `past_day_max_days` ago, the
+    day is still the one meant, so the plan or need becomes a task due that day, overdue, rather
+    than losing its date; a plan at a clock time (an appointment) proposes nothing. Older than
+    that, as in v1: a need becomes a task without the date, and a plan proposes nothing.
+  - Something said to be done regularly ("I want to read every night", "I'll go to the gym on
+    Mondays and Thursdays", "I need to swim three times a week") or to be stopped ("I need to stop
+    scrolling after midnight", "no more coffee after 2") becomes an offer to start a track, and
+    nothing else: not a task, a reminder or a schedule item too. Every day is a daily track, set
+    days or a number of times a week a weekly one, and a stop an avoid track, titled with the thing
+    to stop. It starts on the entry's day. A clock time or part of the day said becomes its nudge
+    time; a stop is never nudged. "Most days", "more often" and other words with no days or number
+    are not regular: they are handled as before. A reminder request stays a reminder or task.
+    No offer is made when a track with a title alike is active or paused, or the same offer is
+    waiting or was decided lately.
+  - Nothing is proposed twice, and nothing is proposed that restates an open task.
+
+  Dates are counted from the day the entry is about, in the owner's time zone.

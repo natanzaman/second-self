@@ -185,7 +185,7 @@ file; the run stops itself after eleven.
 | extract | Finds the people, places, projects and interests each moment mentions, and its events, accomplishments, intentions and self-descriptions. Every quote is checked against the moment's own text. | language model; skipped without one |
 | resolve | Matches each mention to a known entity by name, alias or relation; asks the model when a name only resembles one; asks you (a question in the inbox) when it cannot tell | language model, only for unclear names |
 | connect | Embeds moments; links entities mentioned together and recounts them; keeps each entity's summary sheet current | embedding; language model for sheets |
-| propose | Turns intentions into suggestions (task, reminder, schedule item, goal) by the rules in its rulebook; marks an open task or planned item done when an entry certainly says it is | language model, only for the done-match |
+| propose | Turns intentions into suggestions (task, reminder, schedule item, goal, and from `propose@3` an offer to start a track) by the rules in its rulebook; marks an open task or planned item done when an entry certainly says it is | language model, only for the done-match |
 
 ### The monthly budget
 
@@ -356,8 +356,9 @@ walk-5min.m4a`). Each run costs what the services charge for that audio.
 The pipeline proposes; nothing becomes a task, a schedule item or a reminder
 until it is accepted. Routes and shapes are in `packages/shared/src/phase2.ts`.
 
-- **Accept** makes the thing (`tasks`, `events`, `reminders`, or for a goal a
-  `core_memories` row with its first step as a task), each pointing back at its
+- **Accept** makes the thing (`tasks`, `events`, `reminders`, for a goal a
+  `core_memories` row with its first step as a task, for a track offer a
+  `tracks` row), each pointing back at its
   suggestion. Accepting with `changes` is an edit: only the fields that really
   differ are kept in `decision`. `POST /api/suggestions/accept` takes a whole
   plan in one call, all or none.
@@ -365,7 +366,8 @@ until it is accepted. Routes and shapes are in `packages/shared/src/phase2.ts`.
   set. Every decision stays on the suggestion beside its `rule_version`.
 - **Reopen** is undo: back to pending, and what accepting made is put aside,
   not deleted (an open task dropped, a planned item skipped, a live reminder
-  cancelled, a goal and its goal track archived). An answer cannot be reopened (`409 not_reversible`).
+  cancelled, a goal and its goal track archived, a track offer's track
+  archived). An answer cannot be reopened (`409 not_reversible`).
 - Deciding something already decided is `409 already_decided`. A request that
   cannot be carried out is `422 invalid` with a sentence the owner can read.
 
@@ -438,6 +440,23 @@ worked out on read from the marked days (`track_days`, one row per marked day).
   drops the first step; steps the owner added stay open on the track, since
   they are the owner's tasks. Accepting again brings the same track back with
   the status it had; one the owner archived before the undo stays archived.
+- Track offers (`propose@3`, from what `extract@3` records about an
+  intention in `details.recurrence`): a plan, need, wish or promise of normal
+  strength or more said to be done every day, on set days, or a number of
+  times a week, or to be stopped, becomes a suggestion of kind `track`
+  ("Want to start tracking this?") and not a task, reminder or schedule item.
+  Its proposal is `title`, `track_kind` (`daily`, `weekly`, `avoid`),
+  `days_of_week` or `times_per_week`, `nudge_time` (the time said, or the
+  part of the day's hour from `part_of_day_times`; never for a stop),
+  `group_id` and `started_on` (the entry's day). It is not offered when an
+  active or paused track's title is alike, or the same offer is waiting or was
+  decided within `duplicate_window_days`. Accepting (with changes to the
+  title, shape, days, group or nudge, checked by the same shape rules) makes
+  the track through `createTrack`, as `POST /api/tracks` does, linked by
+  `suggestion_id`, and `result.track_id` points at it. Undo and accepting again
+  work as for a goal's track. A rulebook version only applies to entries read
+  after it is active, or read again (`pipeline:rerun`, a correction, Try
+  again): old entries are not offered anything on their own.
 
 Entities (people, places, projects, interests) are written by the pipeline and
 read here. Their counts and dates are always worked out from live mentions:

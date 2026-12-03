@@ -7,7 +7,7 @@ import { createEvent, createReminder, createTask, presentEvent, presentReminder,
 import { entityRef, mergeEntities, survivor } from "./entities";
 import { archiveGoal, rememberGoal } from "./memories";
 import { addDays, localDate, localParts, zonedToUtc } from "./time";
-import { acceptGoalTrack, archiveGoalTrack, presentTrack } from "./tracks";
+import { acceptGoalTrack, acceptTrackOffer, archiveGoalTrack, presentTrack } from "./tracks";
 
 // The inbox. The system proposes; nothing becomes a task, a schedule item or a
 // reminder until you accept it. Every decision is kept on the suggestion beside
@@ -91,7 +91,7 @@ export async function presentSuggestions(rows: SuggestionRow[], conn: Db = db())
     const found = await conn.selectFrom(table).select(["id", "suggestion_id"]).where("suggestion_id", "in", ids).orderBy("id").execute();
     for (const row of found) made[table].set(row.suggestion_id!, row.id);
   }
-  // A goal's track: one per suggestion, brought back when it is accepted again.
+  // A goal's or a track offer's track: one per suggestion, brought back when it is accepted again.
   const tracks = new Map((await conn.selectFrom("tracks").select(["id", "suggestion_id"]).where("suggestion_id", "in", ids).execute()).map((row) => [row.suggestion_id!, row.id]));
 
   return rows.map((row) => {
@@ -103,7 +103,7 @@ export async function presentSuggestions(rows: SuggestionRow[], conn: Db = db())
       if (made.events.has(row.id)) result.event_id = made.events.get(row.id);
       if (made.reminders.has(row.id)) result.reminder_id = made.reminders.get(row.id);
       if (row.core_memory_id !== null) result.core_memory_id = row.core_memory_id;
-      if (row.kind === "goal" && tracks.has(row.id)) result.track_id = tracks.get(row.id);
+      if ((row.kind === "goal" || row.kind === "track") && tracks.has(row.id)) result.track_id = tracks.get(row.id);
     }
     return {
       id: row.id,
@@ -206,6 +206,10 @@ async function acceptIn(tx: Db, id: number, changes: SuggestionProposal, now: Da
       if (firstStep) made.task = await createTask({ title: firstStep, suggestion_id: row.id, core_memory_id: memory.id, track_id: made.track.id }, tx);
       break;
     }
+    case "track":
+      // An offer to start keeping track of something: made as POST /api/tracks makes one (src/domain/tracks.ts).
+      made.track = await acceptTrackOffer(tx, row, { ...final, title }, localDate(now, await ownerZone(tx)));
+      break;
     default:
       throw invalid("This one is a question. Answer it instead.");
   }
@@ -333,7 +337,7 @@ async function answerCheckIn(row: SuggestionRow, value: string, tx: Db, now: Dat
 /**
  * Undo. The suggestion goes back to pending, and whatever accepting it made is
  * put aside, not deleted: an open task is dropped, a planned schedule item is
- * skipped, a live reminder is cancelled, a goal and its track are archived. An answer to a
+ * skipped, a live reminder is cancelled, a goal and its track, or a track offer's track, are archived. An answer to a
  * question or check-in cannot be taken back this way.
  */
 export async function reopenSuggestion(id: number, now = new Date()): Promise<SuggestionDecision> {
@@ -350,7 +354,7 @@ export async function reopenSuggestion(id: number, now = new Date()): Promise<Su
       await tx.updateTable("events").set({ status: "skipped", updated_at: now }).where("suggestion_id", "=", id).where("status", "=", "planned").execute();
       await tx.updateTable("reminders").set({ status: "cancelled", next_nudge_at: null, updated_at: now }).where("suggestion_id", "=", id).where("status", "in", ["scheduled", "sent"]).execute();
       if (current.core_memory_id !== null) await archiveGoal(tx, current.core_memory_id);
-      if (current.kind === "goal") await archiveGoalTrack(tx, id, now);
+      if (current.kind === "goal" || current.kind === "track") await archiveGoalTrack(tx, id, now);
     }
     // The link to a goal's core memory stays, so accepting it again brings that one back.
     return tx

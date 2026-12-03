@@ -1,5 +1,7 @@
 import {
+  TRACK_OFFER_KINDS,
   trackShapeProblems,
+  type SuggestionProposal,
   type CreateTrackGroupRequest,
   type CreateTrackRequest,
   type CreateTrackStepRequest,
@@ -576,28 +578,61 @@ export async function acceptGoalTrack(
   goal: { id: number; entry_id: number | null },
   values: { title: string; core_memory_id: number; today: string },
 ): Promise<TrackRow> {
-  const earlier = await tx.selectFrom("tracks").selectAll().where("suggestion_id", "=", goal.id).forUpdate().executeTakeFirst();
-  if (earlier) {
-    // Back to the status it had when the undo archived it. One the owner had
-    // archived themselves before the undo stays archived.
-    const status = earlier.status === "archived" && earlier.status_before_undo ? earlier.status_before_undo : earlier.status;
-    return tx
-      .updateTable("tracks")
-      .set({ status, status_before_undo: null, core_memory_id: values.core_memory_id, updated_at: new Date() })
-      .where("id", "=", earlier.id)
-      .returningAll()
-      .executeTakeFirstOrThrow();
-  }
+  const earlier = await restoreSuggestionTrack(tx, goal.id, { core_memory_id: values.core_memory_id });
+  if (earlier) return earlier;
   const entryDay = goal.entry_id !== null ? (await tx.selectFrom("entries").select("occurred_on").where("id", "=", goal.entry_id).executeTakeFirst())?.occurred_on : undefined;
   // An entry dated outside what a start may be (before 2000) starts the track today instead.
   const startedOn = entryDay && entryDay >= EARLIEST_DAY && entryDay <= values.today ? entryDay : values.today;
   return createTrack({ kind: "goal", title: values.title, started_on: startedOn, suggestion_id: goal.id, core_memory_id: values.core_memory_id }, values.today, tx);
 }
 
+/** The track a suggestion made before, locked, to bring back as it was when it is accepted again. */
+async function restoreSuggestionTrack(tx: Db, suggestionId: number, changes: Partial<Pick<TrackRow, "core_memory_id">> = {}): Promise<TrackRow | null> {
+  const earlier = await tx.selectFrom("tracks").selectAll().where("suggestion_id", "=", suggestionId).forUpdate().executeTakeFirst();
+  if (!earlier) return null;
+  // Back to the status it had when the undo archived it. One the owner had
+  // archived themselves before the undo stays archived.
+  const status = earlier.status === "archived" && earlier.status_before_undo ? earlier.status_before_undo : earlier.status;
+  return tx
+    .updateTable("tracks")
+    .set({ status, status_before_undo: null, ...changes, updated_at: new Date() })
+    .where("id", "=", earlier.id)
+    .returningAll()
+    .executeTakeFirstOrThrow();
+}
+
 /**
- * Undoing the goal puts its track aside: archived, never deleted, remembering
- * the status it had so accepting again restores it. Steps the owner added stay
- * as they are, open and on the track: they are the owner's tasks.
+ * The track an accepted track offer makes, made exactly as POST /api/tracks
+ * makes one (createTrack: the same shape rules, start and group checks), from
+ * the proposal with your changes over it. Undone and accepted again, the same
+ * track comes back as it was, as a goal's does.
+ */
+export async function acceptTrackOffer(tx: Db, offer: { id: number }, final: SuggestionProposal & { title: string }, today: string): Promise<TrackRow> {
+  const earlier = await restoreSuggestionTrack(tx, offer.id);
+  if (earlier) return earlier;
+  const kind = final.track_kind;
+  if (!kind || !(TRACK_OFFER_KINDS as readonly string[]).includes(kind)) throw invalid("Choose every day, certain days or stop doing.");
+  return createTrack(
+    {
+      kind,
+      title: final.title,
+      days_of_week: final.days_of_week ?? null,
+      times_per_week: final.times_per_week ?? null,
+      nudge_time: final.nudge_time ?? null,
+      group_id: final.group_id ?? null,
+      started_on: final.started_on ?? today,
+      suggestion_id: offer.id,
+    },
+    today,
+    tx,
+  );
+}
+
+/**
+ * Undoing a goal or a track offer puts its track aside: archived, never
+ * deleted, remembering the status it had so accepting again restores it.
+ * Steps the owner added to a goal stay as they are, open and on the track:
+ * they are the owner's tasks. Marked days stay too.
  */
 export async function archiveGoalTrack(tx: Db, suggestionId: number, now: Date): Promise<void> {
   await tx
