@@ -464,3 +464,27 @@ build clean, browser checks tracks.cjs, phase2-screens.cjs, looks.cjs passing.
 Not verified: anything native (the nudge tap and local nudges on an iPhone), push to a
 real device. Not done: the inbox "start tracking" offer and entries ticking tracks
 (pieces 3 and 4). Not deployed to Render.
+
+## 2026-12-03: Tracks, piece 3 (the inbox offers to start a track)
+
+What: extract@3 (v2 plus a recurrence per intention: none, daily, weekly_days, times_per_week,
+and a stop flag) and propose@3 (a recurring or stop intention becomes a "track" suggestion
+instead of a task, schedule item or reminder). New suggestion kind "track"; accepting makes
+the track through createTrack; undo archives, re-accept restores (applies title, group and
+nudge changes; refuses a changed shape). Inbox card "Want to start tracking this?" with shape,
+days, group, nudge and rename. v3 becomes active through syncRulebooks on the next boot; old
+entries are not re-read on their own; a re-read entry within 14 days can get offers.
+
+Commits: 0aba08e (implementation), 37b5536 (nine findings of an independent Opus high
+review, each with a regression test seen failing: re-accept edits, one-off days and "stop by",
+same-entry dedupe between tasks and offers, title length, partial shape edits, archived
+entries and accepted titles in dedupe, offers beside accepted tasks on re-reads, blank title
+message, inbox wording), fdcbaed (a day said with a habit becomes its start), merged as
+6799b1c on claude/project-thread-dp94ix.
+
+Checks (by me on the merged branch): npm test 568 API + 55 app passing, typecheck and build
+clean, browser checks tracks-offer.cjs, tracks.cjs, phase2-screens.cjs passing.
+
+Not verified: no real model has run extract@3 or propose@3 (stand-ins only), so how well a
+model fills recurrence and stop, in English or Hebrew, is unknown. phase2-journey.cjs not run
+(needs real models). Piece 4 (entries ticking tracks) not started.
