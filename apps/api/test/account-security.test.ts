@@ -68,7 +68,7 @@ describe("signed-in devices", () => {
     expect((await api.post("/api/account/recovery-codes", { otp: "123456" })).status).toBe(401);
 
     await api.signIn(owner);
-    expect((await api.delete("/api/account/sessions", { csrf: false })).status).toBe(403);
+    expect((await api.delete("/api/account/sessions", { csrf: false, body: { otp: await freshOtp(owner) } })).status).toBe(403);
     expect((await api.post("/api/account/password", { current_password: PASSWORD, new_password: NEW_PASSWORD, otp: await freshOtp(owner) }, { csrf: false })).status).toBe(403);
     expect((await api.post("/api/account/recovery-codes", { otp: await freshOtp(owner) }, { csrf: false })).status).toBe(403);
   });
@@ -80,13 +80,20 @@ describe("signed-in devices", () => {
     const iphone = await phone(web, owner, await freshOtp(owner));
     const id = (await web.get("/api/account/sessions")).json.sessions.find((session: { kind: string }) => session.kind === "token").id;
 
-    const ended = await web.delete(`/api/account/sessions/${id}`);
+    // Another device's session ends only with a current code.
+    const bare = await web.delete(`/api/account/sessions/${id}`);
+    expect([bare.status, bare.json.error]).toEqual([401, "invalid_credentials"]);
+    const wrongCode = currentOtp(owner.secret) === "123456" ? "654321" : "123456";
+    expect((await web.delete(`/api/account/sessions/${id}`, { body: { otp: wrongCode } })).status).toBe(401);
+    expect((await iphone.get("/api/entries")).status).toBe(200);
+
+    const ended = await web.delete(`/api/account/sessions/${id}`, { body: { otp: await freshOtp(owner) } });
     expect(ended.status).toBe(200);
     expect(ended.json.sessions).toHaveLength(1);
     expect((await iphone.get("/api/entries")).status).toBe(401);
     expect((await web.get("/api/entries")).status).toBe(200);
 
-    expect((await web.delete(`/api/account/sessions/${id}`)).status).toBe(404);
+    expect((await web.delete(`/api/account/sessions/${id}`, { body: { otp: await freshOtp(owner) } })).status).toBe(404);
     expect((await web.delete("/api/account/sessions/not-a-number")).status).toBe(404);
   });
 
@@ -107,7 +114,11 @@ describe("signed-in devices", () => {
     const second = await phone(web, owner, await freshOtp(owner), "Another iPhone");
     expect(await count("sessions")).toBe(3);
 
-    const ended = await first.delete("/api/account/sessions");
+    const bare = await first.delete("/api/account/sessions");
+    expect([bare.status, bare.json.error]).toEqual([401, "invalid_credentials"]);
+    expect((await second.get("/api/entries")).status).toBe(200);
+
+    const ended = await first.delete("/api/account/sessions", { body: { otp: await freshOtp(owner) } });
     expect(ended.status).toBe(200);
     expect(ended.json.sessions).toHaveLength(1);
     expect(ended.json.sessions[0].current).toBe(true);
@@ -128,8 +139,8 @@ describe("signed-in devices", () => {
       .executeTakeFirstOrThrow();
 
     expect((await web.get("/api/account/sessions")).json.sessions).toHaveLength(1);
-    expect((await web.delete(`/api/account/sessions/${theirs.id}`)).status).toBe(404);
-    await web.delete("/api/account/sessions");
+    expect((await web.delete(`/api/account/sessions/${theirs.id}`, { body: { otp: await freshOtp(owner) } })).status).toBe(404);
+    expect((await web.delete("/api/account/sessions", { body: { otp: await freshOtp(owner) } })).status).toBe(200);
     expect(await count("sessions")).toBe(2);
   });
 });
@@ -220,5 +231,53 @@ describe("new recovery codes", () => {
     let last = 0;
     for (let attempt = 0; attempt < 10; attempt += 1) last = (await web.post("/api/account/recovery-codes", { otp: wrongCode })).status;
     expect(last).toBe(429);
+  });
+});
+
+describe("a stolen session cannot keep the owner out", () => {
+  test("ending other sessions takes a recovery code in place of the app code, and spends it", async () => {
+    const owner = await createOwner();
+    const [code] = await generateRecoveryCodes(owner.user);
+    const web = await client();
+    await web.signIn(owner);
+    const iphone = await phone(web, owner, await freshOtp(owner));
+
+    expect((await web.delete("/api/account/sessions", { body: { recovery_code: code } })).status).toBe(200);
+    expect((await iphone.get("/api/entries")).status).toBe(401);
+    expect((await web.get("/api/session")).json.user.recovery_codes_left).toBe(7);
+    expect((await web.delete("/api/account/sessions", { body: { recovery_code: code } })).status).toBe(401);
+  });
+
+  test("a session that tries to end the others with wrong codes is slowed down", async () => {
+    const owner = await createOwner();
+    const web = await client();
+    await web.signIn(owner);
+    let last = 0;
+    for (let attempt = 0; attempt < 10; attempt += 1) last = (await web.delete("/api/account/sessions", { body: { otp: "000000" } })).status;
+    expect(last).toBe(429);
+  });
+
+  test("signing in can end every other session", async () => {
+    const owner = await createOwner();
+    const web = await client();
+    await web.signIn(owner);
+    const thief = await phone(web, owner, await freshOtp(owner));
+
+    const owners = await client();
+    const signedIn = await owners.post("/api/session", { email: owner.user.email, password: PASSWORD, otp: await freshOtp(owner), end_other_sessions: true });
+    expect(signedIn.status).toBe(200);
+    expect((await thief.get("/api/entries")).status).toBe(401);
+    expect((await web.get("/api/entries")).status).toBe(401);
+    expect((await owners.get("/api/entries")).status).toBe(200);
+    expect(await count("sessions")).toBe(1);
+  });
+
+  test("without the option, signing in leaves the other sessions alone", async () => {
+    const owner = await createOwner();
+    const web = await client();
+    await web.signIn(owner);
+    const owners = await client();
+    expect((await owners.post("/api/session", { email: owner.user.email, password: PASSWORD, otp: await freshOtp(owner) })).status).toBe(200);
+    expect((await web.get("/api/entries")).status).toBe(200);
   });
 });

@@ -29,6 +29,8 @@ export const signInRequest = z.object({
   otp: z.string().optional(),
   recovery_code: z.string().optional(),
   session: sessionKind,
+  /** Sign every other browser and phone out once signed in: the way back in when a device is lost or stolen. */
+  end_other_sessions: z.boolean().optional(),
 });
 export type SignInRequest = z.input<typeof signInRequest>;
 
@@ -81,12 +83,21 @@ export interface SignedInSession {
 
 /**
  * GET /api/account/sessions -> SessionsResponse, newest use first.
- * DELETE /api/account/sessions/:id -> SessionsResponse. Ends that one; 404 when there is none. Ending this one signs this device out.
- * DELETE /api/account/sessions -> SessionsResponse. Ends every session but this one.
+ * DELETE /api/account/sessions/:id -> SessionsResponse. Ends that one; 404 when there is none.
+ *   Ending this one signs this device out and needs nothing more; ending another needs an EndSessionsRequest body.
+ * DELETE /api/account/sessions -> SessionsResponse. Ends every session but this one. Needs an EndSessionsRequest body.
+ * 401 `invalid_credentials` when the code is missing or wrong.
  */
 export interface SessionsResponse {
   sessions: SignedInSession[];
 }
+
+/** A current code from the authenticator app, or a recovery code (spent), to sign other devices out. */
+export const endSessionsRequest = z.object({
+  otp: z.string().optional(),
+  recovery_code: z.string().optional(),
+});
+export type EndSessionsRequest = z.input<typeof endSessionsRequest>;
 
 /**
  * POST /api/account/password -> ChangePasswordResponse. Needs the current

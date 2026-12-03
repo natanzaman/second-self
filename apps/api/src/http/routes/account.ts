@@ -1,5 +1,6 @@
 import {
   changePasswordRequest,
+  endSessionsRequest,
   newRecoveryCodesRequest,
   registerDeviceRequest,
   unregisterDeviceRequest,
@@ -75,6 +76,8 @@ export function accountRoutes(app: FastifyInstance): void {
     if (!((code.trim() && (await verifyOtp(user, code))) || (recovery.trim() && (await consumeRecoveryCode(user, recovery))))) throw fail(wrongCredentials());
 
     const token = await signIn(request, reply, (await findUser(user.id)) ?? user, body.session);
+    // A full sign-in can always sign every other device out, so a stolen session can never keep the owner out.
+    if (body.end_other_sessions) await endOtherSessions(user.id, request.auth.session!.id);
     return sessionState(request, reply, token);
   });
 
@@ -185,20 +188,23 @@ export function accountRoutes(app: FastifyInstance): void {
 export function accountSecurityRoutes(app: FastifyInstance): void {
   app.get("/api/account/sessions", async (request): Promise<SessionsResponse> => sessionsOf(request));
 
+  // Signing other devices out needs a current code: otherwise a stolen session
+  // could sign the owner out again and again, as fast as they sign back in.
   app.delete("/api/account/sessions", async (request): Promise<SessionsResponse> => {
+    await requireSecondFactor(request, parseBody(endSessionsRequest, request.body));
     await endOtherSessions(request.auth.user!.id, request.auth.session!.id);
     return sessionsOf(request);
   });
 
   app.delete<{ Params: { id: string } }>("/api/account/sessions/:id", async (request, reply): Promise<SessionsResponse> => {
     const id = idParam(request.params.id);
-    if (!(await endSession(request.auth.user!.id, id))) throw notFound();
-    // Ending the session this request came with signs this device out.
+    // Ending the session this request came with is signing out, which is always free.
     if (id === request.auth.session!.id) {
-      request.auth.session = null;
       await signOut(request, reply);
       return { sessions: [] };
     }
+    await requireSecondFactor(request, parseBody(endSessionsRequest, request.body));
+    if (!(await endSession(request.auth.user!.id, id))) throw notFound();
     return sessionsOf(request);
   });
 
@@ -233,6 +239,17 @@ export function accountSecurityRoutes(app: FastifyInstance): void {
     }
     return { recovery_codes: await generateRecoveryCodes(user) };
   });
+}
+
+/** A current app code or a recovery code (spent), throttled like signing in. */
+async function requireSecondFactor(request: FastifyRequest, body: { otp?: string; recovery_code?: string }): Promise<void> {
+  if (!allowSignIn(request.ip)) throw slowDown();
+  const user = request.auth.user!;
+  const code = body.otp?.trim() ?? "";
+  const recovery = body.recovery_code?.trim() ?? "";
+  if ((code !== "" && (await verifyOtp(user, code))) || (recovery !== "" && (await consumeRecoveryCode(user, recovery)))) return;
+  recordSignInFailure();
+  throw wrongCredentials();
 }
 
 async function sessionsOf(request: FastifyRequest): Promise<SessionsResponse> {

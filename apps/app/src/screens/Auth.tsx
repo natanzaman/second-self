@@ -1,7 +1,7 @@
 import type { SetupResponse } from "@second-self/shared";
 import * as Clipboard from "expo-clipboard";
 import { useState, type ReactNode } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApiError, confirmSetup, OfflineError, signIn, startSetup } from "../lib/api";
 import { useSession } from "../session";
@@ -62,6 +62,7 @@ export function SignIn() {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"password" | "code" | "recovery">("password");
+  const [endOthers, setEndOthers] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -75,6 +76,7 @@ export function SignIn() {
         password,
         otp: step === "code" ? code : undefined,
         recovery_code: step === "recovery" ? code : undefined,
+        end_other_sessions: step !== "password" && endOthers ? true : undefined,
       });
       await session.refresh();
     } catch (error) {
@@ -127,6 +129,8 @@ export function SignIn() {
         <Field key="recovery" label="Recovery code" value={code} onChangeText={setCode} autoFocus autoCapitalize="none" autoCorrect={false} autoComplete="off" returnKeyType="go" onSubmitEditing={() => void submit()} />
       )}
 
+      {step !== "password" && <EndOthers on={endOthers} onChange={setEndOthers} />}
+
       <Problem text={problem} />
 
       <Row>
@@ -135,6 +139,23 @@ export function SignIn() {
         {step === "recovery" && <LinkText label="Use the app code" onPress={() => swap("code")} />}
       </Row>
     </AuthFrame>
+  );
+}
+
+/** For a lost or stolen device: signing in with the password and a code can always sign every other device out. */
+function EndOthers({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  const { colors } = useTheme();
+  const label = "Sign out everywhere else";
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+      <View style={{ flex: 1 }}>
+        <T>{label}</T>
+        <T variant="small" soft>
+          Every other browser and phone signed in to the journal is signed out.
+        </T>
+      </View>
+      <Switch accessibilityLabel={label} value={on} onValueChange={onChange} trackColor={{ true: colors.ink, false: colors.line }} />
+    </View>
   );
 }
 

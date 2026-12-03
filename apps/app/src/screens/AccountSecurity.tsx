@@ -41,6 +41,10 @@ export function AccountSecurity() {
   const { colors } = useTheme();
   const [sessions, setSessions] = useState<SignedInSession[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Signing another device out takes a current code, so a stolen session cannot sign the owner out.
+  const [code, setCode] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
+  const proof = () => (useRecovery ? { recovery_code: code } : { otp: code });
 
   useFocusEffect(
     useCallback(() => {
@@ -54,9 +58,11 @@ export function AccountSecurity() {
     if (!(await confirm(`Sign out ${deviceName(session)}? It will need the password and a code to come back.`, "Sign out"))) return;
     setNotice(null);
     try {
-      setSessions((await endSession(session.id)).sessions);
+      setSessions((await endSession(session.id, proof())).sessions);
+      setCode("");
     } catch (error) {
       setNotice(describe(error));
+      setCode("");
     }
   }
 
@@ -64,9 +70,11 @@ export function AccountSecurity() {
     if (!(await confirm("Sign out every other device? Each will need the password and a code to come back.", "Sign out"))) return;
     setNotice(null);
     try {
-      setSessions((await endOtherSessions()).sessions);
+      setSessions((await endOtherSessions(proof())).sessions);
+      setCode("");
     } catch (error) {
       setNotice(describe(error));
+      setCode("");
     }
   }
 
@@ -89,7 +97,36 @@ export function AccountSecurity() {
               {!session.current && <LinkText label="Sign out" accessibilityLabel={`Sign out ${deviceName(session)}`} onPress={() => void signOutOne(session)} />}
             </View>
           ))}
-          {others.length > 0 && <Button quiet label="Sign out everywhere else" onPress={() => void signOutOthers()} style={{ marginTop: 8 }} />}
+          {others.length > 0 && (
+            <View style={{ gap: 12, marginTop: 8 }}>
+              {useRecovery ? (
+                <Field key="recovery" label="Recovery code" hint="Needed to sign another device out." value={code} onChangeText={setCode} autoCapitalize="none" autoCorrect={false} autoComplete="off" />
+              ) : (
+                <Field
+                  key="code"
+                  label="Code from your authenticator app"
+                  hint="Needed to sign another device out."
+                  value={code}
+                  onChangeText={setCode}
+                  keyboardType="number-pad"
+                  autoComplete="one-time-code"
+                  textContentType="oneTimeCode"
+                  maxLength={7}
+                  inputStyle={otpStyle}
+                />
+              )}
+              <Row>
+                <Button quiet label="Sign out everywhere else" onPress={() => void signOutOthers()} />
+                <LinkText
+                  label={useRecovery ? "Use the app code" : "Use a recovery code"}
+                  onPress={() => {
+                    setUseRecovery(!useRecovery);
+                    setCode("");
+                  }}
+                />
+              </Row>
+            </View>
+          )}
         </View>
       )}
       {notice && (

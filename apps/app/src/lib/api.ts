@@ -3,6 +3,7 @@ import type {
   ApiErrorBody,
   ChangePasswordRequest,
   ChangePasswordResponse,
+  EndSessionsRequest,
   NewRecoveryCodesRequest,
   RecoveryCodesResponse,
   SessionsResponse,
@@ -173,13 +174,13 @@ export function listSessions(): Promise<SessionsResponse> {
   return api<SessionsResponse>("/api/account/sessions");
 }
 
-/** Signs one other device out. (This device signs out with `signOut`.) */
-export function endSession(id: number): Promise<SessionsResponse> {
-  return api<SessionsResponse>(`/api/account/sessions/${id}`, { method: "DELETE" });
+/** Signs one other device out, with a current code. (This device signs out with `signOut`.) */
+export function endSession(id: number, proof: EndSessionsRequest): Promise<SessionsResponse> {
+  return api<SessionsResponse>(`/api/account/sessions/${id}`, { method: "DELETE", body: proof });
 }
 
-export function endOtherSessions(): Promise<SessionsResponse> {
-  return api<SessionsResponse>("/api/account/sessions", { method: "DELETE" });
+export function endOtherSessions(proof: EndSessionsRequest): Promise<SessionsResponse> {
+  return api<SessionsResponse>("/api/account/sessions", { method: "DELETE", body: proof });
 }
 
 /** Every other device is signed out once it is changed. */

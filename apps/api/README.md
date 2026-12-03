@@ -96,16 +96,24 @@ A session lasts 30 days from its last use. The owner manages them in Settings
   user agent, when it signed in and was last used, and which one is asking.
   Never the token or its digest.
 - `DELETE /api/account/sessions/:id` ends one; `DELETE /api/account/sessions`
-  ends every one but the one asking. For a lost phone: end its session, then
+  ends every one but the one asking. Ending another session needs a current
+  code from the authenticator app or a recovery code (spent) in the body, so a
+  stolen session cannot sign the owner out over and over; ending one's own is
+  signing out and needs nothing. For a lost phone: end its session, then
   change the password.
+- `POST /api/session` with `end_other_sessions: true` (the sign-in screen's
+  "Sign out everywhere else") signs every other device out once the password
+  and code are right, so a full sign-in is always a way back in.
 - `POST /api/account/password` needs the current password and a code from the
   authenticator app or a recovery code (spent), and ends every other session.
 - `POST /api/account/recovery-codes` needs a current code from the app; it
   replaces the old codes and returns the new ones once.
 
-Wrong passwords and codes on the last two count against the same throttle as
-signing in. Replacing the second-factor secret itself (a new authenticator app)
-is not offered yet.
+Wrong passwords and codes on these count against the same throttle as signing
+in. Replacing the second-factor secret itself (a new authenticator app) is not
+offered yet, so a thief who holds the authenticator app as well (often the
+same phone) is not stopped by any of this: they can sign the owner's sessions
+out as the owner can theirs, and change the password.
 
 ## Jobs
 
