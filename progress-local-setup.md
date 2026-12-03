@@ -361,3 +361,6 @@ text lower in a line than a browser), the 48px scroll on a phone. The phone app
 now bundles about 63 font files. A browser set to a non-default look paints
 Afterhours colours until the app starts. Not merged to main: this session may
 only push its own branch.
+
+2026-12-03: merged the looks into main as 3dc1c4c (--no-ff, main had no new
+commits, so the checks above stand). Render not redeployed yet.
