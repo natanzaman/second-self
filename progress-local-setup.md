@@ -387,6 +387,35 @@ commits, so the checks above stand). Render not redeployed yet.
 - Checks on the merged tree: npm test 456 API + 19 app passed; typecheck 0; build 0; e2e account-security.cjs and looks.cjs passed.
 - Then git merge --no-ff into main and pushed as a fast-forward. Not deployed: Natan runs the Manual Deploy on Render. After it: /%61pi/status signed out must answer 401; migrations 007 and 008 run on deploy.
 
+## 2026-12-03: Tracks, piece 1 (backend)
+
+What: a new "Tracks" feature Natan asked for (habits, things to stop, things on
+certain days, long-term goals). Design: https://claude.ai/artifact/TNQ1Zh3LUgAiMgM3G6d9Lh ;
+mockups: https://claude.ai/artifact/WcqX68CiJxCszV71kE4Rs3 . Natan said "looks great";
+taken as yes to the five recommended answers (name Tracks; an accepted goal is both a
+core memory and a goal track; entries tick tracks only when certain, with undo; Tracks
+replaces Search on the phone's tabs; optional nudge time).
+
+Piece 1 is backend only: `packages/shared/src/tracks.ts`, migration `009_tracks.sql`
+(track_groups, tracks, track_days, tasks.track_id), `src/domain/tracks.ts` (stats per
+shape in the owner's time zone), `/api/tracks`, `/api/tracks/:id/days/:day`,
+`/api/tracks/:id/steps`, `/api/track-groups`. Accepting a goal suggestion also makes a
+goal track; undo archives it and re-accept restores its earlier status. Export includes
+the new tables. README has a Tracks section.
+
+Commits: 994c148 (implementation, Opus medium in a worktree), ef0eb9e (six findings of
+an independent Opus high review, each with a regression test seen failing: count-mode
+switch kept history, start-day bounds and year 0000 500, note-only marks, owner steps
+after undo pinned, re-accept restores status, shape message on POST), merged as 79f4bae
+on claude/project-thread-dp94ix.
+
+Checks (run by me on the merged branch): npm test 486 API + 19 app passing, typecheck
+and build clean.
+
+Not done or not verified: no app screens; nudges are stored, not sent; nothing marks
+days from entries yet; the inbox "start tracking" suggestion (extract@3/propose@3) is
+piece 3; not on main and not deployed to Render.
+
 ## 2026-12-03: Nightly encrypted backups (branch feat/backups, not on main or Render)
 - What: review finding #2. A pg-boss job `backup.nightly` (BACKUP_CRON, default 03:17 UTC) streams a custom-format pg_dump and every stored file not yet in the bucket through age (to BACKUP_AGE_RECIPIENT, a public key) into any S3-compatible bucket (R2 for Natan), then deletes dumps older than BACKUP_KEEP_DAYS (30). Files are uploaded once each (`backup_files`, written after the object is whole), never deleted. Runs recorded in `backup_runs` (migration 009); /api/status carries `backup` and Settings shows one line with a 48-hour warning. `npm run backup:restore` restores the newest dump into an empty database (refuses any other) and the files into a storage folder; `npm run backup:now` runs one on demand. Off unless all five required BACKUP_ settings are set; a partial set refuses to start.
 - Why these choices: custom-format dump (compressed, pg_restore can pick tables); age-encryption 0.3.1 (Filippo Valsorda's TypeScript age, streams in 64 KiB chunks); @aws-sdk/lib-storage multipart upload (streams of unknown length, 8 MB parts, one at a time) on the SDK already used; checksums only when required (R2's docs do not list the SDK's default checksum headers); pg_dump gets the connection as PG* variables, not argv, and no other environment.
@@ -406,3 +435,7 @@ commits, so the checks above stand). Render not redeployed yet.
 - Opus high review in a fresh context found 4 bugs (lock connection loss crashed the server; restore did not check files; node-pg and pg tools could reach different servers; no way to resume a restore), 5 risks (manifest keyed by bucket name only; no timeouts; one bad file blocked the rest; truncated dump could be restored; server token can delete backups) and nits. All fixed by the implementer with tests seen failing first: 4cc4eb1..9e9cf89.
 - Checks run by me on feat/backups: npm test 500 API + 24 app passed; typecheck 0; build 0; e2e settings.cjs passed (it needs AI_LLM_EXTRACT=openai:gpt-5.4-mini, as its header says; without it 2 model-line checks fail on main too).
 - Not verified: Docker image build (proxy refuses Debian and PGDG mirrors), real R2 (multipart, bucket locks, 409, timeouts), pg_dump against Render Postgres 17, restore on the Mac with pg_restore 17, sslrootcert=system against real TLS.
+
+## 2026-12-03: Backups merged to main
+- Natan said "merge it". origin/main had moved to 84ce7e9 (Tracks piece 1, with migration 009_tracks), so I merged it into claude/project-thread-yccdn6 and renamed the unreleased 009_backups.sql to 010_backups.sql (it never ran on real data). Conflicts in schema.ts, port.test.ts, test setup and this log: both sides kept.
+- Checks on the merged tree: npm test 530 API + 24 app passed; typecheck 0; build 0. Then merged --no-ff into main and pushed as a fast-forward.
