@@ -90,6 +90,15 @@ work that is missing and queues the next. A provider outage is retried up to
 five times with a growing delay. The entry and its files are already stored
 before the first job runs.
 
+A job may run for an hour (three for normalize, which can wait on a long
+transcription) before pg-boss gives it to a retry. Each pipeline queue also
+asks for a heartbeat every 30 seconds (`heartbeatSeconds: 60`): pg-boss sends
+it for as long as the worker runs the job, so a live job keeps its claim, but a
+job whose worker died (a crash, a restart mid-job) is retried within about two
+minutes, and the entry stops showing "processing" for an hour. Nothing is
+failed at boot, since a Render deploy starts the new instance while the old
+one is still finishing its jobs.
+
 Only one chain works on an entry at a time, and the newest request wins. Each
 request (an upload, a retry, a date change, an added input, a corrected
 transcript) gives the entry a new chain id (`entries.pipeline_chain`); a job of
