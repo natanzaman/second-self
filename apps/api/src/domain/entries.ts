@@ -6,6 +6,7 @@ import { HttpError, invalid, notFound } from "../errors";
 import { ownerTimeZone, refreshEntitiesForEntry } from "./extraction";
 import { confirmUpload } from "./files";
 import { preview } from "./text";
+import { isDate } from "./time";
 import { dayIn } from "./when";
 
 // One journal entry. Every entry is a session: started live in the app or
@@ -220,7 +221,7 @@ export async function timeline(query: TimelineQuery, conn: Db = db()): Promise<{
   if (query.on) scope = scope.where("occurred_on", "=", query.on);
   if (query.cursor) {
     const [date, id] = query.cursor.split("_");
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(Number(id))) throw invalid("That cursor is not valid.");
+    if (!isDate(date) || !Number.isInteger(Number(id))) throw invalid("That cursor is not valid.");
     scope = scope.where(sql<boolean>`(occurred_on, id) < (${date}::date, ${Number(id)})`);
   }
 

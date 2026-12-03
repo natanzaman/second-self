@@ -8,6 +8,7 @@ import { mergeEntities } from "../domain/entities";
 import { createEntity, learnAbout, liveEntities, liveEntity, nameKey, nameSimilarity, supersedeMoments } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
 import { activeMomentsOf, type ExtractOutput, type MentionCandidate } from "./extract";
+import { budgetStop, checkBudget } from "./budget";
 import { recordRun, type Outcome, type PassContext } from "./pass";
 
 // Pass 4. Decides who or what each mention is. An exact name or alias settles
@@ -310,6 +311,7 @@ async function askModel(
   });
 
   try {
+    await checkBudget();
     const result = await ai.for("llm", { use: "resolve" }).json({ instructions: rulebook.instructions, input: lines.join("\n\n"), schema: RESOLUTION_SCHEMA, name: "resolution" });
     const raw = Array.isArray(result.data.decisions) ? (result.data.decisions as Record<string, unknown>[]) : [];
     for (const decision of raw) {
@@ -357,6 +359,7 @@ async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<
     const embedder = ai.for("embedding");
     // Distances mean different things from model to model, so the cut-off is a share of the model's own search cut-off.
     const maxDistance = embedder.maxDistance * param(rulebook, "embedding_distance_factor", 0.8);
+    await checkBudget();
     const result = await embedder.embed(wanted.map(({ mention }) => mention.name || mention.surface), { purpose: "query" });
     for (const [position, { index, mention }] of wanted.entries()) {
       const { rows } = await sql<{ id: number; distance: number }>`
@@ -436,6 +439,8 @@ export async function embedEntities(ids: number[], conn: Db = db()): Promise<num
   if (ids.length === 0 || !ai.available("embedding")) return 0;
   const entities = await conn.selectFrom("entities").selectAll().where("id", "in", ids).where("merged_into_id", "is", null).execute();
   if (entities.length === 0) return 0;
+  // Over this month's budget entities wait for their next change to be embedded.
+  if (await budgetStop()) return 0;
   const result = await ai.for("embedding").embed(entities.map(entityText), { purpose: "document" });
   for (const [index, entity] of entities.entries()) {
     await conn.updateTable("entities").set({ embedding: vector(result.vectors[index]!), embedding_model: result.model }).where("id", "=", entity.id).execute();

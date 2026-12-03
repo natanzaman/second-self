@@ -59,6 +59,7 @@ production deploy needs `dist/` together with `migrations/`, `rulebooks/` and
 | `SPEECH_LANGUAGES` | The languages speech detection is guided toward, as codes separated by commas. Default `en,he`. |
 | `AI_SPEECH_TO_TEXT`, `AI_VISION`, `AI_LLM`, `AI_EMBEDDING` | `provider:model`, or `none`. Defaults follow from the keys present: speech `assemblyai:assemblyai-stt-3-7`, else `deepgram:nova-3`, else `openai:whisper-1`; handwriting and language `claude:claude-opus-5-5`, else `openai:gpt-5.5`; embedding `gemini:gemini-embedding-2@1536`, else `openai:text-embedding-3-small`. A Gemini model may end in `@size` (128 to 3072, default 1536); the size is part of the name stored with each vector, so after a change of model or size, search by meaning ignores older entries until they are re-embedded with `npm run pipeline:rerun -- --passes connect` (it queues the work; the server or `npm run worker` does it). With an OpenAI key already set, adding a Gemini key is such a change: it switches the default to Gemini, and search by meaning ignores every older entry until that command is run. Each embedding model sets its own cut-off for how close a meaning must be. |
 | `AI_LLM_SEGMENT`, `AI_LLM_EXTRACT`, `AI_LLM_RESOLVE`, `AI_LLM_SUMMARY`, `AI_LLM_PROPOSE` | A language model for one pass only, `provider:model` or `none`: splitting into moments (segment), reading people and plans (extract), matching unclear names (resolve), connect's summary sheets (summary), and propose's done-match (propose). Unset, the pass uses `AI_LLM` and its defaults. `none` is "no language model" for that pass alone: segment falls back to the rules, extract records a skipped run, resolve leaves unclear names to you, no summary sheets are written, and nothing is marked done from the evening entry. Each pipeline run records the model that answered; the settings screen lists the passes whose model differs from `AI_LLM`. |
+| `AI_MONTHLY_LIMIT_USD` | The monthly model budget in dollars. Default `25`; `none` or `0` switches it off. A value that is not a number stops the server from starting. See [The monthly budget](#the-monthly-budget). |
 | `REMINDER_NUDGE_MINUTES`, `REMINDER_MAX_NUDGES` | The server's defaults for how long an unanswered reminder waits before nudging again (default 60), and how many notifications in a row go unanswered before it becomes a check-in (default 3). The owner's own settings, made in the app, take their place when set. Each must be a whole number in the range the app offers (5 to 1440 minutes, 1 to 10 notifications), or the server refuses to start. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web push. Make a key pair once with `npx web-push generate-vapid-keys`. The subject is a `mailto:` or `https:` address the push service can contact; it defaults to `PUBLIC_URL`. |
 | `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID` | iPhone push. The key is the contents of the `.p8` file from the Apple developer account (line breaks may be written as `\n`); the bundle id is the app's. |
@@ -89,10 +90,35 @@ work that is missing and queues the next. A provider outage is retried up to
 five times with a growing delay. The entry and its files are already stored
 before the first job runs.
 
+A job may run for an hour (three for normalize, which can wait on a long
+transcription) before pg-boss gives it to a retry. Each pipeline queue also
+asks for a heartbeat every 30 seconds (`heartbeatSeconds: 60`): pg-boss sends
+it for as long as the worker runs the job, so a live job keeps its claim, but a
+job whose worker died (a crash, a restart mid-job) is retried within about two
+minutes, and the entry stops showing "processing" for an hour. Nothing is
+failed at boot, since a Render deploy starts the new instance while the old
+one is still finishing its jobs.
+
+Only one chain works on an entry at a time, and the newest request wins. Each
+request (an upload, a retry, a date change, an added input, a corrected
+transcript) gives the entry a new chain id (`entries.pipeline_chain`); a job of
+an older chain stops quietly at its next step. Each job holds a per-entry
+Postgres advisory lock while it works, on a small pool of its own, so a newer
+chain waits for an older job already mid-pass and then reads what it wrote.
+Passes an unfinished chain was asked to redo (`entries.pipeline_owed`) carry
+into the chain that replaces it, so a retry never drops what a date change
+asked for.
+
 An entry is captured once its inputs are read and split into moments. If
 normalize or segment cannot finish, the entry is marked failed. The passes
 after that only add to it: if one fails, its pipeline run says why, the entry
 is still ready, and the pass can be run again.
+
+Every hour the `uploads.cleanup` job clears away uploads that can never
+become an entry: a file record with no input whose bytes never landed (or
+landed short) a day after its upload link expired, and a local `.part` file
+untouched for a day. An upload whose bytes fully landed is never removed, even
+with no entry yet: the phone's offline outbox may make the entry days later.
 
 ## The passes
 
@@ -104,6 +130,33 @@ is still ready, and the pass can be run again.
 | resolve | Matches each mention to a known entity by name, alias or relation; asks the model when a name only resembles one; asks you (a question in the inbox) when it cannot tell | language model, only for unclear names |
 | connect | Embeds moments; links entities mentioned together and recounts them; keeps each entity's summary sheet current | embedding; language model for sheets |
 | propose | Turns intentions into suggestions (task, reminder, schedule item, goal) by the rules in its rulebook; marks an open task or planned item done when an entry certainly says it is | language model, only for the done-match |
+
+### The monthly budget
+
+`AI_MONTHLY_LIMIT_USD` (default $25) is a ceiling on what the passes spend on
+models in a month. This month's spend is the sum of `pipeline_runs.cost_usd`
+since the first of the month in the owner's time zone. A run whose model has
+no price in `config/ai_prices.yml` records no cost (`cost_usd` is null), so it
+cannot be counted: with such a model the ceiling does not hold. Search's query
+embeddings are not pipeline runs and are not counted or stopped.
+
+Before each paid model call a pass checks the ceiling. Once the month's spend
+has reached it:
+
+- normalize does not send a recording to speech or a page to handwriting
+  reading; the input says it is paused. Typed text needs no model and is read.
+- segment splits the entry by the rules instead, so the entry is still
+  captured; its run records why (force segment later for the model's split).
+- extract, resolve, connect's embeddings and summary sheets, and propose's
+  done-match wait: nothing is called and nothing is half-written. Suggestions
+  from intentions already read, and links, need no model and are still made.
+- The entry shows "Paused: this month's model budget of $25 is used up. Raise
+  AI_MONTHLY_LIMIT_USD or wait until next month." Try again does what waited.
+
+The settings screen and `GET /api/status` show the month's spend
+(`spend_month_usd`) and the ceiling (`monthly_limit_usd`, null for none). A
+single pass can go a little past the ceiling: it is checked before each call,
+not during one.
 
 Date words ("tomorrow", "by Friday") are classified by the model and turned
 into dates in code (`src/domain/when.ts`), counted from the day the entry is
@@ -310,6 +363,22 @@ device, registered through `POST /api/devices`:
 The payload is the reminder's id and its title, nothing else. A device the push
 service says is gone is forgotten. `GET /api/push` says which channels the
 server has credentials for.
+
+## Export
+
+`GET /api/export` streams a zip of everything, one entry at a time, so memory
+stays bounded however large the journal grows:
+
+- `entries/<date>-entry-<id>/`: each original file (`01-audio.m4a`,
+  `02-text.txt`, ...), `transcript.txt` (the entry as it reads now), and
+  `entry.json`: the entry with its inputs, every transcript version, every
+  moment (inactive ones too) and every pipeline run with its full input and
+  output.
+- `journal.json`, written last and streamed: `exported_at`, `entries` (each
+  entry's small record with `folder` and `details`, the path of its
+  `entry.json`), `rulebooks`, and every row of `entities` (without the
+  embedding), `mentions`, `extracted_items`, `links`, `suggestions`, `tasks`,
+  `events`, `reminders`, `core_memories`, `evidence` and `level_changes`.
 
 ## Production on Render
 

@@ -5,6 +5,7 @@ import type { PipelineRunRow, Rulebook, TranscriptRow } from "../db/schema";
 import { param } from "../domain/rulebooks";
 import { squish } from "../domain/text";
 import { timeRangeFor } from "../domain/transcripts";
+import { BudgetReached, checkBudget } from "./budget";
 import { recordRun, totalCost, type PassContext } from "./pass";
 import { splitSentences, type Sentence } from "./sentences";
 
@@ -77,6 +78,8 @@ async function planMoments(sentences: Sentence[], transcript: TranscriptRow, rul
   try {
     return await byModel(sentences, rulebook);
   } catch (error) {
+    // Over this month's budget the rules split the entry, so it is still captured; the run says why.
+    if (error instanceof BudgetReached) return { spans: byRules(sentences, transcript, rulebook), method: "rules", fallback_reason: error.message };
     if (error instanceof TransientError || !(error instanceof AiError)) throw error;
     // A model failure never blocks an entry: fall back to the rules and say so.
     return { spans: byRules(sentences, transcript, rulebook), method: "rules", fallback_reason: error.message };
@@ -95,6 +98,7 @@ async function byModel(sentences: Sentence[], rulebook: Rulebook): Promise<Plan>
   for (let base = 0; base < sentences.length; base += window) {
     const slice = sentences.slice(base, base + window);
     const numbered = slice.map((sentence, index) => `${index + 1}. ${sentence.text}`).join("\n");
+    await checkBudget();
     const result = await llm.json({ instructions: rulebook.instructions, input: numbered, schema: MOMENTS_SCHEMA });
     for (const span of validate(result.data.moments, slice.length)) spans.push({ first: span.first + base, last: span.last + base, label: span.label });
     for (const [key, value] of Object.entries(result.usage)) usage[key] = (usage[key] ?? 0) + Math.trunc(Number(value) || 0);

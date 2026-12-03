@@ -65,9 +65,5 @@ export function dayRange(date: string, zone: string): { start: Date; end: Date }
   return { start: zonedToUtc(date, "00:00", zone), end: zonedToUtc(addDays(date, 1), "00:00", zone) };
 }
 
-/** A real calendar day written "YYYY-MM-DD". */
-export function isDate(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const time = Date.parse(`${value}T00:00:00Z`);
-  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
-}
+/** A real calendar day written "YYYY-MM-DD" (one check, shared with the apps). */
+export { isCalendarDate as isDate } from "@second-self/shared";

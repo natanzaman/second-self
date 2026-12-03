@@ -11,6 +11,7 @@ import { MissingFile } from "../storage/local";
 import { recordRun, totalCost, type Outcome, type PassContext } from "./pass";
 import { assembleSpeech, clean } from "./speech-text";
 import { assetLedger } from "../domain/vendor-transcripts";
+import { BudgetReached, checkBudget } from "./budget";
 
 export { assemble, assembleWords, clean } from "./speech-text";
 
@@ -43,6 +44,8 @@ export async function normalize(asset: AssetRow, context: PassContext): Promise<
     return run;
   } catch (error) {
     if (error instanceof TransientError) await setAssetStatus(asset, "stored");
+    // Paused, not broken: the input says why, and a retry reads it once the budget allows.
+    else if (error instanceof BudgetReached) await setAssetStatus(asset, "failed", error.message);
     else if (isInputFailure(error)) await setAssetStatus(asset, "failed", (error as Error).message);
     throw error;
   }
@@ -80,6 +83,7 @@ async function normalizeRecording(asset: AssetRow, run: PipelineRunRow, rulebook
 // Under v2 a service that takes whole files gets the seekable copy in one
 // request; any other (whisper-1), and every service under v1, gets chunks.
 async function transcribe(asset: AssetRow, file: string, contentType: string, run: PipelineRunRow, rulebook: Rulebook, signal: AbortSignal | undefined): Promise<Outcome> {
+  await checkBudget();
   // What the service leaves at the vendor is recorded against this input, so a retry resumes it and nothing is left behind.
   const ledger = assetLedger(asset.id);
   let part = 0;
@@ -123,6 +127,7 @@ async function transcribe(asset: AssetRow, file: string, contentType: string, ru
 
 async function normalizeImage(asset: AssetRow, run: PipelineRunRow, rulebook: Rulebook): Promise<Outcome> {
   const vision = ai.for("vision");
+  await checkBudget();
   const original = await findFile(asset.id, "original");
   if (!original) throw new MissingFile(`asset-${asset.id}`);
 

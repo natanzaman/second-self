@@ -3,54 +3,123 @@ import { ZipArchive } from "archiver";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import path from "node:path";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import { ai } from "../../ai";
 import { db } from "../../db";
+import type { EntryRow } from "../../db/schema";
 import { entityCounts } from "../../domain/entities";
 import { currentText, entryAssets } from "../../domain/entries";
 import { memoryCount } from "../../domain/memories";
 import { pendingCount } from "../../domain/suggestions";
 import { entryBase, inputSummary, moment, pipelineRun, transcript } from "../../domain/present";
 import { search } from "../../domain/search";
+import { monthSpendUsd, monthlyLimitUsd } from "../../pipeline/budget";
 import { storage } from "../../storage";
+import { isDate } from "../../domain/time";
+import { invalid } from "../../errors";
 
-const isDate = (value: string | undefined): value is string => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+/** How many rows the export reads at a time. Tests shrink it to see the paging work. */
+export const exportPaging = { size: 200 };
+
+/** The tables exported whole, beyond the entries: each read a page at a time, in id order. */
+const TABLES = ["entities", "mentions", "extracted_items", "links", "suggestions", "tasks", "events", "reminders", "core_memories", "evidence", "level_changes"] as const;
+type ExportedTable = (typeof TABLES)[number];
 
 /**
- * Export means everything. Beyond the entries: what extraction found (entities,
- * each mention with its quote, the other items, the links between entities),
- * every suggestion with what was decided, and the tasks, schedule items,
- * reminders and goals that came of them. Rows are written as stored, including
- * the superseded and merged ones, since nothing is ever deleted.
+ * One page of a table, after the row with id `after`. The embedding is a
+ * derived number list that can be rebuilt, so entities leave it out; every
+ * other row is written as stored, including the superseded and merged ones,
+ * since nothing is ever deleted.
  */
-async function exportEverythingElse(): Promise<Record<string, unknown>> {
-  const all = async (table: "mentions" | "extracted_items" | "links" | "suggestions" | "tasks" | "events" | "reminders" | "core_memories" | "evidence" | "level_changes") =>
-    db().selectFrom(table).selectAll().orderBy("id").execute();
-  // The embedding is a derived number list that can be rebuilt; the rest of each entity is kept.
-  const entities = await db()
-    .selectFrom("entities")
-    .select(["id", "kind", "name", "aliases", "relation", "summary", "summary_rule_version", "first_seen_on", "last_seen_on", "mention_count", "entry_count", "merged_into_id", "archived_at", "user_edited_at", "created_at", "updated_at"])
-    .orderBy("id")
-    .execute();
-  return {
-    entities,
-    mentions: await all("mentions"),
-    extracted_items: await all("extracted_items"),
-    links: await all("links"),
-    suggestions: await all("suggestions"),
-    tasks: await all("tasks"),
-    events: await all("events"),
-    reminders: await all("reminders"),
-    core_memories: await all("core_memories"),
-    evidence: await all("evidence"),
-    level_changes: await all("level_changes"),
-  };
+async function tablePage(table: ExportedTable, after: number, limit: number): Promise<{ id: number }[]> {
+  if (table === "entities") {
+    return db()
+      .selectFrom("entities")
+      .select(["id", "kind", "name", "aliases", "relation", "summary", "summary_rule_version", "first_seen_on", "last_seen_on", "mention_count", "entry_count", "merged_into_id", "archived_at", "user_edited_at", "created_at", "updated_at"])
+      .where("id", ">", after)
+      .orderBy("id")
+      .limit(limit)
+      .execute();
+  }
+  return db().selectFrom(table).selectAll().where("id", ">", after).orderBy("id").limit(limit).execute();
+}
+
+/** Every row of a query that is read a page at a time, the next page starting after the last row seen. */
+async function* paged<T>(page: (last: T | null, limit: number) => Promise<T[]>): AsyncGenerator<T> {
+  let last: T | null = null;
+  for (;;) {
+    const size = exportPaging.size;
+    const rows = await page(last, size);
+    yield* rows;
+    if (rows.length < size) return;
+    last = rows.at(-1)!;
+  }
+}
+
+/** The entries in the order of the days they are about. */
+const entries = () =>
+  paged<EntryRow>((last, limit) => {
+    let scope = db().selectFrom("entries").selectAll();
+    if (last) scope = scope.where(sql<boolean>`(occurred_on, id) > (${last.occurred_on}::date, ${last.id})`);
+    return scope.orderBy("occurred_on").orderBy("id").limit(limit).execute();
+  });
+
+const folderOf = (entry: EntryRow) => `entries/${entry.occurred_on}-entry-${entry.id}`;
+
+/** A JSON array written out row by row. */
+async function* jsonArray<T>(rows: AsyncIterable<T>, shape: (row: T) => unknown = (row) => row): AsyncGenerator<string> {
+  let first = true;
+  for await (const row of rows) {
+    yield `${first ? "\n" : ",\n"}${JSON.stringify(shape(row))}`;
+    first = false;
+  }
+}
+
+/**
+ * journal.json, streamed so its size never sits in memory: the small record
+ * of each entry (pointing at its folder's entry.json), the rulebooks, and
+ * everything extraction found (entities, each mention with its quote, the
+ * other items, the links between entities), every suggestion with what was
+ * decided, and the tasks, schedule items, reminders, goals and core memories
+ * that came of them.
+ */
+async function* journalJson(exportedAt: string): AsyncGenerator<string> {
+  yield `{"exported_at": ${JSON.stringify(exportedAt)},\n"entries": [`;
+  yield* jsonArray(entries(), (entry) => ({ ...entryBase(entry), folder: folderOf(entry), details: `${folderOf(entry)}/entry.json` }));
+  const rulebooks = await db().selectFrom("rulebooks").select(["pass", "version", "instructions", "params", "notes", "active"]).orderBy("pass").orderBy("version").execute();
+  yield `],\n"rulebooks": ${JSON.stringify(rulebooks)}`;
+  for (const table of TABLES) {
+    yield `,\n${JSON.stringify(table)}: [`;
+    yield* jsonArray(paged<{ id: number }>((last, limit) => tablePage(table, last?.id ?? 0, limit)));
+    yield "]";
+  }
+  yield "\n}\n";
+}
+
+/** One entry's details: its inputs with every transcript version, its moments, and every pipeline run with its full input and output. */
+async function entryDetails(entry: EntryRow, inputs: unknown[]): Promise<string> {
+  const moments = await db().selectFrom("moments").selectAll().where("entry_id", "=", entry.id).orderBy("asset_id").orderBy("active").orderBy("position").execute();
+  const runs = await db().selectFrom("pipeline_runs").selectAll().where("entry_id", "=", entry.id).orderBy("id").execute();
+  return JSON.stringify(
+    {
+      ...entryBase(entry),
+      folder: folderOf(entry),
+      inputs,
+      moments: moments.map((row) => ({ ...moment(row), active: row.active, input_id: row.asset_id })),
+      pipeline_runs: runs.map(pipelineRun),
+    },
+    null,
+    2,
+  );
 }
 
 export function journalRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: { q?: string; from?: string; to?: string; kind?: string } }>("/api/search", async (request): Promise<SearchResponse> => {
     const { q, from, to, kind } = request.query;
-    return search(q, { from: isDate(from) ? from : null, to: isDate(to) ? to : null, kind: kind || null });
+    if (from && !isDate(from)) throw invalid("The first day is not a date. Write it like 2026-11-30.");
+    if (to && !isDate(to)) throw invalid("The last day is not a date. Write it like 2026-11-30.");
+    return search(q, { from: from || null, to: to || null, kind: kind || null });
   });
 
   // What the settings screen needs: which models answer for each capability,
@@ -84,12 +153,16 @@ export function journalRoutes(app: FastifyInstance): void {
         core_memories: await memoryCount(),
       },
       spend_usd: Math.round(Number(spend.rows[0]!.total ?? 0) * 1e4) / 1e4,
+      spend_month_usd: Math.round((await monthSpendUsd()) * 1e4) / 1e4,
+      monthly_limit_usd: monthlyLimitUsd(),
     };
   });
 
   // One click, everything you have ever put in: each original file, every
   // version of every transcript, and the derived records, as a zip that is
-  // streamed rather than built in memory.
+  // streamed rather than built in memory. Each entry's folder holds its files
+  // and entry.json (inputs, transcripts, moments, pipeline runs); journal.json
+  // holds the entries' small records and every other table.
   app.get("/api/export", async (_request, reply) => {
     const archive = new ZipArchive({ zlib: { level: 6 } });
     const stamp = new Date().toISOString().slice(0, 10);
@@ -108,12 +181,11 @@ export function journalRoutes(app: FastifyInstance): void {
         archive.append(source, { name, store });
       });
 
+    // One entry at a time, so memory stays bounded however large the journal grows: its
+    // files, then its details as entries/<folder>/entry.json. journal.json comes last, streamed.
     const build = async () => {
-      const manifest: unknown[] = [];
-      const entries = await db().selectFrom("entries").selectAll().orderBy("occurred_on").orderBy("id").execute();
-
-      for (const entry of entries) {
-        const folder = `entries/${entry.occurred_on}-entry-${entry.id}`;
+      for await (const entry of entries()) {
+        const folder = folderOf(entry);
         const text = await currentText(entry.id);
         if (text) await add(text, `${folder}/transcript.txt`);
 
@@ -130,20 +202,10 @@ export function journalRoutes(app: FastifyInstance): void {
           const { media_url: _media, playback_url: _playback, ...summary } = inputSummary(asset, files);
           inputs.push({ ...summary, transcripts: versions.map((row) => ({ ...transcript(row), segments: row.segments, uncertain: row.uncertain })) });
         }
-
-        const moments = await db().selectFrom("moments").selectAll().where("entry_id", "=", entry.id).orderBy("asset_id").orderBy("active").orderBy("position").execute();
-        const runs = await db().selectFrom("pipeline_runs").selectAll().where("entry_id", "=", entry.id).orderBy("id").execute();
-        manifest.push({
-          ...entryBase(entry),
-          folder,
-          inputs,
-          moments: moments.map((row) => ({ ...moment(row), active: row.active, input_id: row.asset_id })),
-          pipeline_runs: runs.map(pipelineRun),
-        });
+        await add(await entryDetails(entry, inputs), `${folder}/entry.json`);
       }
 
-      const rulebooks = await db().selectFrom("rulebooks").select(["pass", "version", "instructions", "params", "notes", "active"]).orderBy("pass").orderBy("version").execute();
-      await add(JSON.stringify({ exported_at: new Date().toISOString(), entries: manifest, rulebooks, ...(await exportEverythingElse()) }, null, 2), "journal.json");
+      await add(Readable.from(journalJson(new Date().toISOString())), "journal.json");
       await archive.finalize();
     };
 

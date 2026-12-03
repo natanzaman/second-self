@@ -8,6 +8,7 @@ import { ownerTimeZone, supersedeMoments, supersedeStale } from "../domain/extra
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
 import { squish } from "../domain/text";
 import { resolveWhen, weekdayOf, type WhenWords } from "../domain/when";
+import { checkBudget } from "./budget";
 import { recordRun, totalCost, type PassContext } from "./pass";
 
 // Pass 3. Reads each moment and pulls out what it holds: the people, places,
@@ -112,6 +113,7 @@ export async function extract(entryId: number, context: PassContext, options: { 
     // From extract@2 the date words can say "before" (due before the day named, not on it).
     const schema = param<boolean>(rulebook, "when_before", false) === true ? EXTRACTION_SCHEMA_WITH_BEFORE : EXTRACTION_SCHEMA;
     for (const window of windows(pending, rulebook)) {
+      await checkBudget();
       const result = await llm.json({ instructions: rulebook.instructions, input: prompt(window, entry.occurred_on), schema, name: "extraction" });
       provider = result.provider;
       model = result.model;

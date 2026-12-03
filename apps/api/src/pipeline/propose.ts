@@ -9,6 +9,7 @@ import { ownerTimeZone, phraseSimilarity } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
 import { squish } from "../domain/text";
 import { addDays, dayIn, daysBetween, instantIn, resolveWhen, weekdayOf, type WhenWords } from "../domain/when";
+import { budgetStop } from "./budget";
 import { recordRun, type Outcome, type PassContext } from "./pass";
 
 // Pass 7. Turns what you said you intend into suggestions for the inbox, and
@@ -101,6 +102,7 @@ export async function propose(entryId: number, context: PassContext, options: { 
   return recordRun(context, { pass: "propose", entryId, input }, async (run, rulebook) => {
     // The model is asked first, so a provider outage leaves nothing half-written.
     const evening = await eveningMatch(entry, done, { timeZone, today }, rulebook);
+    if (evening.paused) context.onBudgetReached?.(evening.paused);
 
     if (options.force) {
       // A forced re-run starts over: what was still waiting from this entry is withdrawn and proposed afresh.
@@ -153,7 +155,8 @@ export async function propose(entryId: number, context: PassContext, options: { 
     const outcome: Outcome = {
       output: {
         item_ids: intentions.map((item) => item.id),
-        done_item_ids: done.map((item) => item.id),
+        // Left unmatched for the budget, they are not counted as handled, so a retry matches them.
+        done_item_ids: evening.paused ? [] : done.map((item) => item.id),
         proposed,
         skipped,
         evening_match: { ...matchRecord, matched: applied },
@@ -356,7 +359,7 @@ async function eveningMatch(
   done: ExtractedItemRow[],
   clock: { timeZone: string; today: ISODate },
   rulebook: Rulebook,
-): Promise<{ match: EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[] }; accounting: Partial<Outcome> | null }> {
+): Promise<{ match: EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[] }; accounting: Partial<Outcome> | null; paused?: string }> {
   const match: EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[] } = { checked: done.length, matched: [], not_matched: [], certain: [] };
   if (done.length === 0) return { match, accounting: null };
 
@@ -401,6 +404,10 @@ async function eveningMatch(
     "Open tasks and planned items:",
     ...targets.map((target) => `${target.key} - ${target.title} (${target.detail})`),
   ].join("\n");
+
+  // Over this month's budget nothing is matched now; these are matched on a retry.
+  const stop = await budgetStop();
+  if (stop) return { match: { ...match, reason: stop }, accounting: null, paused: stop };
 
   let result;
   try {

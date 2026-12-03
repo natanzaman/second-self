@@ -3,6 +3,8 @@ import { TransientError } from "../ai";
 import { db } from "../db";
 import type { AssetRow, TranscriptRow } from "../db/schema";
 import { entryAssets, refreshPreview, setStatus } from "../domain/entries";
+import { BudgetReached } from "./budget";
+import { isCurrentChain, startChain, withEntryLock } from "./chain";
 import { fetchRulebook, rulebookLabel } from "../domain/rulebooks";
 import { currentTranscript } from "../domain/transcripts";
 import { connect, link, summarise } from "./connect";
@@ -32,6 +34,10 @@ import { segment } from "./segment";
 // settles the entry's status. Each job does only the work that is missing
 // (unless a pass is forced for a re-run) and queues the next.
 //
+// Only one chain works on an entry at a time, and the newest request wins: a
+// job of a chain that has been replaced stops at its next step, and each job
+// holds the entry's lock while it works (see ./chain.ts).
+//
 // An entry is captured once its inputs are read and split into moments. The
 // passes after that only add to it: if one of them fails, the run says so and
 // the entry is still ready, with nothing lost.
@@ -56,12 +62,16 @@ export interface ProcessOptions {
 /** What travels from job to job along one entry's chain. */
 interface ChainJob {
   entryId: number;
+  /** The chain this job belongs to; it stops once the entry has a newer one. */
+  chain?: string;
   /** The entry's inputs, in order, as they stood when the chain began. */
   assetIds: number[];
   /** Which input this job is for (normalize and segment). */
   index: number;
   /** Reasons inputs could not be read, gathered along the way. */
   failures: string[];
+  /** Set when a pass left paid work undone because this month's model budget is used up. */
+  paused?: string;
   trigger: RunTrigger;
   force: PassName[];
   versions: Partial<Record<PassName, number>>;
@@ -80,15 +90,17 @@ export function getQueue(): JobQueue {
 
 /** Queues the passes for one entry. The entry is already safely stored when this is called. */
 export async function enqueueProcessing(entryId: number, options: ProcessOptions = {}): Promise<void> {
+  const { chain, owed } = await startChain(entryId, { force: options.force ?? [], versions: options.versions ?? {} });
   const assets = await entryAssets(entryId);
   const job: ChainJob = {
     entryId,
+    chain,
     assetIds: assets.map((asset) => asset.id),
     index: 0,
     failures: [],
     trigger: options.trigger ?? "upload",
-    force: options.force ?? [],
-    versions: options.versions ?? {},
+    force: owed.force as PassName[],
+    versions: owed.versions,
   };
   await getQueue().send(job.assetIds.length > 0 ? QUEUES.normalize : QUEUES.extract, job);
 }
@@ -105,7 +117,13 @@ export function pipelineHandlers(): Record<string, JobHandler> {
   };
 }
 
-const contextOf = (job: ChainJob): PassContext => ({ trigger: job.trigger, versions: job.versions });
+const contextOf = (job: ChainJob): PassContext => ({
+  trigger: job.trigger,
+  versions: job.versions,
+  onBudgetReached: (reason) => {
+    job.paused ??= reason;
+  },
+});
 
 async function normalizeJob(job: ChainJob, meta: JobMeta): Promise<void> {
   if (job.index === 0) await setStatus(job.entryId, "processing");
@@ -116,8 +134,9 @@ async function normalizeJob(job: ChainJob, meta: JobMeta): Promise<void> {
       await normalize(asset, { ...contextOf(job), signal: meta.signal });
     } catch (error) {
       // This input could not be read. The others still can; the entry reports it at the end.
-      if (!isInputFailure(error)) throw error;
-      job.failures.push((error as Error).message);
+      if (error instanceof BudgetReached) job.paused ??= error.message;
+      else if (!isInputFailure(error)) throw error;
+      else job.failures.push((error as Error).message);
     }
   }
 
@@ -158,7 +177,29 @@ async function proposeJob(job: ChainJob, meta: JobMeta): Promise<void> {
 
   // The chain has settled: say how the entry reads now, and whether its inputs were all read.
   await refreshPreview(job.entryId);
-  await setStatus(job.entryId, job.failures.length > 0 ? "failed" : "ready", job.failures[0] ?? null);
+  // Paused on the budget, the entry asks for a retry the same way a failure does.
+  const problem = job.failures[0] ?? job.paused ?? null;
+  await settle(job, problem ? "failed" : "ready", problem);
+}
+
+/**
+ * Sets the entry's status only while this job's chain is still the entry's,
+ * so an older chain never overwrites what a newer request said. A chain that
+ * reaches its end is finished: it owes nothing more.
+ */
+async function settle(job: ChainJob, status: "ready" | "failed", detail: string | null, finished = true): Promise<void> {
+  await db()
+    .updateTable("entries")
+    .set({
+      status,
+      status_detail: detail,
+      processed_at: new Date(),
+      updated_at: new Date(),
+      ...(finished ? { pipeline_chain: null, pipeline_owed: null } : {}),
+    })
+    .where("id", "=", job.entryId)
+    .where((eb) => (job.chain ? eb("pipeline_chain", "=", job.chain) : eb("pipeline_chain", "is", null)))
+    .execute();
 }
 
 /**
@@ -171,6 +212,10 @@ async function later(job: ChainJob, meta: JobMeta, pass: PassName, work: () => P
   try {
     await work();
   } catch (error) {
+    if (error instanceof BudgetReached) {
+      job.paused ??= error.message;
+      return;
+    }
     if (error instanceof TransientError && !meta.lastAttempt) throw error;
     console.warn(`${pass} pass failed for entry ${job.entryId}: ${(error as Error).constructor.name}`);
   }
@@ -183,19 +228,23 @@ async function later(job: ChainJob, meta: JobMeta, pass: PassName, work: () => P
  * yourself, and the job is not run again. The entry itself is never lost.
  */
 function guarded(handler: (job: ChainJob, meta: JobMeta) => Promise<void>): JobHandler {
-  return async (payload: ChainJob, meta: JobMeta) => {
-    try {
-      await handler(payload, meta);
-    } catch (error) {
-      if (error instanceof TransientError) {
-        if (!meta.lastAttempt) throw error;
-        await setStatus(payload.entryId, "failed", error.message).catch(() => undefined);
-        return;
+  return async (payload: ChainJob, meta: JobMeta) =>
+    withEntryLock(payload.entryId, meta.signal, async () => {
+      // A newer request has replaced this chain: stop quietly, queue nothing.
+      if (!(await isCurrentChain(payload.entryId, payload.chain))) return;
+      try {
+        await handler(payload, meta);
+      } catch (error) {
+        // An unfinished chain keeps what it owes, so the retry you start takes it over.
+        if (error instanceof TransientError) {
+          if (!meta.lastAttempt) throw error;
+          await settle(payload, "failed", error.message, false).catch(() => undefined);
+          return;
+        }
+        console.error(`pipeline job failed for entry ${payload.entryId}: ${(error as Error).constructor.name}`);
+        await settle(payload, "failed", "Processing stopped unexpectedly. Try again.", false).catch(() => undefined);
       }
-      console.error(`pipeline job failed for entry ${payload.entryId}: ${(error as Error).constructor.name}`);
-      await setStatus(payload.entryId, "failed", "Processing stopped unexpectedly. Try again.").catch(() => undefined);
-    }
-  };
+    });
 }
 
 /** A forced re-run never buries your own correction under a new machine reading. */

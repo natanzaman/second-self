@@ -71,6 +71,9 @@ services:
         sync: false
       - key: AI_EMBEDDING
         sync: false
+      # The monthly model budget in dollars; blank means $25, "none" or 0 means no ceiling.
+      - key: AI_MONTHLY_LIMIT_USD
+        sync: false
       - key: PUBLIC_URL
         sync: false
 

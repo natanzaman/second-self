@@ -1,0 +1,119 @@
+import { sql } from "kysely";
+import { describe, expect, test } from "vitest";
+import { ai } from "../src/ai";
+import { db } from "../src/db";
+import { FakeEmbedding, FakeSpeech } from "./support/fake-ai";
+import { RoutedLlm, item } from "./support/fake-extraction";
+import { activeMoments, client, createOwner, firstAsset, mediaEntry, process as run, reload, runsOf, textEntry } from "./support/helpers";
+import { mediaFiles } from "./support/media-files";
+
+// A monthly ceiling on what the passes spend on models. Once this month's
+// recorded spend reaches it, no pass calls a paid model: the entry is kept,
+// what was captured stays, and the entry says it is paused until a retry.
+
+const LONG =
+  "Went sailing with Dana this morning. The wind was strong and I loved it. I really want to learn to sail " +
+  "properly.\n\nAfter lunch I worked on the journal app. I should email the landlord about the heating " +
+  "tomorrow. It keeps cutting out at night and I am tired of it. Mornings are clearly my best working hours.";
+
+const PAUSED = "Paused: this month's model budget of $1 is used up. Raise AI_MONTHLY_LIMIT_USD or wait until next month.";
+
+/** Spending already recorded this month (or at another time), as a pipeline run would record it. */
+async function spent(usd: number, at = new Date()): Promise<void> {
+  const entry = await textEntry("An earlier entry.");
+  const rulebook = await db().selectFrom("rulebooks").select("id").where("pass", "=", "extract").executeTakeFirstOrThrow();
+  await db()
+    .insertInto("pipeline_runs")
+    .values({ entry_id: entry.id, rulebook_id: rulebook.id, pass: "extract", rule_version: "extract@1", trigger: "upload", status: "succeeded", input: "{}", cost_usd: usd, created_at: at, started_at: at })
+    .execute();
+}
+
+const extracting = () =>
+  new RoutedLlm({
+    segment: () => ({ moments: [{ first_sentence: 1, last_sentence: 7, label: "the day" }] }),
+    // The intention, in whichever moment holds it.
+    extraction: (input) => {
+      const moment = [...input.matchAll(/^\[(\d+)\]\n(.*)$/gm)].find((match) => match[2]!.includes("landlord"));
+      return { extractions: moment ? [{ moment: Number(moment[1]), mentions: [], items: [item("intention", "email the landlord", "email the landlord")] }] : [] };
+    },
+  });
+
+describe("the monthly model budget", () => {
+  test("a recording is not sent to the speech service once the month's budget is used up, and is read on a retry once it is raised", async () => {
+    process.env.AI_MONTHLY_LIMIT_USD = "1";
+    await spent(1.5);
+    const speech = new FakeSpeech([{ text: "I called my sister today.", start_ms: 0, end_ms: 1800, confidence: 0.9 }]);
+    const entry = await mediaEntry("audio", mediaFiles.tone(), "audio/mp4", "voice");
+
+    const paused = await ai.with({ speech_to_text: speech }, () => run(entry));
+    expect(speech.calls).toBe(0);
+    expect([paused.status, paused.status_detail]).toEqual(["failed", PAUSED]);
+    const asset = await firstAsset(entry);
+    expect([asset.status, asset.status_detail]).toEqual(["failed", PAUSED]);
+    expect(await db().selectFrom("files").select("id").where("asset_id", "=", asset.id).where("role", "=", "original").execute()).toHaveLength(1); // nothing lost
+
+    process.env.AI_MONTHLY_LIMIT_USD = "5";
+    const retried = await ai.with({ speech_to_text: speech }, () => run(entry, { trigger: "upload" }));
+    expect(speech.calls).toBe(1);
+    expect([retried.status, retried.status_detail]).toEqual(["ready", null]);
+  });
+
+  test("typed text is still captured: moments by the rules, and no paid reading until a retry", async () => {
+    process.env.AI_MONTHLY_LIMIT_USD = "1";
+    await spent(1);
+    const llm = extracting();
+    const embedding = new FakeEmbedding();
+
+    const entry = await ai.with({ llm, embedding }, async () => run(await textEntry(LONG)));
+    expect(llm.calls).toHaveLength(0);
+    expect(embedding.purposes).toHaveLength(0);
+    expect([entry.status, entry.status_detail]).toEqual(["failed", PAUSED]);
+    expect(await activeMoments(entry)).toHaveLength(2); // split by the rules
+    const [segment] = await runsOf(entry, "segment");
+    expect(segment!.output).toMatchObject({ method: "rules", fallback_reason: PAUSED });
+
+    process.env.AI_MONTHLY_LIMIT_USD = "none";
+    const retried = await ai.with({ llm, embedding }, () => run(entry));
+    expect(llm.count("extraction")).toBe(1);
+    expect(embedding.purposes.length).toBeGreaterThan(0);
+    expect(retried.status).toBe("ready");
+    expect(await db().selectFrom("suggestions").select("id").where("entry_id", "=", entry.id).execute()).toHaveLength(1);
+  });
+
+  test("only this month's spending counts, in the owner's time zone", async () => {
+    const owner = await createOwner();
+    await db().updateTable("users").set({ time_zone: "Pacific/Auckland" }).where("id", "=", owner.user.id).execute();
+    process.env.AI_MONTHLY_LIMIT_USD = "1";
+    // Spent long ago, and just before this month began where the owner lives.
+    await spent(50, new Date("2025-01-15T00:00:00Z"));
+    const { rows } = await sql<{ start: Date }>`SELECT (date_trunc('month', now() AT TIME ZONE 'Pacific/Auckland') AT TIME ZONE 'Pacific/Auckland') AS start`.execute(db());
+    await spent(50, new Date(rows[0]!.start.getTime() - 60_000));
+    await spent(0.25, new Date(rows[0]!.start.getTime() + 60_000));
+
+    const llm = extracting();
+    const entry = await ai.with({ llm }, async () => run(await textEntry(LONG)));
+    expect(llm.count("extraction")).toBe(1);
+    expect(entry.status).toBe("ready");
+
+    const api = await client();
+    await api.signIn(owner);
+    const status = (await api.get("/api/status")).json;
+    expect(status.monthly_limit_usd).toBe(1);
+    expect(status.spend_month_usd).toBeCloseTo(0.25 + 0.003 * 2, 6);
+  });
+
+  test("the default ceiling is $25, and none or 0 switch it off", async () => {
+    const owner = await createOwner();
+    const api = await client();
+    await api.signIn(owner);
+    expect((await api.get("/api/status")).json.monthly_limit_usd).toBe(25);
+
+    await spent(30);
+    process.env.AI_MONTHLY_LIMIT_USD = "0";
+    expect((await api.get("/api/status")).json.monthly_limit_usd).toBeNull();
+    const llm = extracting();
+    const entry = await ai.with({ llm }, async () => run(await textEntry(LONG)));
+    expect(llm.count("extraction")).toBe(1);
+    expect((await reload(entry)).status).toBe("ready");
+  });
+});

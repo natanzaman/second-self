@@ -203,6 +203,14 @@ export interface Status {
     core_memories?: number;
   };
   spend_usd: number;
+  /**
+   * What the passes have spent since this month began in the owner's time
+   * zone, where the model's price is known. Optional so an older server still
+   * satisfies the type.
+   */
+  spend_month_usd?: number;
+  /** The monthly model budget in dollars (AI_MONTHLY_LIMIT_USD), or null when there is none. */
+  monthly_limit_usd?: number | null;
 }
 
 export interface SessionState {

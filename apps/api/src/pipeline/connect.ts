@@ -6,6 +6,7 @@ import type { EntityRow, MomentRow, PipelineRunRow, Rulebook } from "../db/schem
 import { entityIdsOfEntry, recomputeEntities, recomputeLinks } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
 import { squish, truncateWords } from "../domain/text";
+import { checkBudget } from "./budget";
 import { recordRun, totalCost, type Outcome, type PassContext } from "./pass";
 import { embedEntities } from "./resolve";
 
@@ -49,6 +50,7 @@ async function embed(moments: MomentRow[], rulebook: Rulebook): Promise<Outcome>
 
   for (let start = 0; start < moments.length; start += batchSize) {
     const batch = moments.slice(start, start + batchSize);
+    await checkBudget();
     const result = await embedder.embed(batch.map((moment) => moment.text), { purpose: "document" });
     model = result.model;
     for (const [index, moment] of batch.entries()) {
@@ -196,6 +198,7 @@ export async function summarise(entryId: number, context: PassContext): Promise<
     }
 
     const instructions = param(rulebook, "summary_instructions", "Write a short, plain description of each entity from the quotes given.");
+    await checkBudget();
     const result = await ai.for("llm", { use: "summary" }).json({ instructions, input: blocks.join("\n\n"), schema: SUMMARIES_SCHEMA, name: "summaries" });
     const raw = Array.isArray(result.data.summaries) ? (result.data.summaries as Record<string, unknown>[]) : [];
 
