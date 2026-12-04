@@ -16,9 +16,11 @@ jobs:
     timeout-minutes: 20
 
     services:
-      # Postgres 16 with pgvector; the first migration creates the extension.
+      # Postgres 17 with pgvector, as on Render; the first migration creates the
+      # extension. Not 16: the runner's pg_dump is newer and its dumps set
+      # transaction_timeout, which a 16 server refuses on restore.
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
