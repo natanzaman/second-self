@@ -49,7 +49,8 @@ These rules apply to every agent, local or cloud. The source is `kit/core.md` in
 ## Models and delegation
 - Do small or single-file work directly. Delegate only multi-step work that gains from a separate context or from running in parallel.
 - Choosing a model:
-  - Search and read-only agents (Explore, general-purpose, Plan) run on Haiku, set explicitly. Use Sonnet when the task needs judgment.
+  - Search and read-only agents (Explore, general-purpose) run on Haiku, set explicitly. Use Sonnet when the task needs judgment.
+  - The Plan agent runs on Sonnet, or Opus for an L task; Haiku is too weak to plan.
   - Important work (wire formats, delivery and state machines, data merges, security) runs on Opus: medium effort for glue, high for security, data loss and state machines.
   - Simpler, well-specified work and lists of fixes go to Sonnet.
   - Mechanical runs and waits go to Haiku.
