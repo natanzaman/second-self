@@ -97,7 +97,11 @@ export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { ent
                 From what you just said
               </T>
               <T variant="small" soft style={{ marginTop: 2 }}>
-                {changes.ticks.length > 0 ? "Marked for you. Undo anything that isn't right." : "Did these happen?"}
+                {changes.ticks.length === 0
+                  ? "Did these happen?"
+                  : changes.checks.length === 0
+                    ? "Marked for you. Undo anything that isn't right."
+                    : "I marked what was clear and left the rest to you. Undo anything that isn't right."}
               </T>
             </View>
 
