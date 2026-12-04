@@ -488,3 +488,14 @@ clean, browser checks tracks-offer.cjs, tracks.cjs, phase2-screens.cjs passing.
 Not verified: no real model has run extract@3 or propose@3 (stand-ins only), so how well a
 model fills recurrence and stop, in English or Hebrew, is unknown. phase2-journey.cjs not run
 (needs real models). Piece 4 (entries ticking tracks) not started.
+
+## 2026-12-04: live check of track offers (extract@3, propose@3)
+
+Natan approved a paid check. Ran apps/app/e2e/track-offers-live.cjs (af31fff) on the Mac
+with claude-opus-5-5 against a throwaway database (second_self_trackoffers, dropped after;
+second_self_development untouched). 7 test sentences, 5 English and 2 Hebrew: every day,
+stop, Mon/Wed/Fri, 3 a week, "tomorrow I need to stop by the bank", Hebrew daily and Hebrew
+stop. All checks passed: each became the right track offer with the right shape (and the
+bank one a task due the next day, no offer). Cost recorded: $0.193. Stop-doing offers are
+titled by the habit ("Scrolling on my phone after midnight"), which the card shows as
+"Stop doing: ...", as designed.
