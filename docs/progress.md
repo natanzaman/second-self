@@ -8,3 +8,8 @@ Why: Natan said go on 2026-12-04 and described the pop-up and "only resolve what
 Checks: npm test 581 API + 59 app passing (13 new in track-ticks.test.ts, guard tests seen failing under mutations), typecheck clean, build clean, apps/app/e2e/tracks-ticks.cjs 8/8.
 Not verified: a real model on propose@4 (OI-18); the pop-up on the iPhone (OI-19). No separate review (Natan's rule of 2026-12-04: none unless asked or very highly recommended).
 Brief: docs/briefs/tracks-piece4.md.
+
+## 2026-12-04 Tracks piece 4: live check
+What: apps/app/e2e/track-ticks-live.cjs, 8 test sentences (no journal text) against 8 seeded tracks and one task, on the Mac with claude-opus-5-5 and a throwaway database (second_self_trackticks, port 5433; dropped after). Result: Gym ticked today; Run ticked yesterday; Read ticked today with amount 20; the coffee slip became a check on the avoid track (no day written); the landlord email closed the task (done, from the journal); "never got round to it" and "some point last week" changed nothing; the bike sentence became a check, not a tick; the goal track was untouched. Cost $0.271.
+Script bug found and fixed: check 5 read only open tasks, so a closed task looked missing; it now also reads status=done.
+Not verified: the pop-up on the iPhone (OI-19).
