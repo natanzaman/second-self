@@ -283,7 +283,7 @@ describe("the tracks API", () => {
     expect((await put(`/api/tracks/99999/days/${today}`, { state: "kept" })).status).toBe(404);
 
     const keptToday = await mark(daily, today, { state: "kept", note: "Around the park" });
-    expect(keptToday.day).toEqual({ day: today, state: "kept", amount: null, note: "Around the park", source: "you", moment_id: null });
+    expect(keptToday.day).toEqual({ day: today, state: "kept", amount: null, note: "Around the park", source: "you", moment_id: null, moment: null });
     expect(keptToday.track.stats).toMatchObject({ current_streak: 1, today_state: "kept" });
     await mark(daily, addDays(today, -1), { state: "kept" });
     // Marked again without a note, the note stays; null clears the mark (the note stays until cleared too).

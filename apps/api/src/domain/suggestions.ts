@@ -1,13 +1,14 @@
-import type { EntityRef, EntryKind, Reminder, ScheduleItem, Suggestion, SuggestionDecision, SuggestionKind, SuggestionList, SuggestionProposal, SuggestionStatus, Task } from "@second-self/shared";
+import type { EntityRef, EntryChanges, EntryKind, EntryTick, Reminder, ScheduleItem, Suggestion, SuggestionDecision, SuggestionKind, SuggestionList, SuggestionProposal, SuggestionStatus, Task } from "@second-self/shared";
 import { sql } from "kysely";
 import { db, json, type Db } from "../db";
 import type { EventRow, ReminderRow, SuggestionRow, TaskRow, TrackRow } from "../db/schema";
 import { HttpError, invalid, notFound } from "../errors";
-import { createEvent, createReminder, createTask, presentEvent, presentReminder, presentTask } from "./actions";
+import { closeFromJournal, createEvent, createReminder, createTask, presentEvent, presentReminder, presentTask, reopenFromJournal } from "./actions";
+import { findEntry } from "./entries";
 import { entityRef, mergeEntities, survivor } from "./entities";
 import { archiveGoal, rememberGoal } from "./memories";
 import { addDays, localDate, localParts, zonedToUtc } from "./time";
-import { acceptGoalTrack, acceptTrackOffer, archiveGoalTrack, presentTrack } from "./tracks";
+import { acceptGoalTrack, acceptTrackOffer, archiveGoalTrack, entryMarkProblem, findTrack, markDayFromEntry, presentTrack, unmarkDayFromEntry } from "./tracks";
 
 // The inbox. The system proposes; nothing becomes a task, a schedule item, a
 // reminder or a track until you accept it. Every decision is kept on the
@@ -216,6 +217,10 @@ async function acceptIn(tx: Db, id: number, changes: SuggestionProposal, now: Da
       // Accepted again after an undo, the track it made comes back, and the decision is what stands on it.
       ({ track: made.track, decision: standing } = await acceptTrackOffer(tx, row, { ...final, title }, changes, localDate(now, await ownerZone(tx))));
       break;
+    case "done_check":
+      // What an entry seemed to say was done, confirmed: applied as a certain match would be.
+      await applyDoneCheck(tx, row, final, now);
+      break;
     default:
       throw invalid("This one is a question. Answer it instead.");
   }
@@ -362,6 +367,7 @@ export async function reopenSuggestion(id: number, now = new Date()): Promise<Su
       await tx.updateTable("reminders").set({ status: "cancelled", next_nudge_at: null, updated_at: now }).where("suggestion_id", "=", id).where("status", "in", ["scheduled", "sent"]).execute();
       if (current.core_memory_id !== null) await archiveGoal(tx, current.core_memory_id);
       if (current.kind === "goal" || current.kind === "track") await archiveGoalTrack(tx, id, now);
+      if (current.kind === "done_check") await undoDoneCheck(tx, current, now);
     }
     // The link to a goal's core memory stays, so accepting it again brings that one back.
     return tx
@@ -372,4 +378,152 @@ export async function reopenSuggestion(id: number, now = new Date()): Promise<Su
       .executeTakeFirstOrThrow();
   });
   return respond(row, {}, db());
+}
+
+// --- done checks: what an entry seemed to say was done ---------------------------------
+
+const changedSince = (message: string) => new HttpError(409, "changed", message);
+
+/**
+ * Applies a confirmed done check with the rules of a certain match: a track's
+ * day is marked from the entry (never over a mark, refused when you have marked
+ * that day since), an open task or planned item is closed. On a counted track
+ * with no amount said, "yes" records the full daily count, as "kept" does.
+ */
+async function applyDoneCheck(tx: Db, row: SuggestionRow, final: SuggestionProposal, now: Date): Promise<void> {
+  if (row.moment_id === null || !final.target || !final.target_id) throw invalid("This check no longer says what it is about.");
+  if (final.target === "task" || final.target === "event") {
+    if (!(await closeFromJournal(final.target, final.target_id, row.moment_id, tx, now))) {
+      throw changedSince(final.target === "task" ? "That task is no longer open: it was closed or changed since." : "That is no longer on the schedule as planned: it was changed since.");
+    }
+    return;
+  }
+  const track = await findTrack(final.target_id, tx);
+  const today = localDate(now, await ownerZone(tx));
+  const day = final.day ?? null;
+  if (!day) throw invalid("This check has no day.");
+  const problem = entryMarkProblem(track, day, today);
+  if (problem) throw changedSince(`That day cannot be marked now: ${problem}.`);
+  const existing = await tx.selectFrom("track_days").select("id").where("track_id", "=", track.id).where("day", "=", day).executeTakeFirst();
+  if (existing) throw changedSince("That day has been marked since. It is left as it is.");
+  if (track.kind === "avoid") {
+    // A kept day is kept already: nothing to write.
+    if (final.state === "slipped") await markDayFromEntry(track, day, { state: "slipped", amount: null }, row.moment_id, today, tx);
+    return;
+  }
+  const target = track.target_per_day === null ? null : Number(track.target_per_day);
+  const amount = target === null ? null : (final.amount ?? target);
+  if (!(await markDayFromEntry(track, day, { state: "kept", amount }, row.moment_id, today, tx))) throw changedSince("That day has been marked since. It is left as it is.");
+}
+
+/** Undo of a confirmed done check: what accepting did is taken back, while it still stands as it left it. */
+async function undoDoneCheck(tx: Db, row: SuggestionRow, now: Date): Promise<void> {
+  const proposal = { ...(row.proposal as SuggestionProposal), ...((row.decision ?? {}) as SuggestionProposal) };
+  if (row.moment_id === null || !proposal.target || !proposal.target_id) return;
+  if (proposal.target === "track" && !proposal.day) return;
+  if (proposal.target === "task" || proposal.target === "event") {
+    if (!(await reopenFromJournal(proposal.target, proposal.target_id, [row.moment_id], tx, now))) throw changedSince("It has been changed by hand since, so it is left as it is.");
+    return;
+  }
+  const mark = await tx
+    .selectFrom("track_days")
+    .select("id")
+    .where("track_id", "=", proposal.target_id)
+    .where("day", "=", proposal.day ?? "")
+    .where("source", "=", "entry")
+    .where("moment_id", "=", row.moment_id)
+    .executeTakeFirst();
+  if (mark) {
+    await unmarkDayFromEntry(mark.id, [row.moment_id], tx);
+    return;
+  }
+  // An avoid day confirmed kept wrote nothing; anything else has been changed by hand since.
+  const track = await findTrack(proposal.target_id, tx);
+  if (!(track.kind === "avoid" && proposal.state !== "slipped")) throw changedSince("That day has been changed by hand since, so it is left as it is.");
+}
+
+// --- what an entry changed ---------------------------------------------------------------
+
+interface RecordedTick {
+  kind: EntryTick["kind"];
+  id: number;
+  item_id: number | null;
+  track_id: number | null;
+  day: string | null;
+  title: string;
+  state: "kept" | "slipped" | null;
+  amount: number | null;
+}
+
+/** What the evening match applied for this entry, as its runs recorded it, oldest first, each once. */
+async function recordedTicks(entryId: number, conn: Db): Promise<RecordedTick[]> {
+  const runs = await conn.selectFrom("pipeline_runs").select("output").where("entry_id", "=", entryId).where("pass", "=", "propose").where("status", "=", "succeeded").orderBy("id").execute();
+  const ticks = new Map<string, RecordedTick>();
+  for (const run of runs) {
+    const match = (run.output as { evening_match?: { matched?: Record<string, unknown>[]; track_ticks?: Record<string, unknown>[] } }).evening_match;
+    for (const made of match?.matched ?? []) {
+      const [kind, id] = String(made.target).split(":");
+      if ((kind !== "task" && kind !== "event") || !Number(id)) continue;
+      ticks.set(`${kind}:${id}`, { kind, id: Number(id), item_id: Number(made.item_id) || null, track_id: null, day: null, title: String(made.title ?? ""), state: null, amount: null });
+    }
+    for (const made of match?.track_ticks ?? []) {
+      const id = Number(made.track_day_id);
+      if (!id) continue;
+      ticks.set(`track_day:${id}`, {
+        kind: "track_day",
+        id,
+        item_id: Number(made.item_id) || null,
+        track_id: Number(made.track_id) || null,
+        day: typeof made.day === "string" ? made.day : null,
+        title: String(made.title ?? ""),
+        state: made.state === "kept" || made.state === "slipped" ? made.state : null,
+        amount: typeof made.amount === "number" ? made.amount : null,
+      });
+    }
+  }
+  return [...ticks.values()];
+}
+
+const momentsOf = async (entryId: number, conn: Db): Promise<number[]> => (await conn.selectFrom("moments").select("id").where("entry_id", "=", entryId).execute()).map((row) => row.id);
+
+/** GET /api/entries/:id/changes: what the entry ticked or closed by itself, and its done checks still waiting. */
+export async function entryChanges(entryId: number, conn: Db = db()): Promise<EntryChanges> {
+  const entry = await findEntry(entryId, conn);
+  const moments = new Set(await momentsOf(entry.id, conn));
+  const recorded = await recordedTicks(entry.id, conn);
+  const itemIds = recorded.map((tick) => tick.item_id).filter((id): id is number => id !== null);
+  const quotes = new Map(itemIds.length ? (await conn.selectFrom("extracted_items").select(["id", "quote"]).where("id", "in", itemIds).execute()).map((row) => [row.id, row.quote]) : []);
+
+  const ticks: EntryTick[] = [];
+  for (const tick of recorded) {
+    let undone = true;
+    if (tick.kind === "track_day") {
+      const row = await conn.selectFrom("track_days").select(["source", "moment_id"]).where("id", "=", tick.id).executeTakeFirst();
+      undone = !(row && row.source === "entry" && row.moment_id !== null && moments.has(row.moment_id));
+    } else {
+      const row = await conn.selectFrom(tick.kind === "task" ? "tasks" : "events").select(["status", "done_source", "done_moment_id"]).where("id", "=", tick.id).executeTakeFirst();
+      undone = !(row && row.status === "done" && row.done_source === "journal" && row.done_moment_id !== null && moments.has(row.done_moment_id));
+    }
+    ticks.push({ kind: tick.kind, id: tick.id, track_id: tick.track_id, day: tick.day, title: tick.title, state: tick.state, amount: tick.amount, quote: tick.item_id !== null ? (quotes.get(tick.item_id) ?? null) : null, undone });
+  }
+  const pending = await conn.selectFrom("suggestions").selectAll().where("entry_id", "=", entry.id).where("kind", "=", "done_check").where("status", "=", "pending").orderBy("id").execute();
+  return { ticks, checks: await presentSuggestions(pending, conn) };
+}
+
+/**
+ * POST /api/entries/:id/changes/undo: takes back one thing the entry ticked or
+ * closed by itself. Refused (409) once it no longer stands as the entry left it.
+ */
+export async function undoEntryChange(entryId: number, change: { kind: EntryTick["kind"]; id: number }, now = new Date()): Promise<EntryChanges> {
+  const entry = await findEntry(entryId);
+  const recorded = await recordedTicks(entry.id, db());
+  if (!recorded.some((tick) => tick.kind === change.kind && tick.id === change.id)) throw notFound();
+  await db()
+    .transaction()
+    .execute(async (tx) => {
+      const moments = await momentsOf(entry.id, tx);
+      const undone = change.kind === "track_day" ? await unmarkDayFromEntry(change.id, moments, tx) : await reopenFromJournal(change.kind, change.id, moments, tx, now);
+      if (!undone) throw changedSince("It has been undone or changed by hand since, so it is left as it is.");
+    });
+  return entryChanges(entry.id);
 }

@@ -308,7 +308,7 @@ describe("the journal over HTTP", () => {
     expect(exported.moments.map((m: { text: string; active: boolean }) => [m.text, m.active])).toEqual([["Spoken words.", true]]);
     expect(JSON.parse(files[`entries/2026-11-21-entry-${text.id}/entry.json`]!.toString()).inputs[0].transcripts[0].text).toBe("Typed words.");
     expect(journal.rulebooks.map((rulebook: { pass: string; version: number }) => `${rulebook.pass}@${rulebook.version}`).sort()).toEqual([
-      "connect@1", "connect@2", "extract@1", "extract@2", "extract@3", "normalize@1", "normalize@2", "propose@1", "propose@2", "propose@3", "resolve@1", "segment@1",
+      "connect@1", "connect@2", "extract@1", "extract@2", "extract@3", "normalize@1", "normalize@2", "propose@1", "propose@2", "propose@3", "propose@4", "resolve@1", "segment@1",
     ]);
   });
 

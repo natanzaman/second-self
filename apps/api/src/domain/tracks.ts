@@ -240,12 +240,23 @@ export function trackStats(track: StatsTrack, days: StatsDay[], steps: StatsStep
 
 // --- presenting ------------------------------------------------------------------------
 
-function presentDay(track: TrackRow, row: TrackDayRow): TrackDay {
+type DayMoment = TrackDay["moment"];
+
+function presentDay(track: TrackRow, row: TrackDayRow, moments: Map<number, NonNullable<DayMoment>> = new Map()): TrackDay {
   const amount = num(row.amount);
   const target = num(track.target_per_day);
   // With a daily count the amount decides, so a changed target is read the same everywhere.
   const state = track.kind !== "goal" && target !== null ? ((amount ?? 0) >= target ? "kept" : null) : (row.state as DayState | null);
-  return { day: row.day, state, amount, note: row.note, source: row.source as DaySource, moment_id: row.moment_id };
+  const moment = row.source === "entry" && row.moment_id !== null ? (moments.get(row.moment_id) ?? null) : null;
+  return { day: row.day, state, amount, note: row.note, source: row.source as DaySource, moment_id: row.moment_id, moment };
+}
+
+/** The passages behind days an entry marked: "from your journal", with the words. */
+async function dayMoments(rows: TrackDayRow[], conn: Db): Promise<Map<number, NonNullable<DayMoment>>> {
+  const ids = [...new Set(rows.filter((row) => row.source === "entry" && row.moment_id !== null).map((row) => row.moment_id!))];
+  if (ids.length === 0) return new Map();
+  const found = await conn.selectFrom("moments").select(["id", "entry_id", "text"]).where("id", "in", ids).execute();
+  return new Map(found.map((moment) => [moment.id, { moment_id: moment.id, entry_id: moment.entry_id, quote: moment.text }]));
 }
 
 function statsTrack(row: TrackRow): StatsTrack {
@@ -470,7 +481,8 @@ export async function trackDetail(id: number, range: { from: string | null; to: 
           .orderBy("id")
           .execute()
       : [];
-  return { track: await presentTrack(row, today, conn), days: days.map((day) => presentDay(row, day)), steps: (await presentTasks(steps, conn)) as Task[] };
+  const moments = await dayMoments(days, conn);
+  return { track: await presentTrack(row, today, conn), days: days.map((day) => presentDay(row, day, moments)), steps: (await presentTasks(steps, conn)) as Task[] };
 }
 
 /**
@@ -521,7 +533,7 @@ export async function markDay(id: number, day: string, body: MarkTrackDayRequest
   const row = await conn
     .insertInto("track_days")
     .values({ track_id: track.id, day, state, amount, note, source: "you", moment_id: null })
-    .onConflict((conflict) => conflict.columns(["track_id", "day"]).doUpdateSet({ state, amount, note, source: "you", updated_at: new Date() }))
+    .onConflict((conflict) => conflict.columns(["track_id", "day"]).doUpdateSet({ state, amount, note, source: "you", moment_id: null, updated_at: new Date() }))
     .returningAll()
     .executeTakeFirstOrThrow();
   return presentDay(track, row);
@@ -692,3 +704,71 @@ export async function archiveGoalTrack(tx: Db, suggestionId: number, now: Date):
 
 /** Today in the owner's zone. */
 export const todayIn = (zone: string, now = new Date()): string => localDate(now, zone);
+
+// --- marked by an entry ------------------------------------------------------------------
+
+/**
+ * Why an entry may not mark this day of this track, or null when it may. An
+ * entry marks only an active daily, weekly or avoid track (never a goal: its
+ * steps are tasks), and only a day from the track's start to today. The age
+ * rules of the pass that asks (the rulebook's) come on top.
+ */
+export function entryMarkProblem(track: Pick<TrackRow, "kind" | "status" | "started_on">, day: string, today: string): string | null {
+  if (track.kind === "goal") return "a goal is never marked by an entry";
+  if (track.status !== "active") return "the track is not active";
+  if (!isDate(day)) return "no day";
+  if (day < track.started_on) return "before the track started";
+  if (day > today) return "a day still to come";
+  return null;
+}
+
+/**
+ * Marks a day because an entry said so (a certain match, or a done check you
+ * confirmed): kept (with the amount said, on a counted track), or slipped on
+ * an avoid track. Never over a day already marked, by you or by an entry: the
+ * existing mark stands and null is returned. An avoid day said to be kept is
+ * kept already, so nothing is written for it (null). The row points at the
+ * passage (source "entry"), so it can be shown and undone.
+ */
+export async function markDayFromEntry(
+  track: TrackRow,
+  day: string,
+  said: { state: DayState | null; amount: number | null },
+  momentId: number,
+  today: string,
+  conn: Db = db(),
+): Promise<TrackDayRow | null> {
+  if (entryMarkProblem(track, day, today)) return null;
+  const counted = track.kind !== "avoid" && num(track.target_per_day) !== null;
+  let state: DayState | null;
+  let amount: number | null = null;
+  if (track.kind === "avoid") {
+    if (said.state !== "slipped") return null;
+    state = "slipped";
+  } else if (counted) {
+    if (said.amount === null || !(said.amount > 0)) return null;
+    state = null;
+    amount = said.amount;
+  } else {
+    state = "kept";
+  }
+  return (
+    (await conn
+      .insertInto("track_days")
+      .values({ track_id: track.id, day, state, amount, note: null, source: "entry", moment_id: momentId })
+      .onConflict((conflict) => conflict.columns(["track_id", "day"]).doNothing())
+      .returningAll()
+      .executeTakeFirst()) ?? null
+  );
+}
+
+/**
+ * Takes back a day an entry marked: the row goes (it never replaced anything).
+ * Only while it is still the entry's mark from one of these passages; once you
+ * marked the day yourself it is yours, and false is returned.
+ */
+export async function unmarkDayFromEntry(rowId: number, momentIds: number[], conn: Db = db()): Promise<boolean> {
+  if (momentIds.length === 0) return false;
+  const gone = await conn.deleteFrom("track_days").where("id", "=", rowId).where("source", "=", "entry").where("moment_id", "in", momentIds).returning("id").execute();
+  return gone.length > 0;
+}

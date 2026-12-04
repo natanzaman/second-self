@@ -111,14 +111,14 @@ describe("propose@3: an offer to start a track", () => {
       ["track", "Scrolling after midnight", { title: "Scrolling after midnight", track_kind: "avoid", days_of_week: null, times_per_week: null, nudge_time: null, group_id: null, started_on: TODAY }],
     ]);
     for (const row of made) {
-      expect([row.rule_version, row.entry_id, row.extracted_item_id !== null]).toEqual(["propose@3", entry.id, true]);
+      expect([row.rule_version, row.entry_id, row.extracted_item_id !== null]).toEqual(["propose@4", entry.id, true]);
       expect(HABITS).toContain(row.quote);
     }
     expect(await db().selectFrom("tracks").selectAll().execute()).toEqual([]); // nothing is made until you accept it
 
     const [run] = await runsOf(entry, "propose");
     const output = run!.output as { proposed: { kind: string }[]; skipped: unknown[] };
-    expect([run!.status, run!.rule_version, output.proposed.map((row) => row.kind), output.skipped]).toEqual(["succeeded", "propose@3", ["track", "track", "track", "track"], []]);
+    expect([run!.status, run!.rule_version, output.proposed.map((row) => row.kind), output.skipped]).toEqual(["succeeded", "propose@4", ["track", "track", "track", "track"], []]);
   });
 
   test("a clock time said becomes the nudge; the entry's own day is the start; an old entry offers nothing", async () => {

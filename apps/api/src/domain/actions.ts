@@ -368,3 +368,60 @@ export async function settleReminders(about: { task_id?: number; event_id?: numb
   else return;
   await query.execute();
 }
+
+// --- closed by an entry ------------------------------------------------------------
+
+/**
+ * Marks an open task or a planned schedule item done because an entry said so
+ * (the evening match, or a done check you confirmed), pointing at the passage.
+ * Only from open or planned: anything else is left as it is, and false is returned.
+ */
+export async function closeFromJournal(type: "task" | "event", id: number, momentId: number, conn: Db = db(), now = new Date()): Promise<boolean> {
+  const changed =
+    type === "task"
+      ? await conn
+          .updateTable("tasks")
+          .set({ status: "done", done_at: now, done_source: "journal", done_moment_id: momentId, updated_at: now })
+          .where("id", "=", id)
+          .where("status", "=", "open")
+          .returning("id")
+          .execute()
+      : await conn
+          .updateTable("events")
+          .set({ status: "done", done_source: "journal", done_moment_id: momentId, updated_at: now })
+          .where("id", "=", id)
+          .where("status", "=", "planned")
+          .returning("id")
+          .execute();
+  return changed.length > 0;
+}
+
+/**
+ * Takes back what `closeFromJournal` did: open (or planned) again, but only
+ * while it is still done by one of these passages. Once you changed it by hand
+ * it is yours, and false is returned.
+ */
+export async function reopenFromJournal(type: "task" | "event", id: number, momentIds: number[], conn: Db = db(), now = new Date()): Promise<boolean> {
+  if (momentIds.length === 0) return false;
+  const changed =
+    type === "task"
+      ? await conn
+          .updateTable("tasks")
+          .set({ status: "open", done_at: null, done_source: null, done_moment_id: null, updated_at: now })
+          .where("id", "=", id)
+          .where("status", "=", "done")
+          .where("done_source", "=", "journal")
+          .where("done_moment_id", "in", momentIds)
+          .returning("id")
+          .execute()
+      : await conn
+          .updateTable("events")
+          .set({ status: "planned", done_source: null, done_moment_id: null, updated_at: now })
+          .where("id", "=", id)
+          .where("status", "=", "done")
+          .where("done_source", "=", "journal")
+          .where("done_moment_id", "in", momentIds)
+          .returning("id")
+          .execute();
+  return changed.length > 0;
+}

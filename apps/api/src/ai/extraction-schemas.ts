@@ -170,3 +170,32 @@ export const DONE_MATCH_SCHEMA = {
   required: ["matches"],
   additionalProperties: false,
 } as const;
+
+/**
+ * Pass 7 from propose@4: as DONE_MATCH_SCHEMA, with the amount said in a
+ * counted track's unit (or null) and, for an avoid track, whether the day was
+ * kept or slipped ("" otherwise).
+ */
+export const DONE_MATCH_SCHEMA_WITH_TRACKS = {
+  type: "object",
+  properties: {
+    matches: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          done: { type: "integer" },
+          target: text,
+          certainty: { type: "string", enum: ["certain", "probable", "no"] },
+          amount: { type: ["number", "null"] },
+          state: { type: "string", enum: ["kept", "slipped", ""] },
+          reason: text,
+        },
+        required: ["done", "target", "certainty", "amount", "state", "reason"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["matches"],
+  additionalProperties: false,
+} as const;
