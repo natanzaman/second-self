@@ -40,6 +40,8 @@ interface Props {
   plain?: boolean;
   /** One line of a day's plan: the plan has a single button that accepts every line, so this one offers only edit and dismiss. */
   inPlan?: boolean;
+  /** A done check set small, for the pop-up after an entry: the question, the words in one soft line, two small buttons. */
+  compact?: boolean;
 }
 
 /**
@@ -47,7 +49,7 @@ interface Props {
  * things you can do with it. Nothing becomes a task, a schedule item or a
  * reminder until you accept it here.
  */
-export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) {
+export function SuggestionBlock({ suggestion, onChange, plain, inPlan, compact }: Props) {
   const router = useRouter();
   const { colors } = useTheme();
   const [editing, setEditing] = useState(false);
@@ -84,8 +86,9 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
   // A track offer waiting for you is a card of its own, with its controls always open.
   const offer = suggestion.kind === "track" && pending;
 
+  const small = !!compact && confirming;
   const block = (
-    <View testID="suggestion" accessibilityLabel={`${SUGGESTION_NAMES[suggestion.kind]}: ${suggestion.title}`} style={{ gap: 10 }}>
+    <View testID="suggestion" accessibilityLabel={`${SUGGESTION_NAMES[suggestion.kind]}: ${suggestion.title}`} style={{ gap: small ? 6 : 10 }}>
       {!plain && !inPlan && (
         <Row style={{ columnGap: 10, rowGap: 0 }}>
           <T variant="small" weight="bold">
@@ -103,7 +106,7 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
         </Row>
       )}
 
-      {suggestion.quote && <Quote>{suggestion.quote}</Quote>}
+      {suggestion.quote && !small && <Quote>{suggestion.quote}</Quote>}
 
       {offer && <TrackOffer suggestion={suggestion} busy={busy} onAccept={(changes) => void decide("accept", { changes } satisfies AcceptSuggestionRequest)} onDismiss={() => void decide("dismiss")} />}
 
@@ -112,7 +115,7 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
           {confirming && detail !== "" ? (
             // A done check is a question about the words quoted above: the question is the line,
             // since its title only says the quote again.
-            <T variant="lead" weight="medium" testID="suggestion-detail">
+            <T variant={small ? "body" : "lead"} weight="medium" testID="suggestion-detail">
               {detail}
             </T>
           ) : (
@@ -130,6 +133,12 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
         </View>
       )}
 
+      {small && suggestion.quote && (
+        <T variant="small" soft testID="quote">
+          “{suggestion.quote}”
+        </T>
+      )}
+
       {pending && editing && <EditProposal suggestion={suggestion} busy={busy} onCancel={() => setEditing(false)} onAccept={(changes) => void decide("accept", { changes } satisfies AcceptSuggestionRequest)} />}
 
       {pending && !editing && asksSomething && (
@@ -143,8 +152,8 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
 
       {pending && confirming && (
         <Row>
-          <Button label="Yes" accessibilityLabel={`Yes: ${detail}`} disabled={busy} onPress={() => void decide("accept", {})} />
-          <Button quiet label="Not really" accessibilityLabel={`Not really: ${detail}`} disabled={busy} onPress={() => void decide("dismiss")} />
+          <Button label="Yes" accessibilityLabel={`Yes: ${detail}`} disabled={busy} style={small ? { minHeight: 36, paddingHorizontal: 16 } : undefined} onPress={() => void decide("accept", {})} />
+          <Button quiet label="Not really" accessibilityLabel={`Not really: ${detail}`} disabled={busy} style={small ? { minHeight: 36, paddingHorizontal: 14, borderWidth: 0 } : undefined} onPress={() => void decide("dismiss")} />
         </Row>
       )}
 

@@ -7,7 +7,7 @@ import { refreshInboxCount } from "../../lib/inbox";
 import { useTheme } from "../../theme";
 import { Button, LinkText, Row } from "../../ui/controls";
 import { T } from "../../ui/Text";
-import { failureText, Quote, SuggestionBlock } from "../SuggestionBlock";
+import { failureText, SuggestionBlock } from "../SuggestionBlock";
 
 // "From what you just said": when an entry you captured here finishes
 // processing and it ticked a track, closed a task, or left done checks, this
@@ -91,7 +91,7 @@ export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { ent
           onPress={() => undefined}
           style={{ width: "100%", maxWidth: 560, maxHeight: "85%", borderTopLeftRadius: 18, borderTopRightRadius: 18, backgroundColor: colors.paperRaised, padding: 20 }}
         >
-          <ScrollView contentContainerStyle={{ gap: 16 }}>
+          <ScrollView contentContainerStyle={{ gap: 14 }}>
             <View>
               <T variant="lead" weight="semibold">
                 From what you just said
@@ -106,8 +106,7 @@ export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { ent
             </View>
 
             {changes.ticks.map((tick) => (
-              <View key={`${tick.kind}:${tick.id}`} testID="entry-tick" style={{ gap: 6 }}>
-                {tick.quote && <Quote>{tick.quote}</Quote>}
+              <View key={`${tick.kind}:${tick.id}`} testID="entry-tick" style={{ gap: 2 }}>
                 <Row style={{ justifyContent: "space-between" }}>
                   <T weight="medium" style={{ flexShrink: 1 }} color={tick.undone ? colors.inkSoft : colors.ink}>
                     {tickLine(tick)}
@@ -120,13 +119,18 @@ export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { ent
                     <LinkText label="Undo" accessibilityLabel={`Undo: ${tickLine(tick)}`} onPress={() => (busy ? undefined : void undo(tick))} />
                   )}
                 </Row>
+                {tick.quote && (
+                  <T variant="small" soft>
+                    “{tick.quote}”
+                  </T>
+                )}
               </View>
             ))}
 
+            {changes.ticks.length > 0 && changes.checks.length > 0 && <View style={{ height: 1, backgroundColor: colors.line }} />}
+
             {changes.checks.map((check) => (
-              <View key={check.id} style={{ borderTopWidth: 1, borderColor: colors.line, paddingTop: 12 }}>
-                <SuggestionBlock suggestion={check} plain onChange={checkChanged} />
-              </View>
+              <SuggestionBlock key={check.id} suggestion={check} plain compact onChange={checkChanged} />
             ))}
 
             {problem && (
