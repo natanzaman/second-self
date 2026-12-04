@@ -50,7 +50,7 @@ These rules apply to every agent, local or cloud. The source is `kit/core.md` in
 - Do small or single-file work directly. Delegate only multi-step work that gains from a separate context or from running in parallel.
 - Choosing a model:
   - Search agents (Explore, general-purpose) run on Haiku, set explicitly. Use Sonnet when the task needs judgment.
-  - The Plan agent runs on Opus at medium effort when the task is likely M or L, or falls under Important work below; on Sonnet for a likely S task. Haiku has not been tried for planning.
+  - The Plan agent runs on Opus at high effort when the task touches security, data loss or a state machine, or is likely L; at medium effort when it falls under Important work below (wire formats, delivery, data merges) or is likely M. Only a likely S task outside Important work is planned on Sonnet. Haiku has not been tried for planning.
   - Important work (wire formats, delivery and state machines, data merges, security) runs on Opus: medium effort for glue, high for security, data loss and state machines.
   - Simpler, well-specified work and lists of fixes go to Sonnet.
   - Mechanical runs and waits go to Haiku.
