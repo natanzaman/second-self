@@ -52,8 +52,8 @@ shared with other projects can keep this app's keys apart.
 Built with Expo's build service and installed through TestFlight; the steps are
 in [apps/app/README.md](apps/app/README.md). It needs an Expo account, your
 Apple developer account, and the https address of a deployed API. Hosting for
-the API is still an open question in the spec, so there is nothing for a
-TestFlight build to talk to yet.
+the API runs on Render (decision 0007; the address is in apps/app/eas.json).
+A TestFlight build waits on Natan (see docs/OPEN_ITEMS.md).
 
 ## Rules the build holds to
 

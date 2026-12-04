@@ -2,7 +2,8 @@
 
 A project is one long-running conversation on claude.ai/code that starts a
 thread (its own cloud session) for each task. Every thread loads this
-repository's `CLAUDE.md`, so the working rules do not need repeating.
+repository's `CLAUDE.md` (which imports `AGENTS.md`), so the working rules do
+not need repeating.
 
 ## Set it up once
 
@@ -18,13 +19,13 @@ repository's `CLAUDE.md`, so the working rules do not need repeating.
 This project builds Second Self, Natan's private journal app, in the
 repository natanzaman/second-self on the "second-self" cloud environment.
 
-Before any work, read CLAUDE.md, then HANDOFF.md, then the last sections of
-progress-local-setup.md. Follow "How Natan wants the work done" in CLAUDE.md
+Before any work, read CLAUDE.md and AGENTS.md, then docs/STATUS.md and
+docs/OPEN_ITEMS.md. Follow "Rules for this repo" in AGENTS.md and CLAUDE.md
 exactly: Opus implements in its own worktree, a fresh-context Opus review,
-fixes test-first, checks run by you, merge with --no-ff, log the work.
+fixes test-first, checks run by you, merge with --no-ff, log the work in docs/progress.md.
 
 One thread per piece of work. Keep threads small: when a thread's piece is
-merged and logged, it is finished. A thread that can only push to its own
+merged and logged in docs/progress.md, it is finished. A thread that can only push to its own
 branch pushes there and says which branch, so it can be merged.
 
 Do not start phase 3, 4 or 5, calendar sync, hosting or a TestFlight build
@@ -43,5 +44,5 @@ recommended option first.
 - "Start phase 3." (when ready; the spec's phase 3 section is the brief)
 
 The simulator run needs the Mac, so it stays a local Claude Code session in
-`~/second-self`: "Pull main, read docs/handoff-ios-simulator-check.md and
+`~/second-self`: "Pull main, read docs/archive/handoff-ios-simulator-check.md and
 follow it."
