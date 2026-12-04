@@ -2,4 +2,25 @@
 
 The one list of unfinished work. One line each: id, date added, an action an agent can take, and a link to the finding or decision it came from. Delete an item when it is done.
 
-- OI-1 (<YYYY-MM-DD>): <action>. From: <docs/FINDINGS.md F-... or docs/decisions/NNNN-slug.md>
+Sources: `docs/archive/HANDOFF.md` ("Waiting on Natan", "Known gaps") and `docs/archive/progress-local-setup.md` (log entries named below).
+
+## Build work
+- OI-1 (2026-12-03): Tracks piece 4: entries tick tracks (only when certain, with undo). From: docs/decisions/0008-tracks.md, docs/archive/progress-local-setup.md "Tracks, piece 3".
+- OI-9 (2026-11-29): a voice recording killed mid-way on the iPhone may be unreadable (`.m4a` is completed only on stop); `apps/app/src/lib/recorder.native.ts` documents the switch to WAV. A film killed mid-recording is not recoverable. From: docs/archive/HANDOFF.md "Known gaps".
+- OI-10 (2026-11-29): sharing a file into the iPhone app is not built (import covers it). From: docs/archive/HANDOFF.md "Known gaps".
+- OI-11 (2026-11-29): search stems words as English. From: docs/archive/HANDOFF.md "Known gaps".
+- OI-12 (2026-11-29): a file shared into the web app is filed under today, not its own date. From: docs/archive/HANDOFF.md "Known gaps".
+- OI-13 (2026-11-29): an AssemblyAI upload whose submit fails, or whose answer is lost, cannot be deleted by the app; the account's retention time (1 day) removes it. From: docs/archive/HANDOFF.md "Known gaps".
+- OI-14 (2026-11-29): changing an entry's date while it is still processing is untested. From: docs/archive/HANDOFF.md "Known gaps".
+
+## Waiting on Natan
+- OI-3 (2026-11-29) [Natan]: run the iPhone app in the simulator on the Mac, following `docs/archive/handoff-ios-simulator-check.md` (put the result in docs/STATUS.md, not the closed log), then a development build on his iPhone. From: docs/archive/HANDOFF.md "Waiting on Natan" 3.
+- OI-2 (2026-11-29): Gemini billing: the key is on the free tier, where Google may use what is sent. Enable billing on its project before real entries, or set `AI_EMBEDDING=openai:text-embedding-3-small`. From: docs/FINDINGS.md F-2026-11-29-1.
+- OI-4 (2026-11-29): real entries: a few voice entries and a handwritten page of his own, to compare the speech services (`npm run speech:compare`) and test handwriting for real. From: docs/archive/HANDOFF.md "Waiting on Natan" 2.
+- OI-5 (2026-11-29): Deepgram's dashboard: confirm Usage, Logs shows the opt-out as on. From: docs/archive/HANDOFF.md "Waiting on Natan" 4.
+- OI-6 (2026-11-29): TestFlight: the build needs his Expo and Apple accounts; bundle id `com.natanzaman.secondself`; API address set in `apps/app/eas.json`. From: docs/archive/HANDOFF.md "Waiting on Natan" 5.
+- OI-7 (2026-11-29): the word to start phase 3. From: docs/archive/HANDOFF.md "Waiting on Natan" 6.
+- OI-8 (2026-12-03): backups are off until the `BACKUP_*` settings are entered in Render ("Backups" in apps/api/README.md); then a first run against R2. From: docs/archive/HANDOFF.md "What exists".
+- OI-15 (2026-12-03): behaviour choice: over the monthly budget, resolve turns unclear names into owner questions instead of pausing; confirm or change. From: docs/archive/progress-local-setup.md "Review findings 1 and 3 to 6 fixed".
+- OI-16 (2026-12-04) [agent] a `postgres:///name?sslmode=...` URL with a query string skips the socket expansion (config.ts regex); fix or document -> docs/archive/progress-local-setup.md
+- OI-17 (2026-12-03) [Natan] security: check `TRUSTED_PROXY_HOPS=3` against Render's real proxy chain (review: https://claude.ai/artifact/MyLkNi9cuT9UgWyP5ixTL1) -> docs/archive/HANDOFF.md "Not verified"
