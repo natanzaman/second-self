@@ -109,13 +109,23 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
 
       {!editing && !offer && (
         <View>
-          <T variant="lead" weight="medium" testID="suggestion-title">
-            {title}
-          </T>
-          {detail !== "" && (
-            <T variant="small" soft testID="suggestion-detail" style={{ marginTop: 2 }}>
+          {confirming && detail !== "" ? (
+            // A done check is a question about the words quoted above: the question is the line,
+            // since its title only says the quote again.
+            <T variant="lead" weight="medium" testID="suggestion-detail">
               {detail}
             </T>
+          ) : (
+            <>
+              <T variant="lead" weight="medium" testID="suggestion-title">
+                {title}
+              </T>
+              {detail !== "" && (
+                <T variant="small" soft testID="suggestion-detail" style={{ marginTop: 2 }}>
+                  {detail}
+                </T>
+              )}
+            </>
           )}
         </View>
       )}

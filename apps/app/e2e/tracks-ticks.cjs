@@ -136,6 +136,7 @@ function seed(entryId, today, ids) {
     /From what you just said/.test(text) && /Marked Gym today/.test(text) && /went to the gym/.test(text) && /Mark a slip on Coffee after 2 for today\?/.test(text) && /Close the task “Email the landlord”\?/.test(text) && /Mark Run for yesterday\?/.test(text),
     text.replace(/\n/g, " | "),
   );
+  await page.waitForTimeout(600); // let the sheet finish fading in
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "tracks-08-entry-changes.png"), fullPage: false });
 
   await sheet.locator('[aria-label="Undo: Marked Gym today"]').click();
@@ -150,6 +151,7 @@ function seed(entryId, today, ids) {
 
   await sheet.locator('[aria-label="Not really: Close the task “Email the landlord”?"]').click();
   await sheet.locator('[data-testid="suggestion-outcome"]').filter({ hasText: /^Dismissed$/ }).waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "tracks-09-entry-changes-answered.png"), fullPage: false });
   const tasks = (await apiCall("GET", "/api/tasks")).tasks;
   check("Not really changes nothing", tasks.find((row) => row.id === task.id).status === "open");
 
@@ -161,6 +163,7 @@ function seed(entryId, today, ids) {
   await page.goto(`${BASE}/inbox`);
   const waiting = tid("suggestion").filter({ hasText: "Mark Run for yesterday?" });
   await waiting.waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "tracks-10-inbox-done-check.png"), fullPage: false });
   await waiting.locator('[aria-label="Yes: Mark Run for yesterday?"]').click();
   await waiting.locator('[data-testid="suggestion-outcome"]').waitFor();
 
@@ -181,6 +184,7 @@ function seed(entryId, today, ids) {
   }
   const from = tid("day-from-journal");
   await from.waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "tracks-11-day-from-journal.png"), fullPage: false });
   check("the day shows the passage that marked it", /From your journal/.test(await from.innerText()) && /Went to the gym/.test(await from.innerText()), (await from.innerText()).replace(/\n/g, " | "));
   await from.locator('[aria-label="Undo the mark your journal made"]').click();
   await from.waitFor({ state: "detached" });
