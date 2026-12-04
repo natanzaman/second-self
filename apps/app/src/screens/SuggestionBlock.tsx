@@ -151,9 +151,10 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan, compact }
       )}
 
       {pending && confirming && (
-        <Row>
-          <Button label="Yes" accessibilityLabel={`Yes: ${detail}`} disabled={busy} style={small ? { minHeight: 36, paddingHorizontal: 16 } : undefined} onPress={() => void decide("accept", {})} />
+        // The one to say yes to is on the right, under the thumb.
+        <Row style={{ justifyContent: "flex-end" }}>
           <Button quiet label="Not really" accessibilityLabel={`Not really: ${detail}`} disabled={busy} style={small ? { minHeight: 36, paddingHorizontal: 14, borderWidth: 0 } : undefined} onPress={() => void decide("dismiss")} />
+          <Button label="Yes" accessibilityLabel={`Yes: ${detail}`} disabled={busy} style={small ? { minHeight: 36, paddingHorizontal: 16 } : undefined} onPress={() => void decide("accept", {})} />
         </Row>
       )}
 
