@@ -1,5 +1,7 @@
 # Second Self
 
+@docs/agents/core.md
+
 A private journal for one owner (Natan). Entries go in as text, voice, a photo
 of a handwritten page, or video. A background pipeline turns them into text,
 splits them into moments, reads out people, plans and things done, and proposes
@@ -138,10 +140,3 @@ its cost is not recorded).
 - Changing `SECRET_KEY_BASE` locks the owner out of the second factor.
 - Nothing native has run on a device or simulator yet;
   `docs/handoff-ios-simulator-check.md` is the brief for that.
-
-## Plan before code
-Copied from Natan's global rules (`~/.claude/CLAUDE.md`, "Plan before code"), because cloud sessions do not read that file. Change both together.
-- Before the first code edit of any task bigger than a one-line or one-spot fix (more than one file, more than about 30 changed lines, a bug whose cause is not yet known, or anything touching data, security, a migration or a state machine), write a short plan, then code: the goal and how done is checked, the files to change, the approach (and the option rejected, if any), the main risk, and the check that will prove it works.
-- The plan opens with a marker line, `Plan (S|M|L):` (S = one area, under about 100 changed lines; M = several files or one subsystem; L = a feature, a phase or a cross-cutting change), in the message before the first edit. Unattended and cloud sessions write it and carry on without waiting, and copy it into the PR description or progress log.
-- If the plan proves wrong mid-task, write one `Plan change:` line (what was wrong, the new approach) before continuing.
-- Why: in a cross-project report (2026-12-03), sessions with a plan written before coding averaged 0.61 unresolved errors per session, against 0.78 without; task complexity was not controlled. The markers let the next report compare plan vs no plan on tasks of the same size (Natan, 2026-12-03).
