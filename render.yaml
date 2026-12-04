@@ -15,9 +15,9 @@ services:
     # 0.5 CPU, 512 MB: what Render used to call Starter.
     plan: 0.5c-512mb
     healthCheckPath: /up
-    # Deploy only by hand (Manual Deploy in the dashboard): with a disk every
-    # deploy is a short outage, so a merge to main must not start one.
-    autoDeployTrigger: "off"
+    # Deploy every push to main once its GitHub checks pass (Natan chose this on
+    # 2026-12-04). With a disk every deploy is a short outage of a minute or so.
+    autoDeployTrigger: "checksPass"
     # Migrations run once per deploy, before the new version starts, on separate
     # compute that cannot see the disk (it does not need to). A failed migration
     # stops the deploy and leaves the running version alone.

@@ -744,10 +744,10 @@ the dashboard, put the saved copy back.
 the account. It matters only until the account exists (setup is closed after
 that), so a regenerated one does no harm.
 
-**Deploys are by hand.** `autoDeployTrigger: off`: a push or merge to main
-deploys nothing, because every deploy is a short outage (see below). To deploy,
-open the service in the dashboard and choose Manual Deploy > Deploy latest
-commit. A change to `render.yaml` itself is applied from the Blueprint's page
+**Deploys follow main.** `autoDeployTrigger: checksPass`: a push or merge to
+main deploys once its GitHub checks (`.github/workflows/checks.yml`) pass. Every
+deploy is a short outage (see below). Manual Deploy > Deploy latest commit in
+the dashboard still works. A change to `render.yaml` itself is applied from the Blueprint's page
 (Manual Sync).
 
 **Each deploy** builds the image (the web app and the API are both built inside

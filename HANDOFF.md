@@ -24,7 +24,7 @@ Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
   topic map and trends), phase 4 (the assistant), phase 5 (the second self),
   calendar sync, hosting, a TestFlight build.
 - **Deployed on Render** (2026-12-01) at https://second-self-g6wk.onrender.com:
-  one Docker web service, Render Postgres 17, a 10 GB disk; manual deploys
+  one Docker web service, Render Postgres 17, a 10 GB disk; deploys follow main once its checks pass (since 2026-12-04)
   (see "Production on Render" in apps/api/README.md). Natan's existing journal is
   still the `second_self_development` database on his Mac.
 - **Review fixes waiting on Natan** (2026-12-03, branch
