@@ -105,7 +105,7 @@ const shift = (day, n) => { const d = new Date(day + "T12:00:00Z"); d.setUTCDate
 
   // 5. a task
   r = await enter("I sent the landlord the email about the heating.");
-  const after = (await call("/api/tasks")).data.tasks.find((t) => t.id === task.id);
+  const after = [...(await call("/api/tasks")).data.tasks, ...(await call("/api/tasks?status=done")).data.tasks].find((t) => t.id === task.id);
   expect("5: the task is closed from the journal, or asked", after?.status === "done" || r.checks.some((c) => c.proposal?.target === "task"), `${after?.status} ${after?.done_source}`);
   info("5", line(r));
 
