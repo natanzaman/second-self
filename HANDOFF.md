@@ -118,3 +118,21 @@ Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
 - An AssemblyAI upload whose submit fails, or whose answer is lost, cannot be
   deleted by the app; the account's retention time (1 day) removes it.
 - Changing an entry's date while it is still processing is untested.
+
+## Check closure (2026-12-03)
+
+| Check (file:line) | State | Evidence or reason |
+|---|---|---|
+| HANDOFF.md:65 anything native (simulator or device: locked-phone recording, camera, Keychain, notifications, VoiceOver) | WAIVED (Natan 2026-12-03, not validated in real life) | No simulator or device run; docs/handoff-ios-simulator-check.md brief not run |
+| HANDOFF.md:68 real input (real voice English/Hebrew, long or noisy recording, real handwriting, phone-camera photo) | WAIVED (Natan 2026-12-03, not validated in real life) | Only synthetic clip and generated print tested |
+| HANDOFF.md:71 speech through the whole app on AssemblyAI or Deepgram (Deepgram 90-minute file, AssemblyAI delete while processing) | WAIVED (Natan 2026-12-03, not validated in real life) | Only compare command called the vendors |
+| HANDOFF.md:74 push delivery to a browser or iPhone | WAIVED (Natan 2026-12-03, not validated in real life) | Only stand-ins tested |
+| HANDOFF.md:75 S3 storage driver against a real bucket (and backups note HANDOFF.md:40-44: R2, Render Postgres, real image) | WAIVED (Natan 2026-12-03, not validated in real life) | No real bucket, R2 or image run |
+| HANDOFF.md:76 cloud environment setup script on a fresh container | WAIVED (Natan 2026-12-03, not validated in real life) | Fresh-container setup run not performed |
+| HANDOFF.md:77 2026-12-03 review fixes (CI on GitHub, TRUSTED_PROXY_HOPS=3 on Render, pg-boss heartbeats, outbox on device, export under cancelled download, settings screens) | WAIVED (Natan 2026-12-03, not validated in real life) | None of these run live |
+| HANDOFF.md:83-92 Waiting on Natan 1 Gemini billing | WAIVED (Natan 2026-12-03, not validated in real life) | Billing change not confirmed; decision for Natan |
+| HANDOFF.md:83-92 Waiting on Natan 2 real entries | WAIVED (Natan 2026-12-03, not validated in real life) | Real voice and handwriting entries not run |
+| HANDOFF.md:83-92 Waiting on Natan 3 simulator run, dev build on iPhone | WAIVED (Natan 2026-12-03, not validated in real life) | Simulator and iPhone runs not done |
+| HANDOFF.md:83-92 Waiting on Natan 4 Deepgram dashboard opt-out | WAIVED (Natan 2026-12-03, not validated in real life) | Dashboard Usage, Logs not checked |
+| HANDOFF.md:83-92 Waiting on Natan 5 TestFlight | WAIVED (Natan 2026-12-03, not validated in real life) | Build and Apple account step not done |
+| HANDOFF.md:83-92 Waiting on Natan 6 word to start phase 3 | NOT A CHECK: decision tracked in HANDOFF.md:83-92 | Natan's go-ahead, not a test |

@@ -499,3 +499,39 @@ stop. All checks passed: each became the right track offer with the right shape 
 bank one a task due the next day, no offer). Cost recorded: $0.193. Stop-doing offers are
 titled by the habit ("Scrolling on my phone after midnight"), which the card shows as
 "Stop doing: ...", as designed.
+
+## Check closure (2026-12-03)
+
+Older "Not verified" lines in this log, grouped by line. Items later run are PASS with the later record; the rest are WAIVED.
+
+| Check (file:line) | State | Evidence or reason |
+|---|---|---|
+| progress-local-setup.md:27 any pipeline pass with real models | PASS | progress-local-setup.md:212-216 (first live Claude calls, 2026-11-29) and HANDOFF.md Verified "Live models" |
+| progress-local-setup.md:27 Node 22 (ran on 25.2.1); anything on the iPhone | WAIVED (Natan 2026-12-03, not validated in real life) | Node 22 and iPhone runs not done |
+| progress-local-setup.md:27 API keys present in shell (hook blocks the check) | NOT A CHECK: decision tracked in progress-local-setup.md:27 | Hook blocks the check by design; keys later worked, see :212 |
+| progress-local-setup.md:76 Gemini key tier; Gemini cut-offs on real text; timeout mid-body; pipeline:rerun live | WAIVED (Natan 2026-12-03, not validated in real life) | Key tier unconfirmed (HANDOFF.md Waiting on Natan 1); others not run |
+| progress-local-setup.md:111 anything on a real phone; push delivery to real browser or iPhone | WAIVED (Natan 2026-12-03, not validated in real life) | No device run, push only against stand-ins |
+| progress-local-setup.md:111 Claude adapter on the new passes | PASS | progress-local-setup.md:212-216 and HANDOFF.md Verified (Claude Opus 5.5 phase 2 journey) |
+| progress-local-setup.md:148 Claude, no live call ever | PASS | progress-local-setup.md:212-216 (first live Claude calls, 2026-11-29) |
+| progress-local-setup.md:148 Gemini key tier | WAIVED (Natan 2026-12-03, not validated in real life) | Key tier unconfirmed |
+| progress-local-setup.md:148 real phone: Remember form, Core memories, steppers, VoiceOver | WAIVED (Natan 2026-12-03, not validated in real life) | No device run |
+| progress-local-setup.md:189 Claude still | PASS | progress-local-setup.md:212-216 |
+| progress-local-setup.md:189 anything native | WAIVED (Natan 2026-12-03, not validated in real life) | No simulator or device run |
+| progress-local-setup.md:189 AssemblyAI and Deepgram against real services | PASS | progress-local-setup.md:228-236 (first live speech calls, 2026-11-29) and HANDOFF.md Verified |
+| progress-local-setup.md:202 any live call, waiting on workspace id | PASS | progress-local-setup.md:212 (workspace id given, key worked) |
+| progress-local-setup.md:209 live call to either speech vendor | PASS | progress-local-setup.md:228-236 |
+| progress-local-setup.md:209 AssemblyAI delete during processing, Deepgram opt-out price, Deepgram 90-minute file, pg-boss overrun | WAIVED (Natan 2026-12-03, not validated in real life) | Vendor edge cases not run |
+| progress-local-setup.md:216 summaries, evening entry marking plans done, handwriting on Claude | PASS | progress-local-setup.md:218-225 (journey rerun, handwriting read) and HANDOFF.md Verified |
+| progress-local-setup.md:225 real handwriting, phone photo, speech on Claude settings | WAIVED (Natan 2026-12-03, not validated in real life) | Only generated handwriting tested |
+| progress-local-setup.md:236 real speech, Hebrew, noisy or long audio, Deepgram dashboard, voice entry on AssemblyAI | WAIVED (Natan 2026-12-03, not validated in real life) | Only synthetic clip run |
+| progress-local-setup.md:250 real model follows extract@2 wording | PASS | progress-local-setup.md:252-262 (Mac live check, all checks passed, 2026-11-29) |
+| progress-local-setup.md:262 other models, repeat runs, handwritten page with these dates | WAIVED (Natan 2026-12-03, not validated in real life) | Single run only |
+| progress-local-setup.md:291 live call with new names; Natan's Mac shell | WAIVED (Natan 2026-12-03, not validated in real life) | Not run |
+| progress-local-setup.md:302,311,319,325 Render items (ffmpeg apt install, Blueprint, 512 MB memory, dashboard menu names, request from outside, entry through pipeline on Render) | WAIVED (Natan 2026-12-03, not validated in real life) | Nothing run on Render or in the real image |
+| progress-local-setup.md:358 native: fonts, glow, status bar, paper lines, 48px scroll | WAIVED (Natan 2026-12-03, not validated in real life) | No simulator or device run |
+| progress-local-setup.md:373 bypass on Render from outside | WAIVED (Natan 2026-12-03, not validated in real life) | Not run from outside |
+| progress-local-setup.md:383 CI on GitHub, TRUSTED_PROXY_HOPS=3, heartbeats, outbox files, export snapshot, settings screens | WAIVED (Natan 2026-12-03, not validated in real life) | Same as HANDOFF.md:77, none run |
+| progress-local-setup.md:415 tracks: app screens, nudges sent | WAIVED (Natan 2026-12-03, not validated in real life) | Not built or not run |
+| progress-local-setup.md:426,432,437 backups: Docker build, real R2, pg_dump on Render Postgres 17, Mac restore, sslrootcert | WAIVED (Natan 2026-12-03, not validated in real life) | No real R2, image or Render run |
+| progress-local-setup.md:464 nudge tap and local nudges on iPhone, push to real device | WAIVED (Natan 2026-12-03, not validated in real life) | No device run |
+| progress-local-setup.md:488 real model on extract@3 / propose@3; phase2-journey.cjs | WAIVED (Natan 2026-12-03, not validated in real life) | Only stand-ins run |
