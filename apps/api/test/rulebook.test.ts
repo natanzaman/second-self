@@ -22,7 +22,7 @@ describe("rulebooks", () => {
     expect((await fetchRulebook("connect", 1)).active).toBe(false);
     // Dates moved extract and propose to a second version, and track offers to a third; the earlier ones stay on record.
     expect(rulebookLabel(await currentRulebook("extract"))).toBe("extract@3");
-    expect(rulebookLabel(await currentRulebook("propose"))).toBe("propose@3");
+    expect(rulebookLabel(await currentRulebook("propose"))).toBe("propose@4");
     for (const version of [1, 2]) {
       expect((await fetchRulebook("extract", version)).active).toBe(false);
       expect((await fetchRulebook("propose", version)).active).toBe(false);

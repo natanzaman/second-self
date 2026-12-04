@@ -17,6 +17,7 @@ import { FilmPanel } from "./capture/FilmPanel";
 import { PagePanel } from "./capture/PagePanel";
 import { TalkPanel } from "./capture/TalkPanel";
 import { WritePanel } from "./capture/WritePanel";
+import { EntryChangesSheet, useEntryChanges } from "./tracks/EntryChanges";
 
 type Way = "talk" | "write" | "page" | "film";
 
@@ -43,6 +44,8 @@ export function Capture() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState<Entry[]>([]);
+  // When an entry made here finishes processing and it ticked or closed something, or asks, it says so.
+  const watched = useEntryChanges(saved.map((entry) => entry.id));
   const outbox = useOutbox().filter((item) => item.state !== "recording" && !item.entryId);
 
   useEffect(() => onEntrySaved((entry, item) => void (!item.entryId && setSaved((list) => [entry, ...list].slice(0, 5)))), []);
@@ -158,6 +161,7 @@ export function Capture() {
           ))}
         </View>
       )}
+      {watched.shown && <EntryChangesSheet key={watched.shown.entryId} entryId={watched.shown.entryId} changes={watched.shown.changes} onChange={watched.setChanges} onClose={watched.dismiss} />}
     </Screen>
   );
 }

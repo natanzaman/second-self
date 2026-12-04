@@ -556,7 +556,7 @@ describe("propose: from what you said you intend to the inbox", () => {
       ["task", "Fix the bike", { title: "Fix the bike", due_on: null, notes: null }],
     ]);
     for (const row of made) {
-      expect([row.status, row.rule_version, row.entry_id, row.edited, row.decision]).toEqual(["pending", "propose@3", entry.id, false, null]);
+      expect([row.status, row.rule_version, row.entry_id, row.edited, row.decision]).toEqual(["pending", "propose@4", entry.id, false, null]);
       expect(plan).toContain(row.quote); // the words that triggered it
       expect(row.extracted_item_id).not.toBeNull();
     }
@@ -620,10 +620,10 @@ describe("propose: from what you said you intend to the inbox", () => {
       { on: written },
     );
     expect((await suggestions("pending")).map((row) => [row.kind, row.title, row.proposal, row.rule_version])).toEqual([
-      ["task", "Call the landlord about the heating", { title: "Call the landlord about the heating", due_on: addDays(written, 1), notes: "In the morning" }, "propose@3"],
-      ["task", "Ring the plumber", { title: "Ring the plumber", due_on: addDays(written, 1), notes: "In the afternoon" }, "propose@3"],
+      ["task", "Call the landlord about the heating", { title: "Call the landlord about the heating", due_on: addDays(written, 1), notes: "In the morning" }, "propose@4"],
+      ["task", "Ring the plumber", { title: "Ring the plumber", due_on: addDays(written, 1), notes: "In the afternoon" }, "propose@4"],
     ]);
-    expect((await runsOf(entry, "propose"))[0]!.rule_version).toBe("propose@3");
+    expect((await runsOf(entry, "propose"))[0]!.rule_version).toBe("propose@4");
   });
 
   test("something to be done before an event is a task due before it, never planned on the event's day", async () => {
@@ -1002,7 +1002,7 @@ describe("what the pipeline writes is what the inbox, the day and the people scr
     const inbox = (await api.get("/api/suggestions")).json;
     expect(inbox.pending_count).toBe(3);
     const byKind = Object.fromEntries(inbox.suggestions.map((suggestion: { kind: string }) => [suggestion.kind, suggestion]));
-    expect(byKind.task).toMatchObject({ title: "Email the landlord", quote: "I should email the landlord", entry_id: entry.id, rule_version: "propose@3" });
+    expect(byKind.task).toMatchObject({ title: "Email the landlord", quote: "I should email the landlord", entry_id: entry.id, rule_version: "propose@4" });
     expect(byKind.question).toMatchObject({ title: "Is Dana the same person as Dana Levi?", rule_version: "resolve@1" });
 
     // The plan you said this morning waits on the day, to confirm in one tap.

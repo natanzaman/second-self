@@ -56,6 +56,8 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
 
   const pending = suggestion.status === "pending";
   const asksSomething = suggestion.kind === "question" || suggestion.kind === "check_in";
+  // A done check: an entry seemed to say this was done. Yes applies it; "Not really" changes nothing.
+  const confirming = suggestion.kind === "done_check";
   // A reminder needs a time and a schedule item needs a day before it can be accepted as it stands.
   const passed = suggestion.kind === "reminder" && !!suggestion.proposal.remind_at && Date.parse(suggestion.proposal.remind_at) <= Date.now();
   const incomplete = (suggestion.kind === "reminder" && (!suggestion.proposal.remind_at || passed)) || (suggestion.kind === "schedule_block" && !suggestion.proposal.date);
@@ -129,14 +131,21 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan }: Props) 
         </Row>
       )}
 
-      {pending && !editing && !asksSomething && inPlan && !offer && (
+      {pending && confirming && (
+        <Row>
+          <Button label="Yes" accessibilityLabel={`Yes: ${detail}`} disabled={busy} onPress={() => void decide("accept", {})} />
+          <Button quiet label="Not really" accessibilityLabel={`Not really: ${detail}`} disabled={busy} onPress={() => void decide("dismiss")} />
+        </Row>
+      )}
+
+      {pending && !editing && !asksSomething && !confirming && inPlan && !offer && (
         <Row>
           <LinkText variant="small" label="Edit" accessibilityLabel={`Edit: ${suggestion.title}`} onPress={() => setEditing(true)} />
           <LinkText variant="small" label="Dismiss" accessibilityLabel={`Dismiss: ${suggestion.title}`} onPress={() => void decide("dismiss")} />
         </Row>
       )}
 
-      {pending && !editing && !asksSomething && !inPlan && !offer && (
+      {pending && !editing && !asksSomething && !confirming && !inPlan && !offer && (
         <Row>
           {incomplete ? (
             <Button label={suggestion.kind === "reminder" ? (passed ? "Pick a new time" : "Pick a time") : "Pick a day"} disabled={busy} onPress={() => setEditing(true)} />

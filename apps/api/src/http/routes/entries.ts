@@ -1,4 +1,4 @@
-import { PASSES, correctTranscriptRequest, createEntryRequest, inputRequest, updateEntryRequest, type EntryList, type EntryResponse, type MediaLink, type PassName, type RunList, type TranscriptList } from "@second-self/shared";
+import { PASSES, correctTranscriptRequest, createEntryRequest, inputRequest, undoEntryChangeRequest, updateEntryRequest, type EntryChanges, type EntryList, type EntryResponse, type MediaLink, type PassName, type RunList, type TranscriptList } from "@second-self/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodType } from "zod";
 import { tokenExpiry } from "../../crypto";
@@ -8,6 +8,7 @@ import { addInput, createEntry, findAsset, findEntry, setArchived, setStatus, ti
 import { findFile } from "../../domain/files";
 import { entryDetail, entrySummaries, pipelineRun, transcript } from "../../domain/present";
 import { fetchRulebook } from "../../domain/rulebooks";
+import { entryChanges, undoEntryChange } from "../../domain/suggestions";
 import { confirmUncertain, correctTranscript, currentTranscript } from "../../domain/transcripts";
 import { HttpError, invalid, missing, notFound } from "../../errors";
 import { enqueueProcessing } from "../../pipeline";
@@ -101,6 +102,14 @@ export function entryRoutes(app: FastifyInstance): void {
     const runs = await db().selectFrom("pipeline_runs").selectAll().where("entry_id", "=", entry.id).orderBy("created_at", "desc").orderBy("id", "desc").execute();
     return { runs: runs.map(pipelineRun) };
   });
+
+  // What processing the entry ticked or closed by itself, and the done checks it left to confirm.
+  app.get<WithId>("/api/entries/:id/changes", async (request): Promise<EntryChanges> => entryChanges(Number(request.params.id)));
+
+  // Takes back one of those ticks (409 once it has been changed by hand).
+  app.post<WithId>("/api/entries/:id/changes/undo", async (request): Promise<EntryChanges> =>
+    undoEntryChange(Number(request.params.id), parse(undoEntryChangeRequest, request.body)),
+  );
 
   // Any session can take extra notes afterwards for context.
   app.post<WithId>("/api/entries/:id/inputs", async (request, reply) => {

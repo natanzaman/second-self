@@ -1,0 +1,141 @@
+import type { EntryChanges as Changes, EntryResponse, EntryTick, Suggestion, UndoEntryChangeRequest } from "@second-self/shared";
+import { useEffect, useRef, useState } from "react";
+import { Modal, Pressable, ScrollView, View } from "react-native";
+import { api } from "../../lib/api";
+import { tickLine, worthShowing } from "../../lib/entryChanges";
+import { refreshInboxCount } from "../../lib/inbox";
+import { useTheme } from "../../theme";
+import { Button, LinkText, Row } from "../../ui/controls";
+import { T } from "../../ui/Text";
+import { failureText, Quote, SuggestionBlock } from "../SuggestionBlock";
+
+// "From what you just said": when an entry you captured here finishes
+// processing and it ticked a track, closed a task, or left done checks, this
+// sheet shows them: each tick with Undo, each check with Yes / Not really.
+// Missed, nothing is lost: checks wait in the inbox, ticks stay on the track
+// day or the task with their passage and an undo.
+
+const POLL_MS = 3000;
+const GIVE_UP_MS = 10 * 60_000;
+
+/**
+ * Watches entries captured in this session until they are processed, and
+ * gives back the first one whose processing changed something, with what it
+ * changed. `dismiss` closes it and moves to the next.
+ */
+export function useEntryChanges(entryIds: number[]): { shown: { entryId: number; changes: Changes } | null; setChanges(next: Changes): void; dismiss(): void } {
+  const [queue, setQueue] = useState<{ entryId: number; changes: Changes }[]>([]);
+  const watched = useRef(new Set<number>());
+
+  useEffect(() => {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    for (const entryId of entryIds) {
+      if (watched.current.has(entryId)) continue;
+      watched.current.add(entryId);
+      const started = Date.now();
+      const poll = async () => {
+        try {
+          const { entry } = await api<EntryResponse>(`/api/entries/${entryId}`);
+          if (entry.status === "ready" || entry.status === "failed") {
+            const changes = await api<Changes>(`/api/entries/${entryId}/changes`);
+            if (worthShowing(changes)) setQueue((current) => [...current, { entryId, changes }]);
+            return;
+          }
+        } catch {
+          // Offline or signed out: try again on the next round.
+        }
+        if (Date.now() - started < GIVE_UP_MS) timers.push(setTimeout(() => void poll(), POLL_MS));
+      };
+      timers.push(setTimeout(() => void poll(), POLL_MS));
+    }
+    return () => timers.forEach(clearTimeout);
+    // Each id is watched once; a re-render with the same ids starts nothing new.
+  }, [entryIds.join(",")]);
+
+  return {
+    shown: queue[0] ?? null,
+    setChanges: (next) => setQueue((current) => (current.length ? [{ ...current[0]!, changes: next }, ...current.slice(1)] : current)),
+    dismiss: () => setQueue((current) => current.slice(1)),
+  };
+}
+
+export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { entryId: number; changes: Changes; onChange(next: Changes): void; onClose(): void }) {
+  const { colors } = useTheme();
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function undo(tick: EntryTick) {
+    setBusy(true);
+    setProblem(null);
+    try {
+      onChange(await api<Changes>(`/api/entries/${entryId}/changes/undo`, { method: "POST", body: { kind: tick.kind, id: tick.id } satisfies UndoEntryChangeRequest }));
+    } catch (error) {
+      setProblem(failureText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function checkChanged(next: Suggestion) {
+    onChange({ ...changes, checks: changes.checks.map((check) => (check.id === next.id ? next : check)) });
+    void refreshInboxCount();
+  }
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable accessibilityLabel="Close" onPress={onClose} style={{ flex: 1, justifyContent: "flex-end", alignItems: "center", backgroundColor: "rgba(0,0,0,0.35)" }}>
+        <Pressable
+          testID="entry-changes"
+          accessibilityRole="none"
+          accessibilityLabel="From what you just said"
+          onPress={() => undefined}
+          style={{ width: "100%", maxWidth: 560, maxHeight: "85%", borderTopLeftRadius: 18, borderTopRightRadius: 18, backgroundColor: colors.paperRaised, padding: 20 }}
+        >
+          <ScrollView contentContainerStyle={{ gap: 16 }}>
+            <View>
+              <T variant="lead" weight="semibold">
+                From what you just said
+              </T>
+              <T variant="small" soft style={{ marginTop: 2 }}>
+                {changes.ticks.length > 0 ? "Marked for you. Undo anything that isn't right." : "Did these happen?"}
+              </T>
+            </View>
+
+            {changes.ticks.map((tick) => (
+              <View key={`${tick.kind}:${tick.id}`} testID="entry-tick" style={{ gap: 6 }}>
+                {tick.quote && <Quote>{tick.quote}</Quote>}
+                <Row style={{ justifyContent: "space-between" }}>
+                  <T weight="medium" style={{ flexShrink: 1 }} color={tick.undone ? colors.inkSoft : colors.ink}>
+                    {tickLine(tick)}
+                  </T>
+                  {tick.undone ? (
+                    <T variant="small" soft testID="entry-tick-undone">
+                      Undone
+                    </T>
+                  ) : (
+                    <LinkText label="Undo" accessibilityLabel={`Undo: ${tickLine(tick)}`} onPress={() => (busy ? undefined : void undo(tick))} />
+                  )}
+                </Row>
+              </View>
+            ))}
+
+            {changes.checks.map((check) => (
+              <View key={check.id} style={{ borderTopWidth: 1, borderColor: colors.line, paddingTop: 12 }}>
+                <SuggestionBlock suggestion={check} plain onChange={checkChanged} />
+              </View>
+            ))}
+
+            {problem && (
+              <T variant="small" weight="semibold" color={colors.alert} accessibilityRole="alert">
+                {problem}
+              </T>
+            )}
+            <Row style={{ justifyContent: "flex-end" }}>
+              <Button quiet label="Done" onPress={onClose} />
+            </Row>
+          </ScrollView>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}

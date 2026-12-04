@@ -110,7 +110,7 @@ export type MergeEntityRequest = z.input<typeof mergeEntityRequest>;
 
 // --- suggestions: the inbox ---------------------------------------------------
 
-export const SUGGESTION_KINDS = ["task", "goal", "reminder", "schedule_block", "check_in", "question", "track"] as const;
+export const SUGGESTION_KINDS = ["task", "goal", "reminder", "schedule_block", "check_in", "question", "track", "done_check"] as const;
 export type SuggestionKind = (typeof SUGGESTION_KINDS)[number];
 
 export const SUGGESTION_STATUSES = ["pending", "accepted", "dismissed", "withdrawn"] as const;
@@ -121,6 +121,10 @@ export const PARTS_OF_DAY = ["morning", "afternoon", "evening"] as const;
 /** The shapes a track offer can propose. A goal comes from a wish that keeps coming back, as a goal suggestion. */
 export const TRACK_OFFER_KINDS = ["daily", "weekly", "avoid"] as const;
 export type TrackOfferKind = (typeof TRACK_OFFER_KINDS)[number];
+
+/** What a done check is about: a track's day, an open task, or a planned schedule item. */
+export const DONE_CHECK_TARGETS = ["track", "task", "event"] as const;
+export type DoneCheckTarget = (typeof DONE_CHECK_TARGETS)[number];
 export type PartOfDay = (typeof PARTS_OF_DAY)[number];
 
 /**
@@ -139,6 +143,12 @@ export type PartOfDay = (typeof PARTS_OF_DAY)[number];
  *                     "done"  it happened: the reminder is closed and its task or schedule item marked done
  *                     "keep"  still on: the reminder is set again for the same time tomorrow
  *                     "drop"  let it go: the reminder is cancelled, its task dropped or schedule item skipped
+ *   done_check      target ("track" | "task" | "event"), target_id, target_title, day (a track's day),
+ *                   state? ("kept" | "slipped", an avoid track), amount? (a counted track): an entry
+ *                   seems to say this was done (or, for an avoid track, kept or slipped) on that
+ *                   day, but not for certain. Accepting applies it as a certain match would
+ *                   (refused, 409, when you have since marked that day or closed it yourself);
+ *                   dismissing changes nothing; undoing (reopen) takes back what accepting did.
  *   question        title, options (whether a name is someone already known):
  *                     "merge:<entity id>"  the same as that entity: the two are merged
  *                     "separate"           someone or something new
@@ -163,6 +173,13 @@ export const suggestionProposal = z.object({
   nudge_time: clockTime.nullable().optional(),
   group_id: z.number().int().positive().nullable().optional(),
   started_on: isoDate.optional(),
+  // A done check: what an entry seems to say was done, to confirm.
+  target: z.enum(DONE_CHECK_TARGETS).optional(),
+  target_id: z.number().int().positive().optional(),
+  target_title: z.string().optional(),
+  day: isoDate.nullable().optional(),
+  state: z.enum(["kept", "slipped"]).nullable().optional(),
+  amount: z.number().min(0).max(1_000_000).nullable().optional(),
 });
 export type SuggestionProposal = z.infer<typeof suggestionProposal>;
 
@@ -416,3 +433,45 @@ export interface PushSettings {
   /** True when the server can send to iPhones (APNs credentials present). */
   ios: boolean;
 }
+
+// --- what an entry changed ------------------------------------------------------
+
+/**
+ * Something an entry marked by itself, because it said so for certain: a
+ * track's day ticked (track_day, id is the day's row), or an open task or a
+ * planned schedule item closed. `undone` once it no longer stands as the entry
+ * left it (undone, or changed by hand since).
+ */
+export interface EntryTick {
+  kind: "track_day" | "task" | "event";
+  id: number;
+  track_id: number | null;
+  day: ISODate | null;
+  /** The track's, task's or schedule item's title. */
+  title: string;
+  /** kept or slipped, for a track's day. */
+  state: "kept" | "slipped" | null;
+  amount: number | null;
+  /** The entry's words that said so. */
+  quote: string | null;
+  undone: boolean;
+}
+
+/**
+ * GET /api/entries/:id/changes -> EntryChanges. What processing the entry
+ * ticked or closed by itself, and the done checks it left in the inbox
+ * (pending ones) to confirm or dismiss with the suggestion routes.
+ */
+export interface EntryChanges {
+  ticks: EntryTick[];
+  checks: Suggestion[];
+}
+
+/**
+ * POST /api/entries/:id/changes/undo -> EntryChanges. Takes back one tick: a
+ * ticked day is cleared (it never replaced anything), a closed task is open
+ * again, a done schedule item planned again. 409 when it no longer stands as
+ * the entry left it (already undone, or changed by hand since).
+ */
+export const undoEntryChangeRequest = z.object({ kind: z.enum(["track_day", "task", "event"]), id: z.number().int().positive() });
+export type UndoEntryChangeRequest = z.input<typeof undoEntryChangeRequest>;

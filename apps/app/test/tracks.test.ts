@@ -115,7 +115,7 @@ describe("recentStrip", () => {
 describe("monthGrid", () => {
   it("lays a month out in weeks from Monday, with the days around it empty", () => {
     const read = track({ kind: "daily", started_on: "2026-12-02" });
-    const grid = monthGrid(read, "2026-12", marksOf([{ day: "2026-12-02", state: "kept", amount: null, note: null, source: "you", moment_id: null }]));
+    const grid = monthGrid(read, "2026-12", marksOf([{ day: "2026-12-02", state: "kept", amount: null, note: null, source: "you", moment_id: null, moment: null }]));
     // 1 December 2026 is a Tuesday.
     expect(grid[0]![0]).toBeNull();
     expect(grid[0]![1]).toMatchObject({ day: "2026-12-01", number: 1, state: "before", markable: false });

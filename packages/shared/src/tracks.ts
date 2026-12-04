@@ -34,7 +34,7 @@ export type TrackStatus = (typeof TRACK_STATUSES)[number];
 export const DAY_STATES = ["kept", "slipped"] as const;
 export type DayState = (typeof DAY_STATES)[number];
 
-/** Who marked a day: you, or (later) an entry that said so. */
+/** Who marked a day: you, or an entry that said so for certain (or that you confirmed). */
 export const DAY_SOURCES = ["you", "entry"] as const;
 export type DaySource = (typeof DAY_SOURCES)[number];
 
@@ -61,6 +61,8 @@ export interface TrackDay {
   note: string | null;
   source: DaySource;
   moment_id: number | null;
+  /** The passage that said so, when an entry marked the day (source "entry"). */
+  moment: { moment_id: number; entry_id: number; quote: string } | null;
 }
 
 /** A day as the stats see it: an avoid day with no mark is kept. */

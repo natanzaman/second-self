@@ -185,7 +185,7 @@ file; the run stops itself after eleven.
 | extract | Finds the people, places, projects and interests each moment mentions, and its events, accomplishments, intentions and self-descriptions. Every quote is checked against the moment's own text. | language model; skipped without one |
 | resolve | Matches each mention to a known entity by name, alias or relation; asks the model when a name only resembles one; asks you (a question in the inbox) when it cannot tell | language model, only for unclear names |
 | connect | Embeds moments; links entities mentioned together and recounts them; keeps each entity's summary sheet current | embedding; language model for sheets |
-| propose | Turns intentions into suggestions (task, reminder, schedule item, goal, and from `propose@3` an offer to start a track) by the rules in its rulebook; marks an open task or planned item done when an entry certainly says it is | language model, only for the done-match |
+| propose | Turns intentions into suggestions (task, reminder, schedule item, goal, and from `propose@3` an offer to start a track) by the rules in its rulebook; marks an open task or planned item done when an entry certainly says it is; from `propose@4` ticks a daily or weekly track for the day it happened when certain, and leaves a `done_check` in the inbox for anything probable (tracks, tasks, schedule items; an avoid track only asks about a slip) | language model, only for the done-match |
 
 ### The monthly budget
 
@@ -440,6 +440,17 @@ worked out on read from the marked days (`track_days`, one row per marked day).
   drops the first step; steps the owner added stay open on the track, since
   they are the owner's tasks. Accepting again brings the same track back with
   the status it had; one the owner archived before the undo stays archived.
+- Entries tick tracks (`propose@4`, params `track_matching`, `track_match_days_back` (7), `done_checks`):
+  the evening match also lists active daily, weekly and avoid tracks (`track:<id>`, never a goal)
+  and each thing done with its day; the model answers with `DONE_MATCH_SCHEMA_WITH_TRACKS`
+  (adds `amount` and `state`). A certain match ticks that day as `track_days.source = 'entry'`
+  pointing at the moment, only on an unmarked day from the track's start to today and within
+  `track_match_days_back` of the entry; a counted track only with an amount said. Probable
+  matches, counted tracks without an amount and a slip said on an avoid track become `done_check`
+  suggestions. `GET /api/entries/:id/changes` lists what an entry ticked (from
+  `evening_match.matched` and `track_ticks` in its runs) and its waiting checks;
+  `POST /api/entries/:id/changes/undo` takes one back (409 once changed by hand). Under
+  `propose@1..3` none of this runs and the request is as before.
 - Track offers (`propose@3`, from what `extract@3` records about an
   intention in `details.recurrence`): a plan, need, wish or promise of normal
   strength or more said to be done every day, on set days, or a number of

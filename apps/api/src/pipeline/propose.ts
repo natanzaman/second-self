@@ -1,9 +1,11 @@
 import type { ISODate, SuggestionKind, SuggestionProposal } from "@second-self/shared";
 import { sql } from "kysely";
 import { AiError, TransientError, ai } from "../ai";
-import { DONE_MATCH_SCHEMA } from "../ai/extraction-schemas";
+import { DONE_MATCH_SCHEMA, DONE_MATCH_SCHEMA_WITH_TRACKS } from "../ai/extraction-schemas";
 import { db, json } from "../db";
-import type { EntryRow, ExtractedItemRow, PipelineRunRow, Rulebook } from "../db/schema";
+import type { EntryRow, ExtractedItemRow, PipelineRunRow, Rulebook, TrackRow } from "../db/schema";
+import { closeFromJournal } from "../domain/actions";
+import { entryMarkProblem, markDayFromEntry } from "../domain/tracks";
 import { findEntry } from "../domain/entries";
 import { ownerTimeZone, phraseSimilarity } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
@@ -23,6 +25,12 @@ import { recordRun, type Outcome, type PassContext } from "./pass";
 //
 // From propose@3, something you say you will do regularly, or will stop doing,
 // is offered as a track to keep ("Want to start tracking this?") instead.
+//
+// From propose@4, what was done is also matched against your daily, weekly and
+// avoid tracks, on the day it happened. A certain match ticks that day; a
+// probable one (for a track, a task or a schedule item) becomes a done check
+// in the inbox, which nothing applies until you confirm it. An avoid track is
+// never ticked by itself, and a goal track is never matched.
 
 interface Planned {
   item: ExtractedItemRow;
@@ -39,10 +47,31 @@ interface Skipped {
 }
 
 interface DoneTarget {
-  key: string; // "task:12" | "event:3"
+  key: string; // "task:12" | "event:3" | "track:5" (propose@4)
   title: string;
   detail: string;
+  track?: TrackRow;
 }
+
+/** A day an entry certainly says a track was kept (or how much was done): applied after the model answers. */
+interface TrackTick {
+  item_id: number;
+  track: TrackRow;
+  day: ISODate;
+  amount: number | null;
+  reason: string;
+}
+
+/** Something probable, to ask about: a done check in the inbox (propose@4). */
+interface DoneCheck {
+  item_id: number;
+  target: DoneTarget;
+  day: ISODate | null;
+  state: "kept" | "slipped" | null;
+  amount: number | null;
+}
+
+type MatchResult = EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[]; ticks: TrackTick[]; checks: DoneCheck[] };
 
 interface EveningMatch {
   checked: number;
@@ -116,7 +145,8 @@ export async function propose(entryId: number, context: PassContext, options: { 
         .where("entry_id", "=", entryId)
         .where("status", "=", "pending")
         // Track offers too, whichever version runs now: they are proposed afresh, or (before propose@3) not at all.
-        .where("kind", "in", ["task", "reminder", "schedule_block", "goal", "track"])
+        // Done checks too (only propose@4 makes them): they are asked afresh.
+        .where("kind", "in", ["task", "reminder", "schedule_block", "goal", "track", "done_check"])
         .execute();
     }
 
@@ -158,7 +188,10 @@ export async function propose(entryId: number, context: PassContext, options: { 
     }
 
     const applied = await applyMatches(evening.match, done);
-    const { certain: _certain, ...matchRecord } = evening.match;
+    const { certain: _certain, ticks, checks, ...matchRecord } = evening.match;
+    const record: Record<string, unknown> = { ...matchRecord, matched: applied };
+    if (tracksMatched(rulebook)) record.track_ticks = await applyTicks(ticks, done, today);
+    if (doneChecksOn(rulebook)) record.done_checks = await askChecks(checks, done, entry, run.id, label);
     const outcome: Outcome = {
       output: {
         item_ids: intentions.map((item) => item.id),
@@ -166,7 +199,7 @@ export async function propose(entryId: number, context: PassContext, options: { 
         done_item_ids: evening.paused ? [] : done.map((item) => item.id),
         proposed,
         skipped,
-        evening_match: { ...matchRecord, matched: applied },
+        evening_match: record,
       },
     };
     if (evening.accounting) Object.assign(outcome, evening.accounting);
@@ -488,17 +521,50 @@ async function trackDuplicateOf(plan: Planned, proposedNow: Record<string, unkno
 
 // --- the evening match ----------------------------------------------------------------
 
+const tracksMatched = (rulebook: Rulebook): boolean => param<boolean>(rulebook, "track_matching", false) === true;
+const doneChecksOn = (rulebook: Rulebook): boolean => param<boolean>(rulebook, "done_checks", false) === true;
+
+/**
+ * The day something done happened (propose@4): the day its date words point at,
+ * counted from the entry's day, or the entry's day when none were said. A
+ * weekday is the one just gone ("on Monday I went for a run"), not the next.
+ * Null when the words name no single day ("last week").
+ */
+export function doneOn(item: Pick<ExtractedItemRow, "details">, occurredOn: ISODate): ISODate | null {
+  const words = item.details.when as Partial<WhenWords> | undefined;
+  const day = String(words?.day ?? "").toLowerCase();
+  const resolved = resolveWhen(words, occurredOn);
+  if (resolved.date === null) return day || String(words?.date_text ?? "").trim() ? null : occurredOn;
+  if (resolved.precision !== "day") return null;
+  let date = resolved.date;
+  const next = String(words?.week ?? "").toLowerCase() === "next";
+  if (date > occurredOn && !next && (WEEKDAY_WORDS.includes(day) || day === "weekend")) date = addDays(date, -7);
+  return date;
+}
+
+const SHORT_DAYS = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** How a track is described to the model: its shape, and its daily count or days. */
+function trackDetail(track: TrackRow): string {
+  const count = track.target_per_day !== null ? `, ${Number(track.target_per_day)}${track.unit ? ` ${track.unit}` : ""} a day` : "";
+  if (track.kind === "avoid") return "avoid: a thing to stop";
+  if (track.kind === "daily") return `daily${count}`;
+  const days = track.days_of_week ? (track.days_of_week as number[]).map((day) => SHORT_DAYS[day]).join(", ") : `${track.times_per_week} times a week`;
+  return `weekly, ${days}${count}`;
+}
+
 /**
  * Asks whether anything the entry says got done is one of your open tasks or
- * one of that day's planned items. Only asks; `applyMatches` acts on it.
+ * one of that day's planned items, and from propose@4 one of your tracks.
+ * Only asks; `applyMatches`, `applyTicks` and `askChecks` act on it.
  */
 async function eveningMatch(
   entry: EntryRow,
   done: ExtractedItemRow[],
   clock: { timeZone: string; today: ISODate },
   rulebook: Rulebook,
-): Promise<{ match: EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[] }; accounting: Partial<Outcome> | null; paused?: string }> {
-  const match: EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[] } = { checked: done.length, matched: [], not_matched: [], certain: [] };
+): Promise<{ match: MatchResult; accounting: Partial<Outcome> | null; paused?: string }> {
+  const match: MatchResult = { checked: done.length, matched: [], not_matched: [], certain: [], ticks: [], checks: [] };
   if (done.length === 0) return { match, accounting: null };
 
   // An old entry, read now, says nothing about today's list.
@@ -526,20 +592,31 @@ async function eveningMatch(
     .orderBy("date")
     .execute();
 
+  // From propose@4: active daily, weekly and avoid tracks. Never a goal: an entry does not close one.
+  const withTracks = tracksMatched(rulebook);
+  const tracks = withTracks ? await db().selectFrom("tracks").selectAll().where("status", "=", "active").where("kind", "in", ["daily", "weekly", "avoid"]).orderBy("id").execute() : [];
+
   const targets: DoneTarget[] = [
     ...tasks.map((task) => ({ key: `task:${task.id}`, title: task.title, detail: task.due_on ? `due ${task.due_on}` : "no due date" })),
     ...events.map((event) => ({ key: `event:${event.id}`, title: event.title, detail: [event.date, event.start_time ?? event.part_of_day ?? ""].filter(Boolean).join(" ") })),
+    ...tracks.map((track) => ({ key: `track:${track.id}`, title: track.title, detail: trackDetail(track), track })),
   ];
   if (targets.length === 0) return { match: { ...match, reason: "nothing open to match against" }, accounting: null };
   if (!ai.available("llm", { use: "propose" })) return { match: { ...match, reason: "No language model is configured" }, accounting: null };
 
+  const days = new Map(done.map((item) => [item.id, withTracks ? doneOn(item, entry.occurred_on) : null]));
   const input = [
     `Entry date: ${DAY_NAMES[weekdayOf(entry.occurred_on)]} ${entry.occurred_on}`,
     "",
     "What the entry says was done:",
-    ...done.map((item, index) => `${index + 1}. ${item.text} (in the entry's words: "${squish(item.quote)}")`),
+    ...done.map((item, index) => {
+      const line = `${index + 1}. ${item.text} (in the entry's words: "${squish(item.quote)}")`;
+      if (!withTracks) return line;
+      const day = days.get(item.id);
+      return `${line} [day: ${day ? `${DAY_NAMES[weekdayOf(day)]} ${day}` : "not clear"}]`;
+    }),
     "",
-    "Open tasks and planned items:",
+    withTracks ? "Open tasks, planned items and tracks:" : "Open tasks and planned items:",
     ...targets.map((target) => `${target.key} - ${target.title} (${target.detail})`),
   ].join("\n");
 
@@ -549,48 +626,137 @@ async function eveningMatch(
 
   let result;
   try {
-    result = await ai.for("llm", { use: "propose" }).json({ instructions: param(rulebook, "match_instructions", "Match what was done to the open items it refers to."), input, schema: DONE_MATCH_SCHEMA, name: "done_match" });
+    result = await ai.for("llm", { use: "propose" }).json({
+      instructions: param(rulebook, "match_instructions", "Match what was done to the open items it refers to."),
+      input,
+      schema: withTracks ? DONE_MATCH_SCHEMA_WITH_TRACKS : DONE_MATCH_SCHEMA,
+      name: "done_match",
+    });
   } catch (error) {
     if (error instanceof TransientError || !(error instanceof AiError)) throw error;
     // A model that cannot answer changes nothing on your list.
     return { match: { ...match, reason: error.message }, accounting: null };
   }
 
+  interface Answer {
+    target: DoneTarget;
+    certainty: string;
+    reason: string;
+    amount: number | null;
+    state: "kept" | "slipped" | null;
+  }
   const minShared = param(rulebook, "match_min_similarity", 0.2);
+  const asking = doneChecksOn(rulebook);
   const raw = Array.isArray(result.data.matches) ? (result.data.matches as Record<string, unknown>[]) : [];
-  const byItem = new Map<number, { target: DoneTarget; certainty: string; reason: string }[]>();
+  const byItem = new Map<number, Answer[]>();
   for (const answer of raw) {
     const item = done[Math.trunc(Number(answer.done)) - 1];
     const target = targets.find((candidate) => candidate.key === String(answer.target).trim());
     if (!item || !target) continue;
     const list = byItem.get(item.id) ?? [];
-    list.push({ target, certainty: String(answer.certainty), reason: String(answer.reason ?? "") });
+    const amount = typeof answer.amount === "number" && Number.isFinite(answer.amount) && answer.amount > 0 && answer.amount <= 1_000_000 ? answer.amount : null;
+    const state = answer.state === "kept" || answer.state === "slipped" ? answer.state : null;
+    list.push({ target, certainty: String(answer.certainty), reason: String(answer.reason ?? ""), amount, state });
     byItem.set(item.id, list);
   }
 
   const claimed = new Set<string>();
-  for (const item of done) {
-    const answers = byItem.get(item.id) ?? [];
-    const certain = answers.filter((answer) => answer.certainty === "certain");
-    for (const answer of answers.filter((other) => other.certainty !== "certain" && other.certainty !== "no")) {
-      match.not_matched.push({ item_id: item.id, target: answer.target.key, certainty: answer.certainty, why_not: "not certain" });
+  const asked = new Set<string>();
+  const ask = (item: ExtractedItemRow, answer: Answer, day: ISODate | null) => {
+    const key = `${answer.target.key}@${day ?? ""}`;
+    if (!asking || claimed.has(key) || asked.has(key)) return;
+    asked.add(key);
+    match.checks.push({ item_id: item.id, target: answer.target, day, state: answer.state, amount: answer.amount });
+  };
+
+  // Tracks a day was already marked on (by you or an entry): left as they are.
+  const trackIds = tracks.map((track) => track.id);
+  const marked = new Set<string>();
+  if (trackIds.length > 0) {
+    const allDays = [...new Set([...days.values()].filter((day): day is ISODate => day !== null))];
+    if (allDays.length > 0) {
+      for (const row of await db().selectFrom("track_days").select(["track_id", "day"]).where("track_id", "in", trackIds).where("day", "in", allDays).execute()) {
+        marked.add(`track:${row.track_id}@${row.day}`);
+      }
     }
-    if (certain.length === 0) continue;
+  }
+  const backDays = param(rulebook, "track_match_days_back", 7);
+
+  for (const item of done) {
+    const answers = (byItem.get(item.id) ?? []).filter((answer) => answer.certainty === "certain" || answer.certainty === "probable");
+    const listed = answers.filter((answer) => !answer.target.track);
+    const onTracks = answers.filter((answer) => answer.target.track);
+
+    // Open tasks and planned items, as before propose@4; a probable one is asked about from propose@4.
+    const certain = listed.filter((answer) => answer.certainty === "certain");
+    for (const answer of listed.filter((other) => other.certainty !== "certain")) {
+      match.not_matched.push({ item_id: item.id, target: answer.target.key, certainty: answer.certainty, why_not: "not certain" });
+      ask(item, answer, null);
+    }
     if (certain.length > 1) {
       // It could be either. An ambiguous match changes nothing.
       for (const answer of certain) match.not_matched.push({ item_id: item.id, target: answer.target.key, certainty: "certain", why_not: "matched more than one item" });
-      continue;
+    } else if (certain.length === 1) {
+      const [only] = certain as [Answer];
+      // The model's word alone is not enough: the two must share some of their words.
+      if (phraseSimilarity(`${item.text} ${item.quote}`, only.target.title) < minShared) {
+        match.not_matched.push({ item_id: item.id, target: only.target.key, certainty: "certain", why_not: "shares too few words with it" });
+      } else if (!claimed.has(only.target.key)) {
+        // Said twice in one entry: once.
+        claimed.add(only.target.key);
+        match.certain.push({ item_id: item.id, target: only.target, reason: only.reason });
+      }
     }
-    const [only] = certain as [{ target: DoneTarget; certainty: string; reason: string }];
-    // The model's word alone is not enough: the two must share some of their words.
-    if (phraseSimilarity(`${item.text} ${item.quote}`, only.target.title) < minShared) {
-      match.not_matched.push({ item_id: item.id, target: only.target.key, certainty: "certain", why_not: "shares too few words with it" });
-      continue;
+
+    // Tracks (propose@4), on the day it happened.
+    const day = days.get(item.id) ?? null;
+    const certainTracks = onTracks.filter((answer) => answer.certainty === "certain");
+    for (const answer of onTracks) {
+      const track = answer.target.track!;
+      const notMatched = (why_not: string) => match.not_matched.push({ item_id: item.id, target: answer.target.key, certainty: answer.certainty, why_not });
+      if (day === null) {
+        notMatched("no single day said");
+        continue;
+      }
+      const problem = entryMarkProblem(track, day, clock.today) ?? (day > entry.occurred_on ? "after the entry's day" : daysBetween(day, entry.occurred_on) > backDays ? `more than ${backDays} days before the entry` : null);
+      if (problem) {
+        notMatched(problem);
+        continue;
+      }
+      const key = `${answer.target.key}@${day}`;
+      if (marked.has(key)) {
+        notMatched("that day is already marked");
+        continue;
+      }
+      if (track.kind === "avoid") {
+        // Never ticked by itself: a slip said is asked about. A kept day is kept
+        // already (an avoid day counts as kept unless marked), so it asks nothing.
+        if (answer.state === null) notMatched("an avoid track needs kept or slipped");
+        else if (answer.state === "kept") notMatched("an avoid day is kept unless marked: nothing to ask");
+        else {
+          notMatched("an avoid track is only asked about");
+          ask(item, answer, day);
+        }
+        continue;
+      }
+      const counted = track.target_per_day !== null;
+      const sure =
+        answer.certainty === "certain" &&
+        certainTracks.length === 1 &&
+        phraseSimilarity(`${item.text} ${item.quote}`, track.title) >= minShared &&
+        (!counted || answer.amount !== null);
+      if (!sure) {
+        notMatched(answer.certainty !== "certain" ? "not certain" : certainTracks.length > 1 ? "matched more than one track" : counted && answer.amount === null ? "no amount said" : "shares too few words with it");
+        ask(item, { ...answer, state: null, amount: counted ? answer.amount : null }, day);
+        continue;
+      }
+      if (claimed.has(key)) continue; // said twice in one entry
+      claimed.add(key);
+      match.ticks.push({ item_id: item.id, track, day, amount: counted ? answer.amount : null, reason: answer.reason });
     }
-    if (claimed.has(only.target.key)) continue; // said twice in one entry
-    claimed.add(only.target.key);
-    match.certain.push({ item_id: item.id, target: only.target, reason: only.reason });
   }
+  // A check is not asked about what this entry ticked for certain.
+  match.checks = match.checks.filter((check) => !claimed.has(`${check.target.key}@${check.day ?? ""}`) && !(check.target.track === undefined && claimed.has(check.target.key)));
   return { match, accounting: { provider: result.provider, model: result.model, usage: result.usage, cost_usd: result.cost_usd } };
 }
 
@@ -601,23 +767,67 @@ async function applyMatches(match: { certain: { item_id: number; target: DoneTar
   for (const { item_id, target, reason } of match.certain) {
     const item = done.find((candidate) => candidate.id === item_id)!;
     const [type, id] = target.key.split(":") as ["task" | "event", string];
-    const changed =
-      type === "task"
-        ? await db()
-            .updateTable("tasks")
-            .set({ status: "done", done_at: now, done_source: "journal", done_moment_id: item.moment_id, updated_at: now })
-            .where("id", "=", Number(id))
-            .where("status", "=", "open")
-            .returning("id")
-            .execute()
-        : await db()
-            .updateTable("events")
-            .set({ status: "done", done_source: "journal", done_moment_id: item.moment_id, updated_at: now })
-            .where("id", "=", Number(id))
-            .where("status", "=", "planned")
-            .returning("id")
-            .execute();
-    if (changed.length > 0) applied.push({ item_id, target: target.key, title: target.title, reason });
+    if (await closeFromJournal(type, Number(id), item.moment_id, db(), now)) applied.push({ item_id, target: target.key, title: target.title, reason });
   }
   return applied;
+}
+
+/** Ticks the days the entry certainly says a track was kept (propose@4). Never over a marked day. */
+async function applyTicks(ticks: TrackTick[], done: ExtractedItemRow[], today: ISODate): Promise<Record<string, unknown>[]> {
+  const applied: Record<string, unknown>[] = [];
+  for (const tick of ticks) {
+    const item = done.find((candidate) => candidate.id === tick.item_id)!;
+    const row = await markDayFromEntry(tick.track, tick.day, { state: "kept", amount: tick.amount }, item.moment_id, today);
+    if (!row) continue;
+    applied.push({ item_id: tick.item_id, track_id: tick.track.id, track_day_id: row.id, day: tick.day, title: tick.track.title, state: row.state, amount: tick.amount, reason: tick.reason });
+  }
+  return applied;
+}
+
+const capitalLine = (text: string): string => capitalise(squish(text)).replace(/[.!]+$/, "");
+
+/**
+ * Leaves a done check in the inbox for each probable match (propose@4): to
+ * confirm or dismiss. One per thing and day: not again while one is waiting,
+ * nor again for the same words once decided.
+ */
+async function askChecks(checks: DoneCheck[], done: ExtractedItemRow[], entry: EntryRow, runId: number, label: string): Promise<Record<string, unknown>[]> {
+  const made: Record<string, unknown>[] = [];
+  for (const check of checks) {
+    const item = done.find((candidate) => candidate.id === check.item_id)!;
+    const [target, id] = check.target.key.split(":") as ["task" | "event" | "track", string];
+    const targetId = Number(id);
+    const same = await db()
+      .selectFrom("suggestions")
+      .select("id")
+      .where("kind", "=", "done_check")
+      .where("status", "!=", "withdrawn")
+      .where(sql<boolean>`proposal->>'target' = ${target} AND (proposal->>'target_id')::bigint = ${targetId} AND coalesce(proposal->>'day', '') = ${check.day ?? ""}`)
+      .where((eb) => eb.or([eb("status", "=", "pending"), eb("extracted_item_id", "=", item.id)]))
+      .executeTakeFirst();
+    if (same) continue;
+    const proposal: SuggestionProposal = { target, target_id: targetId, target_title: check.target.title, day: check.day };
+    if (target === "track") {
+      if (check.target.track!.kind === "avoid") proposal.state = check.state;
+      else if (check.target.track!.target_per_day !== null) proposal.amount = check.amount;
+    }
+    const title = capitalLine(item.text);
+    const row = await db()
+      .insertInto("suggestions")
+      .values({
+        kind: "done_check",
+        title,
+        quote: item.quote,
+        moment_id: item.moment_id,
+        entry_id: entry.id,
+        extracted_item_id: item.id,
+        proposal: json(proposal),
+        pipeline_run_id: runId,
+        rule_version: label,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    made.push({ suggestion_id: row.id, item_id: item.id, target: check.target.key, day: check.day });
+  }
+  return made;
 }

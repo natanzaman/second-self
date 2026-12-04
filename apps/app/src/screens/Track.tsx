@@ -392,11 +392,32 @@ function DayPanel({ track, day, detail, onMark, onClose }: { track: Track; day: 
           </T>
         </Row>
       )}
+      {mark?.source === "entry" && mark.moment && <FromJournal moment={mark.moment} onUndo={() => void onMark({ state: null })} />}
       <View style={{ gap: 8 }}>
         <Field label="Note for this day" value={note} onChangeText={setNote} placeholder="A line on how it went" />
         {note.trim() !== (mark?.note ?? "") && <Button quiet label="Save note" onPress={() => void onMark({ note: note.trim() || null })} />}
       </View>
     </Card>
+  );
+}
+
+/**
+ * A day an entry marked: the words that said so, a way to the entry, and Undo,
+ * which clears the day (an entry's mark never replaced anything).
+ */
+function FromJournal({ moment, onUndo }: { moment: NonNullable<TrackDetail["days"][number]["moment"]>; onUndo(): void }) {
+  const router = useRouter();
+  return (
+    <View testID="day-from-journal" style={{ gap: 8 }}>
+      <Row style={{ columnGap: 12 }}>
+        <T variant="small" weight="semibold">
+          From your journal
+        </T>
+        <LinkText variant="small" soft label="Open the entry" accessibilityLabel="Open the passage that marked this day" onPress={() => router.navigate(`/entries/${moment.entry_id}?moment=${moment.moment_id}`)} />
+        <LinkText variant="small" label="Undo" accessibilityLabel="Undo the mark your journal made" onPress={onUndo} />
+      </Row>
+      <Quote>{moment.quote}</Quote>
+    </View>
   );
 }
 
