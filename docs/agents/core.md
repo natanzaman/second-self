@@ -76,6 +76,7 @@ These rules apply to every agent, local or cloud. The source is `kit/core.md` in
   - Agents report open questions; they do not make design decisions.
 - Split implementer work into runs of at most about 40 tool calls, with the plan as the handoff between runs. Implementers pass 220k context near call 46.
 - Do not resume a subagent past about 226k context or after its third turn. Do not resume one more than 5 minutes after it handed back once its context is above about 50k. Start a fresh one from its report instead. Why: subagents keep only a 5-minute cache, and 18 of 47 resumed turns rewrote it whole, up to 381k.
+- Fork (`subagent_type: "fork"` in Claude Code) only when the chat's context is under about 100k and the task leans on what the chat already holds (files read, decisions made). Otherwise start a fresh agent from a self-contained brief. Why: a fork carries the whole context and runs on the main model, so above about 100k it costs more than a fresh agent, which starts at about 12k to 17k and gets what it needs from the brief.
 - Make exact-text edits across many files with a script, not by hand.
 
 ## Pins by interface
