@@ -9,15 +9,15 @@ exit 2 with the reason on stderr = block.
 Blocked (each message says what to run instead):
 - git push without both --force-with-lease (any form) and --force-if-includes; --force/-f,
   a +refspec, --mirror, --no-force-* (cancels the lease), --prune,
-  --recurse-submodules=on-demand|only; --delete/-d or :branch deletes of main, master or dev
-  (refs/ and heads/ prefixes are stripped first).
-- git push to main, master or dev when the pushed source (HEAD by default) does not contain
-  that branch's remote-tracking tip (`git merge-base --is-ancestor <remote>/<b> <src>`):
+  --recurse-submodules=on-demand|only; --delete/-d or :branch deletes of main,
+  master, dev or product (refs/ and heads/ prefixes are stripped first).
+- git push to main, master, dev or product when the pushed source (HEAD by default) does not
+  contain that branch's remote-tracking tip (`git merge-base --is-ancestor <remote>/<b> <src>`):
   the push would not be a fast-forward. Allowed when <remote>/<b> does not exist locally;
   blocked when git cannot answer. This stands in for the local pre-push hook. A refspec
   with a variable or substitution: one wholly unknown word with no colon is taken as HEAD
   (`-u origin "$(git branch --show-current)"`); otherwise it is split at its last colon, an
-  unknown destination that could name main, master or dev is blocked, and so is an unknown
+  unknown destination that could name main, master, dev or product is blocked, and so is an unknown
   source pushed to one of them.
 - git add -A / --all / --no-ignore-removal / -u or --update with no pathspec / a whole-tree
   pathspec (. ./ :/ * $(pwd) $(git rev-parse --show-toplevel) ...) / only exclusion
@@ -60,8 +60,34 @@ assumes a push with no refspec goes to the current branch's own name); a whole r
 in a variable or substitution with no visible colon ("$B" where B=old:main) is read as HEAD
 to the current branch; `cd` is followed only for a plain `cd <dir>` at the top level.
 
+Release guard (opt-in per repo): when kit_guard_config.json next to this script holds
+{"release_guard": true} (kit/sync.py writes it for repos with "release_guard": true in
+kit/repos.json; a missing, unreadable or invalid file means false), a published release, a
+version tag and the prd branch are Natan's alone, and these are blocked as well:
+- gh release <anything but view|list|download|verify|verify-asset> (create, edit, delete,
+  delete-asset, upload); gh workflow run|enable|disable naming a workflow with "release" in its
+  name; gh api with a non-GET method (-X/--method, or -f/-F/--field/--raw-field/--input, which
+  imply POST) on a path with /releases, on /actions/workflows/*release*, or on /git/refs or
+  /git/tags naming tags/v<digit> or heads/prd; gh alias set|import (an alias can hide these).
+- git tag that creates, moves or deletes a tag named v<digit>... (git tag -l/--list/-v and
+  git tag <other name> pass); git update-ref of refs/tags/v<digit>...
+- git push of --tags or --follow-tags, of a tag named v<digit>... (v1.2.3, refs/tags/v1.2.3,
+  tags/v1.2.3, a refs/tags/ wildcard), and to the branch prd (prd, HEAD:prd, :prd, +x:prd,
+  --delete prd, refs/heads/prd; HEAD, no refspec and --all while the current branch or a local
+  branch is prd; a destination with a variable that could name prd or a version tag). A bare
+  v<digit>... destination is read as a tag; refs/heads/v<digit>... is a branch and passes.
+  --mirror is blocked for every repo already.
+The commands are found much as the git checks find git: any word `gh` (or a path ending in /gh), or a
+command word that is one substitution mentioning gh ($(which gh)), in a segment, after env, sudo, xargs ..., in $(...), in bash -c strings. A command that mentions
+gh and cannot be parsed is blocked while the rule is on. Known gaps: gh reached through a
+variable or a script, `gh workflow run <numeric id>`, `gh run rerun <id>` (a failed release run
+can be re-run; the control is a required reviewer on the production environment), gh api graphql
+mutations, curl with `gh auth token`, gh aliases already in gh's config file, gh extensions,
+`gh pr merge` into prd (the ruleset stops it), a release made in the web UI.
+
 No-op when ~/.claude/hooks/repo-guard.py exists: Natan's local hook enforces these rules
-on his machine and must stay the only check there.
+on his machine and must stay the only check there (it has no release rules, so the release
+guard does not cover his local Claude Code sessions; the Cursor wrapper never steps aside).
 """
 import json
 import os
@@ -72,6 +98,7 @@ import subprocess
 import sys
 
 LOCAL_HOOK = "~/.claude/hooks/repo-guard.py"
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kit_guard_config.json")
 
 OPS = "();<>|&\n"
 _PH = {c: chr(0xE000 + i) for i, c in enumerate(OPS)}  # quoted operator chars, restored later
@@ -79,7 +106,7 @@ _UNPH = str.maketrans({v: k for k, v in _PH.items()})
 _SUB_RE = re.compile("(\\d+)")  # a $(...) or `...` substitution, by index
 MAX_DEPTH = 8
 GIT_TIMEOUT = 5  # seconds, for the read-only git calls of the protected-push check
-PROTECTED = {"main", "master", "dev"}
+PROTECTED = {"main", "master", "dev", "product"}  # exact names, as the guard reads them
 # Words that run a string or standard input as shell code: their quoted words and
 # here-documents are checked as commands too.
 INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh", "eval",
@@ -194,8 +221,8 @@ MSG = {
              "one (`git revert <sha>`) instead of rewriting history.",
     "submodules": "kit_git_guard: --recurse-submodules=on-demand|only pushes submodules without "
                   "the lease. Push each submodule itself with `" + LEASED_PUSH + "`.",
-    "delete": "kit_git_guard: deleting main, master or dev on a remote is blocked. Ask the user "
-              "to do it.",
+    "delete": "kit_git_guard: deleting main, master, dev or product on a remote is blocked. Ask the "
+              "user to do it.",
     "prune": "kit_git_guard: git push --prune deletes remote branches that have no local "
              "copy. Push named branches with `" + LEASED_PUSH + "`; ask the user before "
              "deleting remote branches.",
@@ -225,7 +252,7 @@ MSG = {
               "blocked command. Run the git subcommand directly, without it.",
     "unknown_ref": "kit_git_guard: this push names its destination with a variable or "
                    "substitution ({ref}), so the guard cannot tell whether it goes to main, "
-                   "master or dev. Write the branch name out: `" + LEASED_PUSH + "`.",
+                   "master, dev or product. Write the branch name out: `" + LEASED_PUSH + "`.",
     "code_config": "kit_git_guard: {what} holds a command, and git runs that command, which "
                    "can hide a blocked git command. Set it only to one plain program name (for "
                    "example -c core.editor=vim, GIT_PAGER=cat, GIT_SSH_COMMAND='ssh -i <key>'), "
@@ -233,9 +260,23 @@ MSG = {
     "unknown": "kit_git_guard: `git {sub}` is not a git builtin or an installed git command, so "
                "git would run an alias, which can hide a blocked command. Run the real git "
                "subcommand.",
+    "release": "kit_git_guard: {what} is blocked: production releases (a published release, a "
+               "v<N> tag, the prd branch) are Natan's alone in this repo. Do not retry another "
+               "way; ask Natan.",
     "parse": "kit_git_guard: could not parse this command ({}), and it mentions git. Simplify "
              "it: one git call per Bash call, no nested quotes or substitutions.",
 }
+
+
+def release_guard_enabled():
+    """The release guard is on only when CONFIG_PATH holds a JSON object with
+    "release_guard": true. A missing, unreadable or invalid file means off; never raises."""
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return False
+    return isinstance(data, dict) and data.get("release_guard") is True
 
 
 class ParseError(Exception):
@@ -547,6 +588,14 @@ def _is_git(word, subs):
     return any(re.search(r"(?i)git", subs[int(m.group(1))]) for m in _SUB_RE.finditer(word))
 
 
+def _is_gh(word, subs, command_word):
+    """word is gh, or (as the command word) one substitution that mentions gh: $(which gh)."""
+    if _base(word).lower() == "gh":
+        return True
+    m = _SUB_RE.fullmatch(word)
+    return bool(command_word and m and re.search(r"(?i)\bgh\b", subs[int(m.group(1))]))
+
+
 def _plain_git(word, subs):
     """word names git itself: `git`, a path ending in /git, or one whole substitution."""
     return _base(word).lower() == "git" or bool(_SUB_RE.fullmatch(word))
@@ -717,7 +766,7 @@ def _last_literal_colon(ref):
 
 
 def _may_be_protected(ref):
-    """ref, with its unknown parts standing for any text, could name main, master or dev."""
+    """ref, with its unknown parts standing for any text, could name main, master, dev or product."""
     pattern, pos = [], 0
     for m in _UNKNOWN_RE.finditer(ref):
         pattern += [re.escape(ref[pos:m.start()]), ".*"]
@@ -771,8 +820,8 @@ def _check_protected_targets(positional, all_branches, cwd, opts, subs):
 
 
 def _check_push(args, st, opts):
-    lease = includes = dashdash = delete = all_branches = False
-    skip, positional = None, []
+    lease = includes = dashdash = delete = all_branches = tags = False
+    skip, positional, repo_opt = None, [], False
     for a in args:
         if dashdash:
             positional.append(a)
@@ -801,9 +850,12 @@ def _check_push(args, st, opts):
                 delete = True
             elif _abbrev(name, "--all", "--al") or _abbrev(name, "--branches", "--br"):
                 all_branches = True
+            elif _abbrev(name, "--tags", "--ta") or _abbrev(name, "--follow-tags", "--fol"):
+                tags = True
             else:
                 for opt, shortest in _PUSH_VALUE_OPTS:
                     if _abbrev(name, opt, shortest):
+                        repo_opt = repo_opt or opt == "--repo"
                         if opt == "--recurse-submodules" and value in ("on-demand", "only"):
                             raise Blocked(MSG["submodules"])
                         if not eq:
@@ -821,6 +873,8 @@ def _check_push(args, st, opts):
                     break
         else:
             positional.append(a)
+    if st.ctx.get("release_guard"):
+        _check_release_push(positional[0 if repo_opt else 1:], tags, all_branches, delete, st, opts)
     for p in positional:
         if p.startswith("+") and len(p) > 1:
             raise Blocked(MSG["force"])
@@ -830,6 +884,253 @@ def _check_push(args, st, opts):
         raise Blocked(MSG["unleased"])
     if not delete:
         _check_protected_targets(positional, all_branches, st.ctx["cwd"], opts, st.subs)
+
+
+# ---------------------------------------------------------------- release guard (opt-in)
+
+_VERSION_TAG_RE = re.compile(r"v\d")  # a tag named v<digit>...
+_PUSH_TAG_RE = re.compile(r"v[\d*?\[]|[*?\[]")  # the part after tags/: a version tag or wildcard
+# Destinations an unknown part (a variable) could stand for: prd, or a version tag.
+_RELEASE_SAMPLES = ("prd", "heads/prd", "refs/heads/prd", "v0", "tags/v0", "refs/tags/v0")
+_GH_READ_RELEASE = {"view", "list", "download", "verify", "verify-asset"}
+_GH_VALUE_OPTS = {"-R", "--repo", "--hostname"}
+_GH_WORKFLOW_VALUE_OPTS = _GH_VALUE_OPTS | {"-F", "--field", "-f", "--raw-field", "-r", "--ref"}
+_GH_API_SHORT_VALUE = set("XfFHqtp")  # -X method, -f/-F field, -H header, -q jq, -t, -p
+_GH_API_LONG_VALUE = {"--hostname", "--cache", "--header", "--jq", "--template", "--preview"}
+_GH_WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_TAG_LONG_VALUE = {"--message", "--file", "--local-user", "--cleanup", "--sort", "--format",
+                   "--trailer"}
+_TAG_LIST_LONG = ("--contains", "--no-contains", "--merged", "--no-merged", "--points-at")
+
+
+def _release_block(what):
+    return Blocked(MSG["release"].format(what=what))
+
+
+def _unknown_fits(ref, candidates):
+    """ref, with its unknown parts standing for any text, could be one of candidates."""
+    pattern, pos = [], 0
+    for m in _UNKNOWN_RE.finditer(ref):
+        pattern += [re.escape(ref[pos:m.start()]), ".*"]
+        pos = m.end()
+    pattern.append(re.escape(ref[pos:]))
+    regex = re.compile("".join(pattern), re.S)
+    return any(regex.fullmatch(c) for c in candidates)
+
+
+def _release_dest(d):
+    """What a push destination names: "prd", "tag" (a version tag or a tags/ wildcard), "wild"
+    (a wildcard that may cover the prd branch) or None."""
+    if d.startswith("refs/"):
+        d = d[5:]
+    if d.startswith("tags/"):
+        return "tag" if _PUSH_TAG_RE.match(d[5:]) else None
+    full = d
+    explicit = d.startswith("heads/")
+    if explicit:
+        d = d[6:]
+    if d == "prd":
+        return "prd"
+    if not explicit and _VERSION_TAG_RE.match(d):
+        return "tag"
+    if "*" in d or "?" in d:
+        glob = "".join(".*" if ch in "*?" else re.escape(ch)
+                       for ch in re.sub(r"\[[^\]]*\]", "?", full))
+        if re.fullmatch(glob, "tags/v0", re.S):
+            return "tag"  # a wildcard that covers version tags (refs/*:refs/*)
+        return "wild"
+    return None
+
+
+def _may_be_release_target(dst):
+    """dst has unknown parts that could make it prd or a version tag."""
+    return _unknown_fits(dst, _RELEASE_SAMPLES) or any(
+        _release_dest(_UNKNOWN_RE.sub(fill, dst)) in ("prd", "tag") for fill in ("", "0"))
+
+
+def _check_release_push(refspecs, tags, all_branches, delete, st, opts):
+    if tags:
+        raise _release_block("git push --tags / --follow-tags")
+    cwd = st.ctx["cwd"]
+    head = not delete and not refspecs  # no refspec: the current branch is pushed
+    wild = all_branches
+    for p in refspecs:
+        r = p.lstrip("+")
+        colon = _last_literal_colon(r)
+        if colon < 0:
+            if not delete and (r in ("HEAD", "@") or not _UNKNOWN_RE.sub("", r)):
+                head = True  # HEAD, or one unknown word taken as HEAD
+                continue
+            dst = r
+        else:
+            dst = r[colon + 1:]
+            if not dst and colon == 0:
+                wild = True  # a bare ":" pushes every matching branch
+                continue
+        if _UNKNOWN_RE.search(dst):
+            if _may_be_release_target(dst):
+                raise _release_block("a push to a destination that may be prd or a version tag (%s)"
+                                     % _printable(_resub(r, st.subs)))
+            continue
+        kind = _release_dest(dst)
+        if kind == "prd":
+            raise _release_block("git push to the prd branch")
+        if kind == "tag":
+            raise _release_block("git push of a version tag (v<N>)")
+        wild = wild or kind == "wild"
+    if head and _current_branch(cwd, opts, "origin") == "prd":
+        raise _release_block("git push of the prd branch")
+    if wild:
+        rc, _ = _git(cwd, opts, "rev-parse", "--verify", "--quiet", "refs/heads/prd")
+        if rc == 0:
+            raise _release_block("git push that would include the local prd branch")
+        if rc != 1:
+            raise Blocked(MSG["no_answer"].format(b="prd", remote="origin"))
+
+
+def _check_tag(args, st):
+    """git tag: block creating, moving or deleting a tag named v<digit>..."""
+    delete = listing = dashdash = skip = False
+    names = []
+    for a in args:
+        if skip:
+            skip = False
+        elif dashdash:
+            names.append(a)
+        elif a == "--":
+            dashdash = True
+        elif a.startswith("--"):
+            name, eq, _ = a.partition("=")
+            if _abbrev(name, "--delete", "--d"):
+                delete = True
+            elif _abbrev(name, "--list", "--li") or _abbrev(name, "--verify", "--ve") \
+                    or name in _TAG_LIST_LONG:
+                listing = True
+            elif name in _TAG_LONG_VALUE and not eq:
+                skip = True
+        elif a.startswith("-") and len(a) > 1:
+            for idx, ch in enumerate(a[1:]):
+                if ch == "d":
+                    delete = True
+                elif ch in "lvn":
+                    listing = True
+                    if ch == "n":
+                        break  # -n[<num>]
+                elif ch in "mFu":
+                    skip = idx == len(a) - 2  # the value is the next word
+                    break
+        else:
+            names.append(a)
+    if listing and not delete:
+        return
+    for name in (names if delete else names[:1]):
+        if _VERSION_TAG_RE.match(name) or (
+                _UNKNOWN_RE.search(name) and (
+                    _unknown_fits(name, ("v0",)) or _VERSION_TAG_RE.match(_UNKNOWN_RE.sub("0", name)))):
+            raise _release_block("git tag %s" % ("-d of a version tag" if delete
+                                                 else "creating or moving a version tag"))
+
+
+def _gh_words(args, value_opts):
+    """The non-option words of gh arguments as (index, word); an option in value_opts takes
+    the next word as its value."""
+    out, i, n = [], 0, len(args)
+    while i < n:
+        a = args[i]
+        if a == "--":
+            out += list(enumerate(args[i + 1:], i + 1))
+            break
+        if a.startswith("-") and len(a) > 1:
+            i += 2 if a in value_opts else 1
+        else:
+            out.append((i, a))
+            i += 1
+    return out
+
+
+def _gh_api_write(args):
+    """(is a write call, endpoint, every other word) for the arguments after `gh api`."""
+    method, fields, endpoint, rest = None, False, None, []
+    i, n = 0, len(args)
+
+    def value(a, take_next):
+        nonlocal i
+        if take_next:
+            i += 1
+            return args[i] if i < n else ""
+        return None
+
+    while i < n:
+        a = args[i]
+        if a == "--":
+            rest += args[i + 1:]
+            endpoint = endpoint if endpoint is not None else (args[i + 1] if i + 1 < n else None)
+            break
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            take = not eq
+            if name == "--method":
+                method = val if eq else value(a, take)
+            elif name in ("--field", "--raw-field", "--input"):
+                fields = True
+                v = val if eq else value(a, take)
+                rest.append(v or "")
+            elif name in _GH_API_LONG_VALUE and take:
+                rest.append(value(a, take) or "")
+        elif a.startswith("-") and len(a) > 1:
+            for idx, ch in enumerate(a[1:]):
+                if ch in _GH_API_SHORT_VALUE:
+                    attached = a[idx + 2:]
+                    if attached.startswith("="):
+                        attached = attached[1:]  # -X=POST is accepted by gh
+                    v = attached if attached else value(a, True)
+                    if ch == "X":
+                        method = v
+                    elif ch in "fF":
+                        fields = True
+                        rest.append(v or "")
+                    break
+        else:
+            if endpoint is None:
+                endpoint = a
+            else:
+                rest.append(a)
+        i += 1
+    write = fields if method is None else (
+        method.strip().upper() not in ("GET", "HEAD") or bool(_UNKNOWN_RE.search(method)))
+    return write, endpoint, rest
+
+
+def _check_gh(args, st):
+    """gh commands that publish, change or delete releases or run a release workflow."""
+    words = _gh_words(args, _GH_VALUE_OPTS)
+    group = words[0][1] if words else ""
+    action = words[1][1] if len(words) > 1 else ""
+    if group == "release":
+        if action and action not in _GH_READ_RELEASE:
+            raise _release_block("gh release %s" % _printable(action, 20))
+    elif group == "workflow" and action in ("run", "enable", "disable"):
+        after = args[words[1][0] + 1:]
+        for _, w in _gh_words(after, _GH_WORKFLOW_VALUE_OPTS):
+            if "release" in w.lower():
+                raise _release_block("gh workflow %s of a release workflow" % action)
+    elif group == "alias" and action in ("set", "import"):
+        raise _release_block("gh alias %s (an alias can hide a release command)" % action)
+    elif group == "api":
+        write, endpoint, rest = _gh_api_write(args[words[0][0] + 1:])
+        if not write or endpoint is None:
+            return
+        path = _resub(endpoint, st.subs).lower()
+        if not _UNKNOWN_RE.sub("", endpoint):
+            raise _release_block("a gh api write call to an endpoint the guard cannot read")
+        everything = [path] + [_resub(w, st.subs).lower() for w in rest]
+        if "/releases" in path and not path.rstrip("/").endswith("/releases/generate-notes"):
+            raise _release_block("a gh api write call on releases")
+        if "/actions/workflows/" in path and "release" in path.split("/actions/workflows/", 1)[1]:
+            raise _release_block("a gh api write call on a release workflow")
+        if ("/git/refs" in path or "/git/tags" in path) and any(
+                re.search(r"(?:^|[=/])tags/v\d|heads/prd(?![\w-])", w) for w in everything):
+            raise _release_block("a gh api write call on a version tag or the prd branch")
 
 
 def _check_add(args, subs):
@@ -1116,9 +1417,20 @@ def _check_git(args, st, at_command):
         _check_no_verify(rest)
     if sub == "push":
         _check_push(rest, st, opts)
+    elif sub == "tag":
+        if st.ctx.get("release_guard"):
+            _check_tag(rest, st)
     elif sub in ("add", "stage"):
         _check_add(rest, st.subs)
     elif sub == "update-ref":
+        if st.ctx.get("release_guard"):
+            for a in rest:
+                if re.match(r"(?:refs/)?tags/v\d", a) or (
+                        _UNKNOWN_RE.search(a) and _unknown_fits(
+                            a, ("refs/tags/v0", "tags/v0"))):
+                    raise _release_block("git update-ref of a version tag")
+            if "--stdin" in rest:
+                raise _release_block("git update-ref --stdin")
         skip = False
         for a in rest:
             if skip:
@@ -1153,6 +1465,12 @@ def _mentions_git(text):
     return re.search(r"(?i)(?<![a-z0-9])git(?![a-z0-9])", plain) is not None
 
 
+def _mentions_gh(text):
+    """`gh` as a word (any case) once quotes and backslashes are removed."""
+    plain = re.sub(r"[\"'\\]", "", text)
+    return re.search(r"(?i)(?<![a-z0-9])gh(?![a-z0-9])", plain) is not None
+
+
 def _has_space(word):
     return any(ch.isspace() or ch in OPS for ch in word)
 
@@ -1175,6 +1493,8 @@ def _analyse(command, depth=0, ctx=None):
     if any("" <= ch <= "" for ch in command):
         raise ParseError("private-use characters in the command")
     ctx = ctx if ctx is not None else {"cwd": os.getcwd()}
+    if "release_guard" not in ctx:
+        ctx["release_guard"] = release_guard_enabled()
     st = _State(ctx)
     flat, _ = _scan(command, 0, depth, st.subs, stop_paren=False)
     groups = _pipelines(flat)
@@ -1193,6 +1513,8 @@ def _analyse(command, depth=0, ctx=None):
             for k, word in enumerate(seg):
                 if _is_git(word, st.subs):
                     _check_git(seg[k + 1:], st, k == ci and _plain_git(word, st.subs))
+                if ctx["release_guard"] and _is_gh(word, st.subs, k == ci):
+                    _check_gh(seg[k + 1:], st)
             if ci is None:
                 continue
             cmd, args = _base(seg[ci]), seg[ci + 1:]
@@ -1231,7 +1553,7 @@ def decide(hook_input):
     except Blocked as e:
         return 2, str(e)
     except Exception as e:  # ParseError, or a bug here: fail closed when git is mentioned
-        if _mentions_git(command):
+        if _mentions_git(command) or (release_guard_enabled() and _mentions_gh(command)):
             return 2, MSG["parse"].format(e or type(e).__name__)
     return 0, ""
 

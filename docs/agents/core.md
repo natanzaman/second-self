@@ -34,10 +34,20 @@ These rules apply to every agent, local or cloud. The source is `kit/core.md` in
 - `CHANGELOG.md`: only in repos that ship releases to other people.
 
 ## Plan before code
-- Before the first code edit of any task bigger than a one-spot fix, write a short plan, then code. That covers more than one file, more than about 30 changed lines, a bug whose cause is unknown, or anything touching data, security, a migration or a state machine.
-  - The plan gives the goal and how done is checked, the files to change, the approach (and the option rejected), the main risk, and the check that proves it works.
-- Open it with `Plan (S|M|L):`: S is one area under about 100 lines, M is several files or one subsystem, L is a feature, a phase or a cross-cutting change.
-- Put the plan in the message before the first edit, and in the PR description. An unattended session writes it and carries on.
+- Before the first edit, the first benchmark or eval run, or the first delegated run, whichever comes first (for work that only reads, before the main reading), of any task bigger than a one-spot fix, write a short plan, then start. That holds whatever the output: code, research, a benchmark or evaluation, an investigation, docs, or orchestrating other agents. It covers more than one file, more than about 30 changed lines, a bug whose cause is unknown, or anything touching data, security, a migration or a state machine.
+  - The plan gives the goal and how done is checked, the files to change (or the sources, runs or agents), the approach (and the option rejected), the main risk, and the check that proves it works.
+- Open it with `Plan (S|M|L, by <who>, <model>):`: S is one area under about 100 lines, M is several files or one subsystem, L is a feature, a phase or a cross-cutting change. Size other work by the same scope: one question or run is S, several is M, a whole study or benchmark is L.
+  - `<who>` wrote the plan: `main-orchestrator` (the main chat the user talks to), `subchat-orchestrator` (a project sub-chat or forked chat the user can talk to that starts its own subagents, mostly in Cursor and Claude Code Projects) or `planner` (the planner agent). A subagent that planned while orchestrating its own subagents adds `subagent-` (for example `subagent-orchestrator`); one that plans only its own work writes `subagent-<its role>` (for example `subagent-implementer`).
+  - `<model>` is the exact model and effort that wrote it (for example `claude-opus-5-5 high`): the one you were launched with, from your own system info or the caller's Task call. If you do not know it, write `model unknown` (or `<model> effort unknown` when only the effort is unknown); never guess.
+- Who plans, by size:
+  - S: the chat doing the work, in 2 to 3 lines.
+  - L, and risky work of any size (security, data loss, a destructive or access migration as defined under "Models and delegation", state machines): the `planner` agent. An additive migration follows the size rule.
+  - M: `planner` only when the approach is uncertain, the code is unfamiliar, or the work goes to an implementer for a long run (more than about 40 calls); otherwise the chat plans it.
+  - Do not use Claude Code's built-in `Plan` to write a kit plan; in native plan mode, ask for `planner`.
+  - Why: a planner run cost about $2.13 median against about $1.56 for all the fix work on a small task (report-planner-rework, 2026-12-04), and measured gains from a separate planner show on hard tasks only (Aider architect/editor, TeamBench 2026).
+- Put the plan, with its marker, in the message before that first step, and in the PR description when there is one. An unattended session writes it and carries on.
+- A brief that delegates an M or L task carries its plan, with the marker, or gets it from `planner` under the size rule above.
+- The PR description also gets one `Built (by <who>, <model>):` line for who wrote the code: `<who>` is `main-orchestrator`, `subchat-orchestrator`, `implementer` or `subagent-<role>`, and `<model>` follows the plan marker's rule. When several runs built it, list each `<who> <model>` once, separated by `; ` (for example `Built (by implementer, claude-sonnet-5-5 high; main-orchestrator, claude-opus-5-5 high):`). An orchestrator that delegates copies the implementer's model from the Task call it made, or from the implementer's `Built` line when the call set no model; never from memory.
 - If the plan proves wrong, write one `Plan change:` line (what was wrong, the new approach) before continuing.
 - Why: sessions with a plan had 0.61 unresolved errors each against 0.78 without one (cross-project report, 2026-12-03). Task size was not controlled, and the markers let the next report compare tasks of the same size.
 
@@ -50,11 +60,12 @@ These rules apply to every agent, local or cloud. The source is `kit/core.md` in
 - Do small or single-file work directly. Delegate only multi-step work that gains from a separate context or from running in parallel.
 - Choosing a model:
   - Search agents (Explore, general-purpose) run on Haiku, set explicitly. Use Sonnet when the task needs judgment.
-  - The Plan agent runs on Opus at high effort when the task touches security, data loss or a state machine, or is likely L; at medium effort when it falls under Important work below (wire formats, delivery, data merges) or is likely M. Only a likely S task outside Important work is planned on Sonnet. Haiku has not been tried for planning.
-  - Important work (wire formats, delivery and state machines, data merges, security) runs on Opus: medium effort for glue, high for security, data loss and state machines.
+  - `planner` (when it plans: see "Plan before code"; the same agent in Claude Code and Cursor) runs on Opus at high effort, its default, when the task touches security, data loss, a destructive or access migration or a state machine, or is likely L; at medium effort when it falls under Important work below (wire formats, delivery, data merges) or is likely M. Only a likely S task outside Important work is planned on Sonnet. For anything but the default, set it on the call. In Claude Code pass `model: opus` and `effort: medium`, or `model: sonnet` for that S task. In Cursor pass `claude-opus-5-5[effort=medium]` or `claude-sonnet-5-5` if the Task tool accepts a slug. If the host cannot select it, omit the override and say what ran. Haiku has not been tried for planning.
+  - Important work (wire formats, delivery and state machines, data merges, security) runs on Opus: medium effort for glue, high for security, data loss, state machines and destructive or access migrations.
+    - Migrations: additive ones (old code keeps working, easy to undo: a new table, a nullable column, a column with a constant default, a new index (built concurrently, or on a small table), view or function) get no effort bump and follow the task's size. Destructive ones (data-changing included: dropping or renaming a column or table, a type change, a backfill or row rewrite, NOT NULL or unique on existing data, deleting rows) and access ones (locking included: RLS policies, grants, security-definer functions, triggers on busy tables, a plain index build on a large table (it blocks writes while it builds), anything that locks a large table) get high effort for `planner` and the implementer. A mix takes the riskiest kind; when unsure, treat it as destructive. The reviewer stays pinned, and every migration still gets the full review.
   - Simpler, well-specified work and lists of fixes go to Sonnet.
   - Mechanical runs and waits go to Haiku.
-- Use the custom agents in `.claude/agents/` (implementer, code-reviewer, verifier, waiter) for anything longer than a quick search. They start at about 12k to 17k context, against about 67k for general-purpose (2026-12 recheck).
+- Use the custom agents in `.claude/agents/` (implementer, code-reviewer, planner, verifier, waiter) for anything longer than a quick search. They start at about 12k to 17k context, against about 67k for general-purpose (2026-12 recheck).
 - Waiting or polling (a long build, a deploy, a timer) goes to `waiter`.
 - Briefs:
   - A brief is self-contained: the goal, the files to read, the exact files the agent may edit, the done criteria and the commands to run.
@@ -68,7 +79,16 @@ These rules apply to every agent, local or cloud. The source is `kit/core.md` in
 ## Checking and reviews
 - Do not trust "done". Run the project's check command yourself before reporting success or committing. If it fails, send `verifier` to pull out the failing tests and the first errors.
 - Every finished piece of work gets one full review by `code-reviewer` (Opus high, a fresh context, given only the brief and the diff). The reviewer never edits.
-- Give all confirmed findings to one `implementer`, which writes a regression test first for each. A fix to a serious finding gets a fix re-check: the fix diff and the finding go back to `code-reviewer` at medium effort.
+- When the review runs, by size (the plan's S, M or L; every review is the `code-reviewer` subagent, never the main chat reviewing itself):
+  - S and M: once, after the work is done. Between steps run only the project's checks (tests, typecheck), no reviewer.
+  - L: after each plan step that produces a coherent, testable diff, then one whole-work review before the merge (Exception 1 below). Between those, checks only.
+  - A risky step at any size (a destructive or access migration as defined under "Models and delegation", auth or security, data loss, a data merge, a state machine): reviewed right after that step, before anything is built on top of it. That review counts as the review for that step; the end review covers only the diff since it.
+  - Never review after every change. Per-step reviews each cover a different diff, so they are not the review "again" that "Do not review it again" below forbids.
+  - Why: an early bug in an L task gets built on, so a late review costs rework; smaller diffs review better (round 2's largest case had the lowest recall); each reviewer start costs about 12k to 17k tokens, so S and M get one. Not measured yet: the planning-setup study will compare per-step and end-only review on L tasks.
+- Give all confirmed findings to one `implementer`, which writes a regression test first for each. A fix to a serious finding gets a fix re-check: the fix diff and the finding go back to `code-reviewer` at medium effort, which also judges by reading whether each regression test would fail without the fix (using the proof run's output below). The reviewer runs no tests.
+  - Review fixes go to a fresh `implementer` (same model and effort as the one that built the work), given the original brief, the diff and the findings. Resume the original implementer only when the findings come back within 5 minutes of its hand-back or its context is under about 50k (the resume rule under "Models and delegation").
+  - Why: a review usually outlasts the 5-minute cache, so a resume rewrites the whole context at full price, while a fresh implementer starts at about 12k to 17k and the diff and findings carry what the fix needs.
+- Proof run for every review fix, all severities (minor fixes get no re-check): commit the reviewed work before the findings go to the implementer; after the fixes and before any fix re-check, send `verifier` (Haiku low) that commit and each finding's regression test files and names. It runs them in a throwaway worktree at that commit (they must fail by an assertion), then in the fixed tree (they must pass); the procedure is in `verifier`. A test that does not fail by an assertion on the pre-fix code ("does not reproduce the finding") or fails after the fix sends that finding back to a fresh implementer under the rule above; it is not a second review, and a second failed proof for a finding stops and goes to the owner. If the proof cannot run, the re-check gets the implementer's pasted output instead. The reviewer does not run tests, because it is read-only in Cursor and costs more.
 - Work that has had one full review, with its findings fixed and the serious ones re-checked, is done. Do not review it again, with the same or another model, and do not run two reviewers on the same diff at once. A fix re-check is not a second review.
   - Exception 1: one whole-work review before a merge, publish or release, when the earlier reviews each saw only part of the work.
   - Exception 2: the owner asks for one.
@@ -86,3 +106,10 @@ These rules apply to every agent, local or cloud. The source is `kit/core.md` in
 ## Asking
 - Ask the owner only for decisions that are theirs: anything dangerous or hard to undo, production data, and anything the repo's own rules reserve. Do everything reversible inside the task, and list it in the report.
 - An unattended session that is blocked on such a decision stops that piece, writes the question in `docs/STATUS.md` and the PR, and carries on with the rest.
+
+## Reports
+- Omit preambles, apologies, and restatements of the task.
+- Never omit a failing check, a caveat, a constraint, an edge case, an open question, or a step the next agent needs. Those lines do not count toward a word cap.
+- Match length to the result: a pass is the command and the counts; a failure is the first error lines and the log path; a trade-off keeps the reasoning.
+- The parent runs a long or noisy command through `verifier` or `waiter`. On a pass, keep the command and the counts. On a failure, keep items 3 and 4 of the verifier report, not the log.
+- The next brief carries that report, or the checkpoint path, not the worker's tool output.

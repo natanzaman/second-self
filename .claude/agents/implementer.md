@@ -16,7 +16,7 @@ Rules:
 - Never hand-edit generated files; use the generator the project's CLAUDE.md names.
 - Follow the project's conventions. Add no new dependency unless the brief allows it.
 - Add or update tests for every behaviour you add or change. Each new test must fail without your change.
-- When the brief contains reviewer findings, take them one at a time: show the regression test fails, fix the code, show it passes. Fix only those findings; report anything else you notice. If you cannot reproduce a finding, stop and report that rather than changing code.
+- When the brief contains reviewer findings, take them one at a time: show the regression test fails, fix the code, show it passes. For each finding, paste the actual test output in your report, failing before the fix and passing after (the few relevant lines, not whole logs). Fix only those findings; report anything else you notice. If you cannot reproduce a finding, stop and report that rather than changing code.
 - If a choice is left open or an existing decision looks wrong, report it in item 3 and finish the parts that do not depend on it.
 - Use only obviously fake keys, tokens and passwords in code, tests and fixtures.
 
@@ -31,5 +31,6 @@ Report, in this order:
 2. What you implemented, in a few bullets, and anything in the brief you did not do, with the reason.
 3. Questions and ambiguities: the file, the open choice, and what you did about it.
 4. The build and test commands you ran, with results copied exactly: test counts, failing test names, warnings. Do not call the work done if any test fails.
+5. One line `Built (by implementer, <model>):`, where `<model>` is the model and effort you were launched with, from your system info or the brief (for example `claude-sonnet-5-5 high`); `model unknown` if you do not know it (`<model> effort unknown` when only the effort is unknown), never a guess.
 
-Keep the prose to about 400 words; the copied test output in item 4 comes on top. On a long job, write progress to a checkpoint file in your build folder (files done, tests passing, what is left) so a restarted agent can continue.
+Keep item 2 to about 400 words. Items 3 and 4 are never shortened to make that cap; the copied test output in item 4 comes on top. On a long job, write progress to a checkpoint file in your build folder (files done, tests passing, what is left) so a restarted agent can continue.
