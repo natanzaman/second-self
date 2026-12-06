@@ -36,7 +36,10 @@ def project_root():
 
 
 def load_guard(root):
-    path = os.path.join(root, GUARD)
+    # User level (~/.cursor/hooks/): kit_git_guard.py sits next to this file. Repo level: it is
+    # in the project's .claude/hooks/.
+    sibling = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kit_git_guard.py")
+    path = sibling if os.path.isfile(sibling) else os.path.join(root, GUARD)
     if not os.path.isfile(path):
         raise FileNotFoundError("guard not found at %s" % path)
     spec = importlib.util.spec_from_file_location("kit_git_guard", path)
