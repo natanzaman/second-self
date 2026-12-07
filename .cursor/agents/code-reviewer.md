@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: "Read-only bug and security review of named paths or a diff, returning numbered findings with severity, file and line, how each was confirmed, a fix and a regression test. Also does fix re-checks. Use for the review at the end of a piece of work, in any project without its own reviewer agent. Default route: S tasks, M tasks that are not risky, and each non-risky step review of an L task that has more than one reviewed step; for the whole-diff review of an L task and for risky work at any size use code-reviewer-high. A fix re-check uses the same agent file, so its effort stays as pinned."
+description: "Read-only bug and security review of named paths or a diff, returning numbered findings with severity, file and line, how each was confirmed, a fix and a regression test. Also does fix re-checks. Use for the review at the end of a piece of work, in any project without its own reviewer agent. Default route: S tasks, M tasks that are not risky, and each non-risky step review of an L task that has more than one reviewed step; for the whole-diff review of an L task and for risky work at any size (a diff under a risky path included) use code-reviewer-high. A fix re-check uses the same agent file, so its effort stays as pinned."
 model: claude-sonnet-5-5[context=300k,reasoning_effort=high]
 readonly: true
 ---
