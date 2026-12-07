@@ -1,6 +1,6 @@
 ---
 name: verifier
-description: Runs a project's check or test command, proves review fixes with a proof run, or reads the logs of a failed run, and reports the output verbatim without fixing anything. Use when the orchestrator's own check run fails, or for long or repeated runs it does not want in its own context.
+description: Runs a project's check or test command, proves review fixes with a proof run, runs the closure pass (its own `Closure:` verdict line) for L or risky work, or reads the logs of a failed run, and reports the output verbatim without fixing anything. Use when the orchestrator's own check run fails, or for long or repeated runs it does not want in its own context.
 tools: Bash, Read, Grep, Glob
 model: haiku
 ---

@@ -1,6 +1,6 @@
 ---
 name: code-reviewer-high
-description: "Read-only bug and security review of named paths or a diff, returning numbered findings with severity, file and line, how each was confirmed, a fix and a regression test. Also does fix re-checks. Use for the review at the end of a piece of work, in any project without its own reviewer agent. High route: the whole-diff review of an L task: that single review when only one step was reviewed, otherwise one extra final review of the whole diff, risky steps included; and risky work at any size (performance, security, financial, data loss, a data merge, a destructive or access migration, a state machine). A fix re-check uses the same agent file, so its effort stays as pinned."
+description: "Read-only bug and security review of named paths or a diff, returning numbered findings with severity, file and line, how each was confirmed, a fix and a regression test. Also does fix re-checks. Use for the review at the end of a piece of work, in any project without its own reviewer agent. High route: the whole-diff review of an L task: that single review when only one step was reviewed, otherwise one extra final review of the whole diff, risky steps included; and risky work at any size (performance, security, financial, data loss, a data merge, a destructive or access migration, a state machine), a diff under a risky path included (core.md \"Review flow\"). A fix re-check uses the same agent file, so its effort stays as pinned."
 model: claude-opus-5-5[context=300k,effort=high,fast=false]
 readonly: true
 ---
