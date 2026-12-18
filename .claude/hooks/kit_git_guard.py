@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse hook (matcher "Bash"): block git commands that rewrite or sweep history.
 
-Part of the claude-config kit (kit/hooks/kit_git_guard.py), copied into each project repo
+Part of the agent-config kit (kit/hooks/kit_git_guard.py), copied into each project repo
 as .claude/hooks/kit_git_guard.py so cloud sessions get the same guard rails as Natan's
 machine. Input: the hook JSON on stdin (tool_name, tool_input.command, cwd). Exit 0 = allow;
 exit 2 with the reason on stderr = block.
@@ -23,7 +23,8 @@ Blocked (each message says what to run instead):
   pathspec (. ./ :/ * $(pwd) $(git rev-parse --show-toplevel) ...) / only exclusion
   pathspecs (:!x :^x :(exclude)x); git commit -a / --all / the same pathspecs.
 - git filter-branch, filter-repo, replace, update-ref -d.
-- --no-verify (and git commit -n) as an option of any git command; core.hooksPath set by -c,
+- --no-verify (and git commit -n) as an option of any git command (abbreviated down to
+  --no-veri, or --no-v for git am, which has no other --no-v option); core.hooksPath set by -c,
   --config-env, git config or GIT_CONFIG_* environment words (GIT_CONFIG_GLOBAL and
   GIT_CONFIG_SYSTEM too); alias.*, include.*, includeIf.*, help.autocorrect, push.*,
   remote.*.push and remote.*.mirror set by -c, --config-env or git config, and
@@ -49,7 +50,12 @@ eval, ssh, ...), when a pipeline ends in such a shell (echo '...' | sh), and for
 alias, git submodule foreach, git rebase -x/--exec, git bisect run and git difftool -x.
 << inside ((..)) and $((..)) is a shift, not a here-document. The rest is split on
 ; && || | & ( ) and newlines and tokenised with shlex; redirections (> f, 2>&1) are
-skipped. Every word that is `git` (or ends in /git, any case) starts a git call, wherever it
+skipped. Unquoted braces are expanded as bash and zsh do (`git commit {-n,-q}`,
+`git push ... origin :{main,x}`): a simple command holding them is checked as written and
+once per expansion (with and without the empty words zsh keeps); quoted or escaped braces,
+${...} and groups with no comma or sequence stay literal; a word with more than BRACE_MAX
+results blocks when its command could hold a git or gh word.
+Every word that is `git` (or ends in /git, any case) starts a git call, wherever it
 stands (after env, VAR=value, sudo, xargs ...). A command that mentions git and cannot be
 parsed, or whose here-document never ends and mentions git, is blocked (fail closed).
 Known gaps: git reached through a variable ($G push), a script file, or another language
@@ -103,6 +109,18 @@ CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kit_guar
 OPS = "();<>|&\n"
 _PH = {c: chr(0xE000 + i) for i, c in enumerate(OPS)}  # quoted operator chars, restored later
 _UNPH = str.maketrans({v: k for k, v in _PH.items()})
+# Unquoted { } , as _scan leaves them (brace expansion), undone by _brace_variants.
+_BRACE_OPEN, _BRACE_CLOSE, _BRACE_COMMA = chr(0xE020), chr(0xE021), chr(0xE022)
+_BRACE_MARK = {"{": _BRACE_OPEN, "}": _BRACE_CLOSE, ",": _BRACE_COMMA}
+_BRACE_UNMARK = str.maketrans({_BRACE_OPEN: "{", _BRACE_CLOSE: "}", _BRACE_COMMA: ","})
+BRACE_MAX = 4096  # results of one word
+BRACE_WORK = 1 << 21  # characters built for one simple command's words
+BRACE_DEPTH = 64  # nested comma groups in one word
+# A sequence body: integers (bash 3.2 and zsh; a step, zero padding) or single characters
+# (zsh takes any two characters, `{1..a}` and `{-..0}` too; bash letters only).
+_BRACE_SEQ_RE = re.compile(r"([+-]?\d+)\.\.([+-]?\d+)(?:\.\.([+-]?\d+))?\Z"
+                           r"|(.)\.\.(.)(?:\.\.[+-]?\d+)?\Z", re.S)
+_BRACE_CHAR_SEQ_RE = re.compile(r"\{(.)\.\.(.)", re.S)
 _SUB_RE = re.compile("(\\d+)")  # a $(...) or `...` substitution, by index
 MAX_DEPTH = 8
 GIT_TIMEOUT = 5  # seconds, for the read-only git calls of the protected-push check
@@ -401,15 +419,19 @@ def _dollar_paren(s, i, depth, subs):
     return _sub_paren(s, i + 2, depth, subs)
 
 
-def _scan(s, i, depth, subs, stop_paren, arith=False):
+def _scan(s, i, depth, subs, stop_paren, arith=False, bash=False):
     """Rewrite shell text for shlex: operator chars inside quotes or after a backslash become
     placeholders, substitutions become markers (their text goes to subs), comments and
     here-document bodies are dropped (bodies that run as code go to subs).
 
     Returns (flat text, index). With stop_paren, stops at the `)` that closes a `$(`.
     With arith (inside ((..)) or $((..))), << is a shift, not a here-document.
+    With bash, a bare `{` inside ${...} does not nest: bash ends the expansion at the first
+    unquoted `}` (`${x:-{}`), zsh's nesting is the other reading (review of 378e8ff,
+    problem d; _analyse checks both).
     """
     out, paren, heredocs, line_start, n = [], 0, [], 0, len(s)
+    param = 0  # depth inside ${...}, whose braces and commas are not a brace expansion
     while i < n:
         c = s[i]
         if c == "\\":
@@ -526,17 +548,142 @@ def _scan(s, i, depth, subs, stop_paren, arith=False):
                         _expansions(body, depth, subs)
                 heredocs = []
             line_start = len(out)
-        else:
+        elif s.startswith("${", i):
+            param += 1
+            out.append("${")
+            i += 2
+        elif param and c in "{}":
+            param += -1 if c == "}" else 0 if bash else 1
             out.append(c)
+            i += 1
+        else:
+            out.append(_BRACE_MARK.get(c, c))  # an unquoted { } , (brace expansion)
             i += 1
     if stop_paren:
         raise ParseError("unclosed $(")
     return "".join(out), i
 
 
+def _mark_free(word):
+    return word.translate(_BRACE_UNMARK)
+
+
+def _brace_sequence(s, a, b):
+    """The words of the sequence body s[a:b] ({1..3}, {01..10..2}, {a..e}), None when it is
+    not one, False when it has more than BRACE_MAX words."""
+    m = _BRACE_SEQ_RE.match(s, a, b)
+    if m is None:
+        return None
+    if m.group(1) is not None:
+        lo, hi = int(m.group(1)), int(m.group(2))
+        step = abs(int(m.group(3) or 1)) or 1
+        if abs(hi - lo) // step >= BRACE_MAX:
+            return False
+        ends = (m.group(1).lstrip("+-"), m.group(2).lstrip("+-"))
+        pad = max(map(len, ends)) if any(e.startswith("0") for e in ends) else 0
+        nums = range(lo, hi + 1, step) if lo <= hi else range(lo, hi - 1, -step)
+        return [("-" if k < 0 else "") + str(abs(k)).zfill(pad) for k in nums]
+    lo, hi = ord(m.group(4)), ord(m.group(5))
+    if abs(hi - lo) >= BRACE_MAX:
+        return False
+    return [chr(k) for k in (range(lo, hi + 1) if lo <= hi else range(lo, hi - 1, -1))]
+
+
+def _brace_expand(s, budget):
+    """The words the marked word s expands to (marks undone), or None past BRACE_MAX results,
+    the shared budget (characters built) or BRACE_DEPTH nested comma groups. A group needs a
+    top-level comma or a sequence body; others stay literal ({}, {x}, {ma..x}), as do
+    unmatched braces."""
+    match, commas, stack = {}, {}, []
+    for k, c in enumerate(s):
+        if c == _BRACE_OPEN:
+            stack.append(k)
+            commas[k] = []
+        elif c == _BRACE_CLOSE and stack:
+            match[stack.pop()] = k
+        elif c == _BRACE_COMMA and stack:
+            commas[stack[-1]].append(k)
+
+    def words(a, b, depth=0):
+        if depth > BRACE_DEPTH:
+            return None
+        results, lit, i = [""], a, a
+        while i < b:
+            k = match.get(i) if s[i] == _BRACE_OPEN else None
+            alts = None
+            if k is not None:
+                if commas[i]:
+                    alts = []
+                    bounds = [i] + commas[i] + [k]
+                    for x, y in zip(bounds, bounds[1:]):
+                        part = words(x + 1, y, depth + 1)
+                        if part is None or len(alts) + len(part) > BRACE_MAX:
+                            return None
+                        alts.extend(part)
+                else:
+                    alts = _brace_sequence(s, i + 1, k)
+                    if alts is False:
+                        return None
+            if alts is None:
+                i += 1
+                continue
+            prefix = _mark_free(s[lit:i])
+            if len(results) * len(alts) > BRACE_MAX:
+                return None
+            results = [r + prefix + alt for r in results for alt in alts]
+            budget[0] -= sum(len(r) + 1 for r in results)
+            if budget[0] < 0:
+                return None
+            i = lit = k + 1
+        tail = _mark_free(s[lit:b])
+        return [r + tail for r in results]
+
+    return words(0, len(s))
+
+
+def _may_make_git(word):
+    """An expansion of word could be `git` or `gh` or end in /git or /gh: g and i and t, or g
+    and h, appear in that order (any case), or it holds a character sequence ({f..h}: not
+    two digits)."""
+    low = word.lower()
+    rest = iter(low)
+    if all(c in rest for c in "git"):
+        return True
+    rest = iter(low)
+    if all(c in rest for c in "gh"):
+        return True
+    return any(not (m.group(1).isdigit() and m.group(2).isdigit())
+               for m in _BRACE_CHAR_SEQ_RE.finditer(word))
+
+
+def _brace_variants(seg):
+    """bash and zsh expand unquoted braces before git sees the words (`git commit {-n,-q}`
+    runs git commit -n -q; review of 7d6ed02, finding 2). The segments to check for one
+    simple command whose words hold brace marks (_scan): the words as written (marks undone),
+    and the words after expansion, with the empty words zsh keeps and without them (bash
+    drops them). A word past the expander's limits blocks when any word of its command
+    could make a git or gh word (_may_make_git); else the command, which then holds neither
+    and runs no git, is checked as written."""
+    plain = [_mark_free(w) for w in seg]
+    if not any(_BRACE_OPEN in w for w in seg):
+        return [plain]
+    budget = [BRACE_WORK]
+    keep, drop = [], []
+    for w, p in zip(seg, plain):
+        res = _brace_expand(w, budget) if _BRACE_OPEN in w else [p]
+        if res is None:
+            if any(map(_may_make_git, plain)):
+                raise Blocked(MSG["parse"].format("a brace expansion too large to check"))
+            return [plain]
+        keep.extend(res)
+        drop.extend(r for r in res if r)
+    return [plain, keep] + ([drop] if drop != keep else [])
+
+
 def _pipelines(flat):
     """Split flat text into pipelines: lists of simple commands (lists of words), with
-    redirections dropped. A pipeline ends at any separator other than | |& or `)`."""
+    redirections dropped. A pipeline ends at any separator other than | |& or `)`. A simple
+    command with unquoted braces comes once per _brace_variants list."""
     lex = shlex.shlex(flat, posix=True, punctuation_chars=OPS)
     lex.whitespace = lex.whitespace.replace("\n", "")
     lex.whitespace_split = True
@@ -550,7 +697,7 @@ def _pipelines(flat):
     def end_segment(sep):
         nonlocal cur, group
         if cur:
-            group.append(cur)
+            group.extend(_brace_variants(cur))
         cur = []
         if sep not in _PIPES and sep != ")" and group:
             groups.append(group)
@@ -1193,16 +1340,25 @@ def _check_commit(args, subs):
     _check_paths(paths, subs, "commit_all")
 
 
-def _check_no_verify(args):
+def _no_verify_prefix(sub):
+    """The shortest abbreviation of --no-verify git accepts for sub: git am has no other
+    option starting --no-v, so --no-v is --no-verify there (a name git does not list, an
+    alias, gets it too); commit, merge, push and the rest also have --no-verbose or
+    --no-verify-signatures, so they need --no-veri."""
+    return "--no-v" if sub == "am" or sub not in _GIT_SUBCOMMANDS else "--no-veri"
+
+
+def _check_no_verify(args, sub):
     """--no-verify among the option words; option values and words after -- do not count."""
     skip = False
+    prefix = _no_verify_prefix(sub)
     for a in args:
         if skip:
             skip = False
         elif a == "--":
             return
         elif a.startswith("--"):
-            if a.startswith("--no-veri"):
+            if a.startswith(prefix):
                 raise Blocked(MSG["no_verify"])
             skip = a in _LONG_VALUE
         elif a.startswith("-") and len(a) > 1:
@@ -1414,7 +1570,7 @@ def _check_git(args, st, at_command):
     if sub == "commit":
         _check_commit(rest, st.subs)
     else:
-        _check_no_verify(rest)
+        _check_no_verify(rest, sub)
     if sub == "push":
         _check_push(rest, st, opts)
     elif sub == "tag":
@@ -1486,17 +1642,29 @@ def _assignment_words(seg, ci):
     return seg[:ci]
 
 
-def _analyse(command, depth=0, ctx=None):
-    """Raise Blocked for a blocked git call in command, ParseError when unreadable."""
+def _analyse(command, depth=0, ctx=None, bash=False):
+    """Raise Blocked for a blocked git call in command, ParseError when unreadable. Without
+    bash, a command whose ${...} bash reads differently (_scan) is analysed again as bash
+    reads it. An analysis that passed is not run again for the same command, depth, reading
+    and cwd (review of 8149611, problem f: each level started both readings of every nested
+    command again, so the work grew 4x to 8x per level and a hook timeout fails open)."""
     if depth > MAX_DEPTH:
         raise ParseError("commands nested too deeply")
-    if any("" <= ch <= "" for ch in command):
+    # every placeholder and brace mark _scan uses (U+E000-U+E007, U+E020-U+E022) and the rest
+    # of their block (review of 378e8ff, problem c: the brace marks were outside the range)
+    if any("" <= ch <= "" for ch in command):
         raise ParseError("private-use characters in the command")
     ctx = ctx if ctx is not None else {"cwd": os.getcwd()}
     if "release_guard" not in ctx:
         ctx["release_guard"] = release_guard_enabled()
+    passed = ctx.setdefault("passed", set())  # shared with the dict(ctx) copy below
+    key = (command, depth, bash, ctx["cwd"])
+    if key in passed:
+        return
     st = _State(ctx)
-    flat, _ = _scan(command, 0, depth, st.subs, stop_paren=False)
+    flat, _ = _scan(command, 0, depth, st.subs, stop_paren=False, bash=bash)
+    if not bash and "${" in command and _scan(command, 0, depth, [], False, bash=True)[0] != flat:
+        _analyse(command, depth, dict(ctx), bash=True)  # problem d: bash's reading too
     groups = _pipelines(flat)
     mentions_git = _mentions_git(command)
     for group in groups:
@@ -1536,6 +1704,7 @@ def _analyse(command, depth=0, ctx=None):
             _analyse(code, depth + 1, ctx)
     for sub in st.subs:
         _analyse(sub, depth + 1, ctx)
+    passed.add(key)
 
 
 def decide(hook_input):

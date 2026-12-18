@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cursor beforeShellExecution hook: run the kit's git guard on Cursor's hook input.
 
-Part of the claude-config kit (kit/hooks/kit_cursor_shell_guard.py), copied into each project
+Part of the agent-config kit (kit/hooks/kit_cursor_shell_guard.py), copied into each project
 repo as .cursor/hooks/kit_cursor_shell_guard.py and wired in .cursor/hooks.json, so Cursor
 Cloud Agents and the Cursor CLI get the same guard rails as Claude Code sessions. It holds no
 rules of its own: it loads .claude/hooks/kit_git_guard.py from the same repo and calls its

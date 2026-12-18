@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse hook (matcher "Agent|Task"): ad-hoc subagents must name a model.
 
-Part of the claude-config kit (kit/hooks/kit_agent_model_check.py), copied into each
+Part of the agent-config kit (kit/hooks/kit_agent_model_check.py), copied into each
 project repo as .claude/hooks/kit_agent_model_check.py. Input: the hook JSON on stdin
 (tool_name, tool_input). Exit 0 = allow; exit 2 with the reason on stderr = block.
 
