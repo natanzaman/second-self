@@ -1,15 +1,16 @@
 import type { EntryChanges, TrackDetail } from "@second-self/shared";
 import { beforeEach, describe, expect, test } from "vitest";
 import { DONE_MATCH_SCHEMA, DONE_MATCH_SCHEMA_WITH_TRACKS } from "../src/ai/extraction-schemas";
-import { ai } from "../src/ai";
+import { AiError, ai } from "../src/ai";
 import { db } from "../src/db";
 import type { EntryRow, TrackRow } from "../src/db/schema";
 import { acceptSuggestion, dismissSuggestion, reopenSuggestion } from "../src/domain/suggestions";
+import { correctTranscript } from "../src/domain/transcripts";
 import { createTrack, markDayFromEntry, unmarkDayFromEntry } from "../src/domain/tracks";
 import { addDays, dayIn } from "../src/domain/when";
 import { doneOn } from "../src/pipeline/propose";
 import { RoutedLlm, extracting, item, when, type Found } from "./support/fake-extraction";
-import { Client, activeMoments, client, createOwner, process, runsOf, textEntry } from "./support/helpers";
+import { Client, activeMoments, client, createOwner, currentTranscriptOf, firstAsset, process, runsOf, textEntry } from "./support/helpers";
 import { reloadEvent, reloadSuggestion, reloadTask } from "./support/phase2";
 
 // Tracks, piece 4: what an entry says was done ticks your tracks, on the day it
@@ -351,5 +352,187 @@ describe("what an entry changed, and undo", () => {
 
     // Only what this entry ticked.
     expect((await http.post(`/api/entries/${entry.id}/changes/undo`, { kind: "track_day", id: walked!.id })).status).toBe(404);
+  });
+});
+
+describe("an entry read again", () => {
+  const EMAIL = did("Sent the landlord the email about the heating", "sent the landlord the email");
+  const FOUND = { gym: { items: [did("Went to the gym", "went to the gym")] }, landlord: { items: [EMAIL] } };
+  const newTask = () =>
+    db().insertInto("tasks").values({ title: "Email the landlord about the heating", created_at: new Date(Date.now() - 3 * 86_400_000) }).returningAll().executeTakeFirstOrThrow();
+  /** The whole model, so each reading of the entry answers alike. */
+  const model = (gym: TrackRow, task?: { id: number }) =>
+    new RoutedLlm({
+      extraction: extracting(FOUND),
+      done_match: matchingTracks({ "Went to the gym": [{ target: () => `track:${gym.id}` }], ...(task ? { "Sent the landlord": [{ target: () => `task:${task.id}` }] } : {}) }),
+    });
+  const moveTo = async (entry: Pick<EntryRow, "id">, day: string, llm: RoutedLlm) => {
+    await db().updateTable("entries").set({ occurred_on: day }).where("id", "=", entry.id).execute();
+    return ai.with({ llm }, () => process(entry, { trigger: "correction", force: ["extract", "propose"] }));
+  };
+  const reword = async (entry: Pick<EntryRow, "id">, text: string, llm: RoutedLlm) => {
+    await correctTranscript(await currentTranscriptOf(await firstAsset(entry)), text);
+    return ai.with({ llm }, () => process(entry, { trigger: "correction" }));
+  };
+  const days = async (row: TrackRow) => (await daysOf(row)).map((made) => made.day);
+
+  test("a tick or a closed task you undid is not done again, nor asked about", async () => {
+    const http = await signedIn();
+    const gym = await track({});
+    const task = await newTask();
+    const llm = model(gym, task);
+    const { entry } = await read("I went to the gym and sent the landlord the email.", {}, {}, { llm });
+    const [tick] = await daysOf(gym);
+    expect((await http.post(`/api/entries/${entry.id}/changes/undo`, { kind: "track_day", id: tick!.id })).status).toBe(200);
+    expect((await http.post(`/api/entries/${entry.id}/changes/undo`, { kind: "task", id: task.id })).status).toBe(200);
+
+    await ai.with({ llm }, () => process(entry, { force: ["extract", "propose"] }));
+    expect(await daysOf(gym)).toEqual([]);
+    expect((await reloadTask(task.id)).status).toBe("open");
+    expect(await checks()).toEqual([]);
+
+    // Another entry may still say so.
+    await read("Back again: I went to the gym.", {}, {}, { llm });
+    expect(await days(gym)).toEqual([TODAY]);
+  });
+
+  test("a date put right moves the tick: one row, on the new day; that is not an undo of yours", async () => {
+    const gym = await track({});
+    const llm = model(gym);
+    const { entry } = await read("I went to the gym.", {}, {}, { llm });
+    await moveTo(entry, YESTERDAY, llm);
+    expect(await days(gym)).toEqual([YESTERDAY]);
+    const http = await signedIn();
+    const { ticks } = (await http.get<EntryChanges>(`/api/entries/${entry.id}/changes`)).json;
+    expect(ticks.map((made) => [made.day, made.undone])).toEqual([[YESTERDAY, false]]);
+    await moveTo(entry, TODAY, llm);
+    expect(await days(gym)).toEqual([TODAY]);
+  });
+
+  test("a claim corrected away takes its tick and its closed task with it", async () => {
+    const gym = await track({});
+    const task = await newTask();
+    const llm = model(gym, task);
+    const { entry } = await read("I went to the gym and sent the landlord the email.", {}, {}, { llm });
+    expect([await days(gym), (await reloadTask(task.id)).status]).toEqual([[TODAY], "done"]);
+    await reword(entry, "I stayed at home all day.", llm);
+    expect([await days(gym), (await reloadTask(task.id)).status]).toEqual([[], "open"]);
+  });
+
+  test("a reading that still says so keeps the same tick and closing time, pointing at the passage as it is now", async () => {
+    const gym = await track({});
+    const task = await newTask();
+    const llm = model(gym, task);
+    const { entry } = await read("I went to the gym and sent the landlord the email.", {}, {}, { llm });
+    const [before] = await daysOf(gym);
+    const closed = await reloadTask(task.id);
+    await reword(entry, "Today I went to the gym and sent the landlord the email.", llm);
+    await ai.with({ llm }, () => process(entry, { force: ["extract", "propose"] }));
+    const [moment] = await activeMoments(entry);
+    expect((await daysOf(gym)).map((row) => [row.id, row.day, row.moment_id])).toEqual([[before!.id, TODAY, moment!.id]]);
+    expect(await reloadTask(task.id)).toMatchObject({ status: "done", done_at: closed.done_at, done_moment_id: moment!.id });
+    // Said to be only probable this time: it stays, and is not asked about.
+    llm.handlers.done_match = matchingTracks({ "Went to the gym": [{ target: () => `track:${gym.id}`, certainty: "probable" }], "Sent the landlord": [{ target: () => `task:${task.id}`, certainty: "probable" }] });
+    await ai.with({ llm }, () => process(entry, { force: ["extract", "propose"] }));
+    expect([await days(gym), (await reloadTask(task.id)).status, await checks()]).toEqual([[TODAY], "done", []]);
+  });
+
+  test("a reading with no answer takes nothing back", async () => {
+    const gym = await track({});
+    const task = await newTask();
+    const llm = model(gym, task);
+    const { entry } = await read("I went to the gym and sent the landlord the email.", {}, {}, { llm });
+    const stands = async () => expect([await days(gym), (await reloadTask(task.id)).status]).toEqual([[TODAY], "done"]);
+    const refuse = () => {
+      throw new AiError("no answer");
+    };
+    // The match fails, the match is not what was asked for, the extraction fails, and there is no model at all.
+    await ai.with({ llm: new RoutedLlm({ extraction: extracting(FOUND), done_match: refuse }) }, () => process(entry, { force: ["extract", "propose"] }));
+    await stands();
+    await ai.with({ llm: new RoutedLlm({ extraction: extracting(FOUND), done_match: () => ({}) }) }, () => process(entry, { force: ["extract", "propose"] }));
+    await stands();
+    await reword(entry, "I went to the gym, and sent the landlord the email.", new RoutedLlm({ extraction: refuse }));
+    await stands();
+    await correctTranscript(await currentTranscriptOf(await firstAsset(entry)), "Well, I went to the gym and sent the landlord the email.");
+    await process(entry, { trigger: "correction" });
+    await stands();
+    // Read at last, it says something else.
+    await reword(entry, "I stayed at home all day.", llm);
+    expect([await days(gym), (await reloadTask(task.id)).status]).toEqual([[], "open"]);
+  });
+
+  test("a date put right while the month's budget is used up: the tick stays until the retry moves it", async () => {
+    const gym = await track({});
+    const llm = model(gym);
+    const { entry } = await read("I went to the gym.", {}, {}, { llm });
+    globalThis.process.env.AI_MONTHLY_LIMIT_USD = "0.000001";
+    try {
+      const paused = await moveTo(entry, YESTERDAY, llm);
+      expect([paused.status, await days(gym)]).toEqual(["failed", [TODAY]]);
+    } finally {
+      delete globalThis.process.env.AI_MONTHLY_LIMIT_USD;
+    }
+    await ai.with({ llm }, () => process(entry));
+    expect(await days(gym)).toEqual([YESTERDAY]);
+    // Settled: nothing more is asked.
+    const asked = llm.count("done_match");
+    await ai.with({ llm }, () => process(entry));
+    expect(llm.count("done_match")).toBe(asked);
+  });
+
+  test("a track paused since keeps its tick; a typo in an entry too old to match keeps it, its date put right does not", async () => {
+    const gym = await track({});
+    const llm = model(gym);
+    const { entry } = await read("I went to the gym.", {}, {}, { llm });
+    await db().updateTable("tracks").set({ status: "paused" }).where("id", "=", gym.id).execute();
+    await reword(entry, "I went to the gym!", llm);
+    expect(await days(gym)).toEqual([TODAY]);
+
+    await db().updateTable("tracks").set({ status: "active" }).where("id", "=", gym.id).execute();
+    const old = addDays(TODAY, -20);
+    await db().updateTable("entries").set({ occurred_on: old }).where("id", "=", entry.id).execute();
+    await db().updateTable("track_days").set({ day: old }).where("track_id", "=", gym.id).execute();
+    await reword(entry, "I went to the gym.", llm);
+    expect(await days(gym)).toEqual([old]);
+    await moveTo(entry, addDays(TODAY, -21), llm);
+    expect(await days(gym)).toEqual([]);
+  });
+
+  test("what you confirmed or changed by hand is left alone", async () => {
+    const gym = await track({});
+    const swim = await track({ title: "Swim" });
+    const task = await newTask();
+    const llm = new RoutedLlm({
+      extraction: extracting({ gym: { items: [did("Went to the gym", "went to the gym"), did("Swam", "swam")] }, landlord: { items: [EMAIL] } }),
+      done_match: matchingTracks({
+        "Went to the gym": [{ target: () => `track:${gym.id}` }],
+        Swam: [{ target: () => `track:${swim.id}`, certainty: "probable" }],
+        "Sent the landlord": [{ target: () => `task:${task.id}`, certainty: "probable" }],
+      }),
+    });
+    const { entry } = await read("I went to the gym, swam and sent the landlord the email.", {}, {}, { llm });
+    for (const check of await checks()) await acceptSuggestion(check.id);
+    const http = await signedIn();
+    expect((await http.request("PUT", `/api/tracks/${gym.id}/days/${TODAY}`, { body: { note: "Legs" } })).status).toBe(200);
+    await reword(entry, "I stayed at home all day.", llm);
+    expect([await days(gym), await days(swim), (await reloadTask(task.id)).status]).toEqual([[TODAY], [TODAY], "done"]);
+  });
+
+  test("two entries that say the same day: putting one right leaves the day to the other, which can undo it", async () => {
+    const gym = await track({});
+    const llm = model(gym);
+    const { entry: first } = await read("I went to the gym.", {}, {}, { llm });
+    const { entry: second } = await read("Tired: I went to the gym this morning.", {}, {}, { llm });
+    const third = (await read("I went to the gym with Dan.", {}, {}, { llm })).entry;
+    await reword(third, "I met Dan.", llm); // no longer says so: not handed the day
+    await reword(first, "I stayed at home all day.", llm);
+    const [passage] = await activeMoments(second);
+    expect((await daysOf(gym)).map((row) => [row.day, row.moment_id])).toEqual([[TODAY, passage!.id]]);
+
+    const http = await signedIn();
+    const { ticks } = (await http.get<EntryChanges>(`/api/entries/${second.id}/changes`)).json;
+    expect(ticks.map((made) => [made.kind, made.day, made.undone])).toEqual([["track_day", TODAY, false]]);
+    expect((await http.post(`/api/entries/${second.id}/changes/undo`, { kind: "track_day", id: ticks[0]!.id })).status).toBe(200);
+    expect(await daysOf(gym)).toEqual([]);
   });
 });

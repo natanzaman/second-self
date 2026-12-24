@@ -289,7 +289,11 @@ export interface Superseded {
   entity_ids: number[];
 }
 
-/** Withdraws the pending suggestions that grew from these extracted items. What you already decided stays. */
+/**
+ * Withdraws the pending suggestions that grew from these extracted items or
+ * moments. What you already decided stays, and so does a check-in: it belongs
+ * to a reminder you accepted, which would be left with no way to answer it.
+ */
 export async function withdrawSuggestions(scope: { itemIds?: number[]; momentIds?: number[] }, conn: Db = db()): Promise<number> {
   let withdrawn = 0;
   const now = new Date();
@@ -299,6 +303,7 @@ export async function withdrawSuggestions(scope: { itemIds?: number[]; momentIds
       .set({ status: "withdrawn", decided_at: now, updated_at: now })
       .where("status", "=", "pending")
       .where("extracted_item_id", "in", scope.itemIds)
+      .where("kind", "!=", "check_in")
       .returning("id")
       .execute();
     withdrawn += rows.length;
@@ -309,6 +314,7 @@ export async function withdrawSuggestions(scope: { itemIds?: number[]; momentIds
       .set({ status: "withdrawn", decided_at: now, updated_at: now })
       .where("status", "=", "pending")
       .where("moment_id", "in", scope.momentIds)
+      .where("kind", "!=", "check_in")
       .returning("id")
       .execute();
     withdrawn += rows.length;
