@@ -101,10 +101,11 @@ async function byModel(sentences: Sentence[], rulebook: Rulebook): Promise<Plan>
   let provider = llm.provider;
   let model = llm.model;
 
+  const reuse = sentences.length > window; // the same instructions go out with every window
   for (let base = 0; base < sentences.length; base += window) {
     const slice = sentences.slice(base, base + window);
     const numbered = slice.map((sentence, index) => `${index + 1}. ${sentence.text}`).join("\n");
-    const result = await llm.json({ instructions: rulebook.instructions, input: numbered, schema: MOMENTS_SCHEMA });
+    const result = await llm.json({ instructions: rulebook.instructions, input: numbered, schema: MOMENTS_SCHEMA, ...(reuse && { reuse }) });
     for (const span of validate(result.data.moments, slice.length)) spans.push({ first: span.first + base, last: span.last + base, label: span.label });
     for (const [key, value] of Object.entries(result.usage)) usage[key] = (usage[key] ?? 0) + Math.trunc(Number(value) || 0);
     costs.push(result.cost_usd);

@@ -1,5 +1,5 @@
 import type { PassName, RunTrigger } from "@second-self/shared";
-import { withMeter, type Meter } from "../ai/metering";
+import { meterSpent, withMeter, type Meter } from "../ai/metering";
 import { db, json } from "../db";
 import type { PipelineRunRow, Rulebook } from "../db/schema";
 import { fetchRulebook, rulebookLabel } from "../domain/rulebooks";
@@ -62,6 +62,8 @@ export async function recordRun(
 
   // Each paid call is checked against the budget first and counted as it returns.
   const meter: Meter = { costs: [], gate: checkBudget };
+  // What the paid calls are known to have cost, or null when none has a known price.
+  const spent = () => (meter.costs.some((cost) => cost !== null) ? Math.round(meterSpent(meter) * 1e6) / 1e6 : null);
   try {
     const outcome = await withMeter(meter, () => work(row, rulebook));
     return await finish({
@@ -70,13 +72,13 @@ export async function recordRun(
       provider: outcome.provider ?? null,
       model: outcome.model ?? null,
       usage: json(outcome.usage ?? {}),
-      cost_usd: outcome.cost_usd ?? null,
+      // The meter saw every paid call, also those the outcome leaves out: answers
+      // thrown away for the rules, and embeddings made beside a model's answer.
+      cost_usd: spent() ?? outcome.cost_usd ?? null,
     });
   } catch (error) {
     // A run that fails still records what it paid for, so the budget sees it.
-    const known = meter.costs.filter((cost): cost is number => cost !== null);
-    const spent = known.length > 0 ? Math.round(known.reduce((sum, cost) => sum + cost, 0) * 1e6) / 1e6 : null;
-    await finish({ status: "failed", cost_usd: spent, error: `${(error as Error).constructor.name}: ${(error as Error).message}` });
+    await finish({ status: "failed", cost_usd: spent(), error: `${(error as Error).constructor.name}: ${(error as Error).message}` });
     throw error;
   }
 }
