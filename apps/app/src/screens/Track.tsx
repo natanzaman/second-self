@@ -154,6 +154,7 @@ export function TrackPage() {
       <T accessibilityRole="header" testID="track-page-title" style={displayType(theme, { fontSize: 40, lineHeight: 44, letterSpacing: -0.6 })}>
         {track.title}
       </T>
+      {track.cue && <T testID="track-cue" style={{ marginTop: 6 }}>{track.cue}</T>}
       <T variant="small" soft testID="track-meta" style={{ marginTop: 6 }}>
         {meta.join(" · ")}
       </T>

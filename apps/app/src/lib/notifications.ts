@@ -27,6 +27,8 @@ export interface PlannedNudge {
   identifier: string;
   track_id: number;
   title: string;
+  /** Shown under the title. */
+  cue: string | null;
   day: string;
   /** The nudge time on that day, on the phone's clock. */
   at: Date;
@@ -67,7 +69,7 @@ export function plannedNudges(tracks: Track[], now: Date): PlannedNudge[] {
       if (!due) continue;
       const at = onDay(day, track.nudge_time);
       if (at.getTime() <= now.getTime()) continue;
-      nudges.push({ identifier: `track-${track.id}-${day}`, track_id: track.id, title: track.title, day, at });
+      nudges.push({ identifier: `track-${track.id}-${day}`, track_id: track.id, title: track.title, cue: track.cue ?? null, day, at });
     }
   }
   return nudges.sort((a, b) => a.at.getTime() - b.at.getTime());

@@ -63,6 +63,7 @@ export function TrackCard({ track, onMark, onOpen, markable, problem, busy }: Ca
               {shapeText(track)}
             </T>
           </View>
+          {track.cue && <T variant="small" soft testID="track-cue" numberOfLines={2}>{track.cue}</T>}
           {visual}
           {standing && (
             <T variant="small" color={good ? colors.ok : colors.inkSoft} style={{ fontSize: 12 }} testID="track-standing">

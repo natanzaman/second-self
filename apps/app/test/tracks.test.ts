@@ -23,6 +23,7 @@ function track(values: Partial<Track> & Pick<Track, "kind">, stats: Partial<Trac
     started_on: "2026-11-16",
     status: "active",
     nudge_time: null,
+    cue: null,
     target_per_day: null,
     unit: null,
     days_of_week: null,

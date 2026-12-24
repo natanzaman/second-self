@@ -8,7 +8,8 @@ import type { Channel, Delivery, PushMessage } from "./index";
 // ordinary HTTPS POST to the push service the browser named.
 //
 // The page's service worker receives `{ "reminder_id": 12, "title": "..." }`
-// and shows it; a track's nudge is `{ "track_id": 3, "title": "...", "url": "/tracks/3" }`.
+// and shows it; a track's nudge is `{ "track_id": 3, "title": "...", "url": "/tracks/3" }`,
+// with its cue as "body" when it has one.
 
 const TIMEOUT_MS = 10_000;
 

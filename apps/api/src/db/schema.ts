@@ -430,6 +430,8 @@ export interface TracksTable {
   started_on: DateString;
   status: Generated<string>;
   nudge_time: string | null;
+  /** The owner's words for when they will do it, or (avoid) what they do instead. */
+  cue: Generated<string | null>;
   target_per_day: Numeric;
   unit: string | null;
   days_of_week: ColumnType<number[] | null, number[] | null | undefined, number[] | null>;

@@ -50,6 +50,7 @@ export function TrackForm({ track, onSaved, onCancel }: Props) {
   const [newGroup, setNewGroup] = useState<string | null>(null);
   const [nudging, setNudging] = useState(!!track?.nudge_time);
   const [nudge, setNudge] = useState<string | null>(track?.nudge_time ?? "08:00");
+  const [cue, setCue] = useState(track?.cue ?? "");
   const [notes, setNotes] = useState(track?.notes ?? "");
   const [startedOn, setStartedOn] = useState<string | null>(track?.started_on ?? null);
   const [busy, setBusy] = useState(false);
@@ -81,6 +82,7 @@ export function TrackForm({ track, onSaved, onCancel }: Props) {
     const counted = countable && counting;
     const valued = kind === "goal" && byValue;
     return {
+      cue: kind === "goal" ? null : cue.trim() || null,
       target_per_day: counted ? countValue : null,
       unit: (counted || valued) && unit.trim() ? unit.trim() : null,
       days_of_week: kind === "weekly" && byDays ? [...days].sort((a, b) => a - b) : null,
@@ -176,6 +178,8 @@ export function TrackForm({ track, onSaved, onCancel }: Props) {
           </T>
         </View>
       )}
+
+      {kind !== "goal" && <Field label={kind === "avoid" ? "Instead" : "When"} value={cue} onChangeText={setCue} maxLength={200} placeholder={kind === "avoid" ? "When I want one, I ..." : "After my morning coffee"} />}
 
       {kind === "goal" && (
         <View style={{ gap: 14 }}>

@@ -91,6 +91,7 @@ function Tile({ track, busy, onMark }: { track: Track; busy: boolean; onMark(bod
       <T variant="small" weight="medium" style={{ fontSize: 14 }}>
         {track.title}
       </T>
+      {track.cue && <T variant="small" soft testID="track-cue" numberOfLines={2} style={{ fontSize: 12, lineHeight: 16 }}>{track.cue}</T>}
       <T variant="small" color={kept ? colors.ok : colors.inkSoft} style={{ fontSize: 11, lineHeight: 15 }}>
         {sub}
       </T>
