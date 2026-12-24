@@ -1,8 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { resetConfig } from "../src/config";
 import { buildApp } from "../src/http/app";
 import { Client, createOwner } from "./support/helpers";
@@ -110,5 +111,86 @@ describe("what stays public", () => {
     });
     expect(preflight.statusCode).toBe(204);
     expect(preflight.headers["access-control-allow-origin"]).toBe("http://localhost:8081");
+  });
+});
+
+// The web build leaves .br and .gz siblings next to its text files.
+describe("the web app's compressed files", () => {
+  const PAGE = "<!doctype html><title>Second Self</title>";
+  const SCRIPT = "console.log('app')";
+  const SCRIPT_URL = "/_expo/static/js/app-abc.js";
+  const FORMS = [
+    ["index.html", PAGE],
+    [path.join("_expo", "static", "js", "app-abc.js"), SCRIPT],
+  ] as const;
+  const get = (app: FastifyInstance, url: string, headers: Record<string, string> = {}, method: "GET" | "HEAD" = "GET") => app.inject({ method, url, headers });
+
+  beforeEach(() => {
+    for (const [file, text] of FORMS) {
+      writeFileSync(path.join(web, `${file}.br`), brotliCompressSync(text));
+      writeFileSync(path.join(web, `${file}.gz`), gzipSync(text));
+    }
+  });
+  afterEach(() => {
+    for (const [file] of FORMS) for (const form of ["br", "gz"]) rmSync(path.join(web, `${file}.${form}`), { force: true });
+  });
+
+  test("go to a browser that takes them, with every header the plain file has", async () => {
+    const { app } = await build();
+    const same = ["cache-control", "content-type", "content-security-policy", "referrer-policy", "permissions-policy", "vary"];
+
+    for (const [url, text] of [["/", PAGE], ["/today", PAGE], ["/index.html", PAGE], [SCRIPT_URL, SCRIPT]] as const) {
+      const plain = await get(app, url);
+      expect([url, plain.statusCode, plain.headers["content-encoding"], plain.body]).toEqual([url, 200, undefined, text]);
+      expect(plain.headers.vary).toMatch(/accept-encoding/i);
+      expect(plain.headers["cache-control"]).toBe(url === SCRIPT_URL ? "public, max-age=31536000, immutable" : "no-cache");
+      expect(plain.headers["content-type"]).toMatch(url === SCRIPT_URL ? "javascript" : "text/html");
+      if (url !== SCRIPT_URL) for (const header of ["content-security-policy", "referrer-policy", "permissions-policy"]) expect(plain.headers[header]).toBeTruthy();
+
+      for (const [accept, encoding, open] of [["gzip, deflate, br, zstd", "br", brotliDecompressSync], ["gzip", "gzip", gunzipSync]] as const) {
+        const packed = await get(app, url, { "accept-encoding": accept });
+        expect([url, packed.statusCode, packed.headers["content-encoding"]]).toEqual([url, 200, encoding]);
+        expect(open(packed.rawPayload).toString()).toBe(text);
+        expect(same.map((header) => packed.headers[header])).toEqual(same.map((header) => plain.headers[header]));
+        // Two forms of one address must not pass for each other in a cache.
+        expect(packed.headers.etag).not.toBe(plain.headers.etag);
+      }
+    }
+  });
+
+  test("answer HEAD, ranges and an unchanged copy as the plain file does", async () => {
+    const { app } = await build();
+    const br = { "accept-encoding": "br" };
+    const whole = brotliCompressSync(SCRIPT);
+
+    const head = await get(app, SCRIPT_URL, br, "HEAD");
+    expect([head.statusCode, head.headers["content-encoding"], head.headers["content-length"], head.body]).toEqual([200, "br", String(whole.length), ""]);
+    expect((await get(app, "/", br, "HEAD")).headers["content-encoding"]).toBe("br");
+
+    const part = await get(app, SCRIPT_URL, { range: "bytes=0-6" });
+    expect([part.statusCode, part.headers["content-range"], part.body]).toEqual([206, `bytes 0-6/${SCRIPT.length}`, SCRIPT.slice(0, 7)]);
+    const packedPart = await get(app, SCRIPT_URL, { ...br, range: "bytes=0-6" });
+    expect([packedPart.statusCode, packedPart.headers["content-range"], packedPart.headers["content-encoding"]]).toEqual([206, `bytes 0-6/${whole.length}`, "br"]);
+    expect(packedPart.rawPayload.equals(whole.subarray(0, 7))).toBe(true);
+
+    expect((await get(app, SCRIPT_URL, { ...br, "if-none-match": String(head.headers.etag) })).statusCode).toBe(304);
+  });
+
+  test("may be missing: the next form, then the plain file, is sent", async () => {
+    unlinkSync(path.join(web, "index.html.br"));
+    const { app } = await build();
+    const next = await get(app, "/", { "accept-encoding": "gzip, br" });
+    expect([next.statusCode, next.headers["content-encoding"], gunzipSync(next.rawPayload).toString()]).toEqual([200, "gzip", PAGE]);
+
+    const icon = await get(app, "/favicon.ico", { "accept-encoding": "gzip, br" });
+    expect([icon.statusCode, icon.headers["content-encoding"], icon.body]).toEqual([200, undefined, "icon"]);
+    expect((await get(app, "/missing.js", { "accept-encoding": "gzip, br" })).statusCode).toBe(404);
+  });
+
+  test("open nothing else: an unknown /api/ address and a plain route still need a sign-in", async () => {
+    const { app } = await build();
+    for (const url of ["/api/nothing.js", "/api/nothing.js.br", `/api${SCRIPT_URL}.br`, "/internal/report"]) {
+      expect([url, (await get(app, url, { "accept-encoding": "br" })).statusCode]).toEqual([url, 401]);
+    }
   });
 });

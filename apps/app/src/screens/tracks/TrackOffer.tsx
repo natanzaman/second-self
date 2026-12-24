@@ -1,4 +1,5 @@
-import { TRACK_OFFER_KINDS, type Suggestion, type SuggestionProposal, type Track, type TrackGroup, type TrackOfferKind } from "@second-self/shared";
+import type { Suggestion, SuggestionProposal, Track, TrackGroup, TrackOfferKind } from "@second-self/shared";
+import { TRACK_OFFER_KINDS } from "@second-self/shared/values";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { api } from "../../lib/api";
