@@ -1,5 +1,5 @@
 import { usePathname, useRouter } from "expo-router";
-import { useCallback, useEffect, type ComponentRef, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, useWindowDimensions, View, type ScrollViewProps } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -7,6 +7,8 @@ import { refreshInboxCount, useInboxCount } from "../lib/inbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { statusBarStyle } from "../looks";
 import { displayType, size, space, useTheme } from "../theme";
+import { Enter, Slide } from "./Motion";
+import { tabIndicatorX, tabWidth } from "./motionValues";
 import { T } from "./Text";
 
 // A phone has room for five tabs. Inbox is reached from Today, Search from the
@@ -34,6 +36,10 @@ const RAIL = [
 
 /** The height of a skin's cover band below a phone's status bar. */
 const COVER_BAND = 10;
+
+/** The phone tab bar: the widest a tab gets, and the space between two. */
+const TAB_MAX = 144;
+const TAB_GAP = 4;
 
 export function useWide(): boolean {
   return useWindowDimensions().width >= space.wide;
@@ -84,12 +90,16 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, []);
 
-  const links = (wide ? RAIL : TABS).map((place) => {
+  const [barWidth, setBarWidth] = useState(0);
+  let currentTab = -1;
+
+  const links = (wide ? RAIL : TABS).map((place, index) => {
     // On a phone the inbox lives under Today and Search under Timeline, so that is where you are when one is open.
     const current =
       place.href === "/"
         ? pathname === "/"
         : pathname.startsWith(place.href) || (!wide && ((place.href === "/today" && pathname.startsWith("/inbox")) || (place.href === "/timeline" && pathname.startsWith("/search"))));
+    if (current) currentTab = index;
     const sending = place.href === "/" ? waiting : 0;
     const suggested = place.href === (wide ? "/inbox" : "/today") ? inbox : 0;
     const count = sending || suggested;
@@ -102,13 +112,13 @@ export function Shell({ children }: { children: ReactNode }) {
         // On the web this is how a link says it is the page you are on.
         {...(Platform.OS === "web" && current ? { "aria-current": "page" } : null)}
         onPress={() => go(place.href)}
-        style={
+        style={({ pressed }) => [
           wide
             ? { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 8, backgroundColor: current ? colors.paperRaised : "transparent", flexDirection: "row", alignItems: "center" }
-            : { flex: 1, maxWidth: 144, alignItems: "center", justifyContent: "center" }
-        }
+            : { flex: 1, maxWidth: TAB_MAX, alignItems: "center", justifyContent: "center" },
+          { opacity: pressed ? 0.6 : 1 },
+        ]}
       >
-        {!wide && current && <View style={{ position: "absolute", top: -1, width: "44%", height: 3, backgroundColor: colors.ink, borderBottomLeftRadius: 3, borderBottomRightRadius: 3 }} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <T weight="medium" color={current ? colors.ink : wide && cover ? onCover : colors.inkSoft}>
             {place.name}
@@ -124,6 +134,8 @@ export function Shell({ children }: { children: ReactNode }) {
       </Pressable>
     );
   });
+
+  const indicatorWidth = tabWidth(TABS.length, barWidth, TAB_MAX, TAB_GAP) * 0.44;
 
   return (
     <View style={{ flex: 1, flexDirection: wide ? "row" : "column", backgroundColor: wide && cover ? cover : colors.paper }}>
@@ -153,10 +165,11 @@ export function Shell({ children }: { children: ReactNode }) {
       {!wide && (
         <View
           accessibilityRole={Platform.OS === "web" ? ("navigation" as never) : undefined}
+          onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
           style={{
             flexDirection: "row",
             justifyContent: "center",
-            gap: 4,
+            gap: TAB_GAP,
             height: space.navHeight + insets.bottom,
             paddingBottom: insets.bottom,
             backgroundColor: colors.paper,
@@ -165,6 +178,13 @@ export function Shell({ children }: { children: ReactNode }) {
           }}
         >
           {links}
+          {barWidth > 0 && currentTab >= 0 && (
+            <Slide
+              x={tabIndicatorX(currentTab, TABS.length, barWidth, TAB_MAX, TAB_GAP) - indicatorWidth / 2}
+              span={barWidth}
+              style={{ top: -1, width: indicatorWidth, height: 3, backgroundColor: colors.ink, borderBottomLeftRadius: 3, borderBottomRightRadius: 3 }}
+            />
+          )}
         </View>
       )}
     </View>
@@ -179,6 +199,7 @@ export function Screen({ children, contentContainerStyle, scrollRef, ...rest }: 
   const wide = useWide();
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
+  const pathname = usePathname();
   // On a wide screen a skin's page lies on its cover; on a phone the cover is a band across the top.
   const onCover = wide && !!colors.cover;
   return (
@@ -201,7 +222,9 @@ export function Screen({ children, contentContainerStyle, scrollRef, ...rest }: 
         contentContainerStyle,
       ]}
     >
-      {children}
+      <Enter trigger={pathname} style={{ flexGrow: 1 }}>
+        {children}
+      </Enter>
     </ScrollView>
   );
 }
