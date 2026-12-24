@@ -1,6 +1,6 @@
 import type { LookBackDay, LookBackYear } from "@second-self/shared";
-import { memo, useCallback, useMemo, useState } from "react";
-import { Pressable, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { AccessibilityInfo, Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { dayAndMonth, fromISODate, weekday } from "../../lib/dates";
 import { dayLabel, monthCells, monthsOf, strengths, type MonthCell, type Strength } from "../../lib/lookBack";
 import { useTheme } from "../../theme";
@@ -11,13 +11,20 @@ import { DayEntries } from "./DayEntries";
 /** How solid the ink is at each strength. */
 const INK: Record<Strength, number> = { 1: 0.25, 2: 0.48, 3: 0.72, 4: 1 };
 
+/** A day on a phone: big enough for a thumb, and apart from the ones beside it. */
+const CELL = 30;
+const GAP = 5;
+
 /**
  * Twelve small months, each day with an entry a square of ink. Pressing one
- * opens that day under its row of months. Give it a `key` of the year.
+ * opens that day under its row of months. Wide, there are three to a row; on a
+ * phone each has a row to itself, its name in the margin. Give it a `key` of
+ * the year.
  */
 export function YearGrid({ data, version }: { data: LookBackYear; version: number }) {
   const { colors } = useTheme();
-  const perRow = useWide() ? 3 : 2;
+  const wide = useWide();
+  const perRow = wide ? 3 : 1;
   const [open, setOpen] = useState<string | null>(null);
   const toggle = useCallback((date: string) => setOpen((current) => (current === date ? null : date)), []);
   const days = useMemo(() => new Map(data.days.map((day) => [day.date, day])), [data.days]);
@@ -32,14 +39,12 @@ export function YearGrid({ data, version }: { data: LookBackYear; version: numbe
         <View key={row[0]} style={{ gap: 18 }}>
           <View style={{ flexDirection: "row", gap: 22 }}>
             {row.map((month) => (
-              <Month key={month} month={month} today={data.today} days={days} levels={levels} open={shown?.startsWith(month) ? shown : null} onToggle={toggle} />
+              <Month key={month} beside={!wide} month={month} today={data.today} days={days} levels={levels} open={shown?.startsWith(month) ? shown : null} onToggle={toggle} />
             ))}
           </View>
           {shown && row.includes(shown.slice(0, 7)) && (
             <View testID="look-back-panel" style={{ paddingVertical: 18, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.line, gap: 14 }}>
-              <T accessibilityRole="header" weight="semibold">
-                {`${weekday(shown)}, ${dayAndMonth(shown)}`}
-              </T>
+              <PanelHeading key={shown} date={shown} />
               <DayEntries key={shown} date={shown} version={version} />
             </View>
           )}
@@ -49,7 +54,24 @@ export function YearGrid({ data, version }: { data: LookBackYear; version: numbe
   );
 }
 
+/** Names the day that opened, and takes the focus, so a screen reader or a keyboard goes on from it. */
+function PanelHeading({ date }: { date: string }) {
+  const heading = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (!heading.current) return;
+    if (Platform.OS === "web") (heading.current as unknown as HTMLElement).focus({ preventScroll: true });
+    else AccessibilityInfo.sendAccessibilityEvent(heading.current, "focus");
+  }, []);
+  return (
+    <View ref={heading} accessible tabIndex={-1} accessibilityRole="header">
+      <T weight="semibold">{`${weekday(date)}, ${dayAndMonth(date)}`}</T>
+    </View>
+  );
+}
+
 interface MonthProps {
+  /** Its name in the margin beside it, rather than above. */
+  beside: boolean;
   month: string;
   today: string;
   days: Map<string, LookBackDay>;
@@ -59,25 +81,38 @@ interface MonthProps {
   onToggle(date: string): void;
 }
 
-const Month = memo(function Month({ month, today, days, levels, open, onToggle }: MonthProps) {
+const Month = memo(function Month({ beside, month, today, days, levels, open, onToggle }: MonthProps) {
   const weeks = useMemo(() => monthCells(month, today, days, levels), [month, today, days, levels]);
+  const narrow = useWindowDimensions().width < 360;
+  const ahead = month > today.slice(0, 7);
   return (
-    <View style={{ flex: 1 }}>
-      <T variant="small" weight="medium" soft={month > today.slice(0, 7)} style={{ marginBottom: 5 }}>
-        {fromISODate(`${month}-01`).toLocaleDateString(undefined, { month: "long" })}
+    <View style={beside ? { flex: 1, flexDirection: "row" } : { flex: 1 }}>
+      <T variant="small" weight="medium" soft={ahead} numberOfLines={1} style={beside ? { flex: 1, maxWidth: 120, lineHeight: CELL } : { marginBottom: 5 }}>
+        {fromISODate(`${month}-01`).toLocaleDateString(undefined, { month: beside && narrow ? "short" : "long" })}
       </T>
-      {weeks.map((week, index) => (
-        <View key={index} style={{ flexDirection: "row" }}>
-          {week.map((cell, place) => (cell?.day ? <Day key={place} cell={cell} day={cell.day} open={cell.date === open} onToggle={onToggle} /> : <Blank key={place} cell={cell} />))}
+      {/* A month still to come is only its name on a phone, not a screenful of blanks. */}
+      {!(beside && ahead) && (
+        <View style={{ gap: GAP }}>
+          {weeks.map((week, index) => (
+            <View key={index} style={{ flexDirection: "row", gap: GAP }}>
+              {week.map((cell, at) => {
+                const place = beside ? fixed : shared;
+                return cell?.day ? <Day key={at} cell={cell} day={cell.day} open={cell.date === open} place={place} onToggle={onToggle} /> : <Blank key={at} cell={cell} place={place} />;
+              })}
+            </View>
+          ))}
         </View>
-      ))}
+      )}
     </View>
   );
 });
 
-const place = { flex: 1, aspectRatio: 1, padding: 1.5 } as const;
+/** The size of a day: its own on a phone, a seventh of the month when wide. */
+const fixed = { width: CELL, height: CELL } as const;
+const shared = { flex: 1, aspectRatio: 1 } as const;
+type Place = typeof fixed | typeof shared;
 
-function Day({ cell, day, open, onToggle }: { cell: MonthCell; day: LookBackDay; open: boolean; onToggle(date: string): void }) {
+function Day({ cell, day, open, place, onToggle }: { cell: MonthCell; day: LookBackDay; open: boolean; place: Place; onToggle(date: string): void }) {
   const { colors } = useTheme();
   return (
     <Pressable
@@ -99,7 +134,7 @@ function Day({ cell, day, open, onToggle }: { cell: MonthCell; day: LookBackDay;
 }
 
 /** A place with nothing to open: an empty day (a faint outline, today's in ink), a day to come, or no day at all. */
-function Blank({ cell }: { cell: MonthCell | null }) {
+function Blank({ cell, place }: { cell: MonthCell | null; place: Place }) {
   const { colors } = useTheme();
   return (
     <View aria-hidden style={place}>

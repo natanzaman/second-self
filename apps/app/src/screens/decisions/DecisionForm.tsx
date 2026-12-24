@@ -4,6 +4,8 @@ import { View } from "react-native";
 import { api } from "../../lib/api";
 import { today } from "../../lib/dates";
 import { CONFIDENCE_CHOICES, reviewDay } from "../../lib/decisions";
+import { newId } from "../../lib/outbox";
+import { saveIds } from "../../lib/saveIds";
 import { confirm } from "../../ui/confirm";
 import { Button, Choices, Field, Notice, Row } from "../../ui/controls";
 import { DateField } from "../../ui/DateField";
@@ -29,6 +31,7 @@ export function DecisionForm({ decision, onSaved, onCancel }: Props) {
   const [decidedOn, setDecidedOn] = useState<string | null>(decision?.decided_on ?? null);
   const [review, setReview] = useState<ReviewPick>(() => (decision ? pickFor(decision.review_on) : { ...pickFor(null), choice: "quarter" }));
   const { busy, problem, setProblem, save } = useSaving();
+  const [idFor] = useState(() => saveIds(newId));
 
   // Once it has been looked at again there is no day left to choose.
   const looked = !!decision && decision.verdict !== null;
@@ -48,7 +51,7 @@ export function DecisionForm({ decision, onSaved, onCancel }: Props) {
       () =>
         decision
           ? api<DecisionResponse>(`/api/decisions/${decision.id}`, { method: "PATCH", body: body satisfies UpdateDecisionRequest })
-          : api<DecisionResponse>("/api/decisions", { method: "POST", body: body satisfies CreateDecisionRequest }),
+          : api<DecisionResponse>("/api/decisions", { method: "POST", body: { ...body, client_uid: idFor(body) } satisfies CreateDecisionRequest }),
       (response) => onSaved(response.decision),
     );
   }

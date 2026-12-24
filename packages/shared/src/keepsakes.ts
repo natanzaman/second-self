@@ -10,7 +10,11 @@ import type { EntityKind } from "./phase2";
 
 // --- letters ------------------------------------------------------------------
 
-/** A letter to a later self. Its text is only sent once it has been opened. */
+/**
+ * A letter to a later self. The app is only sent its text once it has been
+ * opened. The full export (GET /api/export) does include the text of sealed
+ * letters, because an export is complete.
+ */
 export interface Letter {
   id: number;
   /** The day it was written. */
@@ -67,17 +71,18 @@ export interface ChapterList {
   archived_count: number;
 }
 
-/** POST /api/chapters -> { chapter } (201). 422 when it ends before it starts. Chapters may overlap. */
+/** POST /api/chapters -> { chapter } (201, or 200 when client_uid was already saved). 422 when it ends before it starts. Chapters may overlap. */
 export const createChapterRequest = z.object({
   title: z.string().trim().min(1).max(200),
   note: z.string().max(10_000).nullish(),
   starts_on: isoDate,
   ends_on: isoDate.nullish(),
+  client_uid: z.string().min(1).max(200).optional(),
 });
 export type CreateChapterRequest = z.input<typeof createChapterRequest>;
 
 /** PATCH /api/chapters/:id -> { chapter }. POST /api/chapters/:id/archive and .../unarchive -> { chapter }. */
-export const updateChapterRequest = createChapterRequest.partial();
+export const updateChapterRequest = createChapterRequest.omit({ client_uid: true }).partial();
 export type UpdateChapterRequest = z.input<typeof updateChapterRequest>;
 export interface ChapterResponse {
   chapter: Chapter;
@@ -132,7 +137,7 @@ export interface DecisionList {
   archived_count: number;
 }
 
-/** POST /api/decisions -> { decision } (201). decided_on defaults to today and cannot be later; review_on must be after decided_on. */
+/** POST /api/decisions -> { decision } (201, or 200 when client_uid was already saved). decided_on defaults to today and cannot be later; review_on must be after decided_on. */
 export const createDecisionRequest = z.object({
   title: z.string().trim().min(1).max(300),
   why: z.string().max(20_000).nullish(),
@@ -140,11 +145,12 @@ export const createDecisionRequest = z.object({
   confidence: z.number().int().min(0).max(100).nullish(),
   decided_on: isoDate.optional(),
   review_on: isoDate.nullish(),
+  client_uid: z.string().min(1).max(200).optional(),
 });
 export type CreateDecisionRequest = z.input<typeof createDecisionRequest>;
 
 /** PATCH /api/decisions/:id -> { decision }. review_on can change until it is reviewed; the rest only while `editable`, else 409 `fixed`. */
-export const updateDecisionRequest = createDecisionRequest.partial();
+export const updateDecisionRequest = createDecisionRequest.omit({ client_uid: true }).partial();
 export type UpdateDecisionRequest = z.input<typeof updateDecisionRequest>;
 
 /** POST /api/decisions/:id/review -> { decision }. Can be sent again to put the outcome right. POST .../archive, .../unarchive -> { decision }. */

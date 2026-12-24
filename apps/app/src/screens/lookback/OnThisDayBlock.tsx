@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api } from "../../lib/api";
 import { dayAndMonth } from "../../lib/dates";
+import { inOrder } from "../../lib/inOrder";
 import { spanText } from "../../lib/lookBack";
 import { useForeground } from "../../lib/useForeground";
 import { useTheme } from "../../theme";
@@ -11,22 +12,17 @@ import { LinkText } from "../../ui/controls";
 import { useGo } from "../../ui/Shell";
 import { T } from "../../ui/Text";
 
-/** The furthest-back memory of this day, at the foot of Today. Nothing shows when there is none, or it cannot be read. */
+/** The furthest-back memory of this day, at the foot of Today. Nothing shows when there is none, or it was never read. */
 export function OnThisDayBlock() {
   const go = useGo();
   const router = useRouter();
   const { colors } = useTheme();
   const [data, setData] = useState<OnThisDay | null>(null);
 
-  const load = useCallback(() => {
-    let alive = true;
-    api<OnThisDay>("/api/look-back/today")
-      .then((next) => alive && setData(next))
-      .catch(() => alive && setData(null));
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const [settle] = useState(inOrder);
+
+  // A failed refresh leaves the memory that is already there.
+  const load = useCallback(() => void settle(api<OnThisDay>("/api/look-back/today"), setData), [settle]);
   useFocusEffect(load);
   // Back from the background (or a hidden browser tab): today may be another day.
   useForeground(load);

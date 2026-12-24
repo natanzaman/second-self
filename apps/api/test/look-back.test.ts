@@ -210,8 +210,12 @@ describe("echoes", () => {
   // The stand-in's limit is 0.75, so an echo is within 0.6.
   const at = (distance: number) => [1 - distance, Math.sqrt(1 - (1 - distance) ** 2)];
 
+  // Each on a day of its own unless a test says which: a day does not echo itself.
+  let days = 0;
+  const nextDay = () => new Date(Date.UTC(2026, 0, 1 + days++)).toISOString().slice(0, 10);
+
   async function placed(text: string, embedding: number[], values: { model?: string; on?: string } = {}): Promise<Passage> {
-    const made = await passage(text, values.on ?? "2026-01-01");
+    const made = await passage(text, values.on ?? nextDay());
     await db().updateTable("moments").set({ embedding: vector(embedding), embedding_model: values.model ?? MODEL }).where("id", "=", made.moment.id).execute();
     return made;
   }
@@ -265,6 +269,22 @@ describe("echoes", () => {
     const most = await echoes(here);
     expect(most).toHaveLength(MAX_ECHOES);
     expect(most[0].entry.id).toBe(other.entry.id);
+  });
+
+  test("other entries of the same day are not echoes of it", async () => {
+    const here = await placed(`${LONG}here`, [1, 0], { on: "2026-03-02" });
+    await placed(`${LONG}later that day`, [1, 0], { on: "2026-03-02" });
+    const other = await placed(`${LONG}the day after`, at(0.2), { on: "2026-03-03" });
+    expect(ids(await echoes(here))).toEqual([other.entry.id]);
+  });
+
+  test("a very long entry is heard through its twenty longest passages", async () => {
+    const here = await placed(`${LONG}the shortest`, [0, 1]);
+    for (let more = 0; more < 19; more += 1) await another(here, LONG + "x".repeat(50 + more), [1, 0]);
+    const like = await placed(`${LONG}like the shortest`, [0, 1]);
+    expect(ids(await echoes(here))).toEqual([like.entry.id]);
+    await another(here, LONG + "x".repeat(100), [1, 0]);
+    expect(await echoes(here)).toEqual([]);
   });
 
   test("archived entries, replaced moments, other models and zero vectors never answer", async () => {

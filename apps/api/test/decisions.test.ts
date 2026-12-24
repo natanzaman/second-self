@@ -30,6 +30,30 @@ const ids = (decisions: { id: number }[]) => decisions.map((decision) => decisio
 const refusal = (response: { status: number; json: any }) => [response.status, response.json.error];
 
 describe("making a decision", () => {
+  test("a repeated save makes one decision, a race included", async () => {
+    const save = (client_uid: string, change = {}) => api.post("/api/decisions", { title: "Take the job", client_uid, ...change });
+    const first = await save("one");
+    expect(first.status).toBe(201);
+    expect(first.json.decision).not.toHaveProperty("client_uid");
+    const again = await save("one");
+    expect([again.status, again.json]).toEqual([200, first.json]);
+
+    const raced = await Promise.all([1, 2, 3, 4].map(() => save("two")));
+    expect(raced.map((response) => response.status).sort()).toEqual([200, 200, 200, 201]);
+    expect(new Set(raced.map((response) => response.json.decision.id)).size).toBe(1);
+    expect(await db().selectFrom("decisions").select("id").execute()).toHaveLength(2);
+
+    // Without one, each save is its own.
+    for (let round = 0; round < 2; round += 1) expect((await api.post("/api/decisions", { title: "Take the job" })).status).toBe(201);
+    expect(await db().selectFrom("decisions").select("id").execute()).toHaveLength(4);
+  });
+
+  test("a change cannot give one another save's id", async () => {
+    const { id } = (await api.post("/api/decisions", { title: "Take the job", client_uid: "mine" })).json.decision;
+    expect((await api.patch(`/api/decisions/${id}`, { title: "Changed", client_uid: "theirs" })).status).toBe(200);
+    expect(await db().selectFrom("decisions").select(["title", "client_uid"]).execute()).toEqual([{ title: "Changed", client_uid: "mine" }]);
+  });
+
   test("what was written comes back as it was written", async () => {
     itIs("2026-11-20");
     const decision = await make({ title: "  Take the job ", why: "Nearer home.\n\nBetter hours.", expected: "Calmer evenings", confidence: 75, decided_on: "2026-11-18", review_on: "2027-02-20" });

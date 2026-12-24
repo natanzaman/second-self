@@ -3,6 +3,8 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { api, ApiError, OfflineError } from "../../lib/api";
+import { newId } from "../../lib/outbox";
+import { saveIds } from "../../lib/saveIds";
 import { useForeground } from "../../lib/useForeground";
 import { Button, Field, LinkText, Notice, Row } from "../../ui/controls";
 import { DateInput } from "../../ui/pickers";
@@ -58,6 +60,7 @@ function Fields({ chapter }: { chapter: Chapter | null }) {
   const [problem, setProblem] = useState<string | null>(null);
   // Two quick taps make one chapter; the button only looks disabled a moment later.
   const sending = useRef(false);
+  const [idFor] = useState(() => saveIds(newId));
 
   /** What is still missing, in a line, or null when it can be saved. */
   const lack = !title.trim() ? "Give it a title." : !startsOn ? "Say which day it starts." : endsOn && endsOn < startsOn ? "It ends before it starts." : null;
@@ -69,7 +72,9 @@ function Fields({ chapter }: { chapter: Chapter | null }) {
     setProblem(null);
     try {
       const body = { title: title.trim(), note: note.trim() ? note : null, starts_on: startsOn, ends_on: endsOn } satisfies CreateChapterRequest;
-      const saved = await api<ChapterResponse>(chapter ? `/api/chapters/${chapter.id}` : "/api/chapters", { method: chapter ? "PATCH" : "POST", body });
+      const saved = chapter
+        ? await api<ChapterResponse>(`/api/chapters/${chapter.id}`, { method: "PATCH", body })
+        : await api<ChapterResponse>("/api/chapters", { method: "POST", body: { ...body, client_uid: idFor(body) } satisfies CreateChapterRequest });
       // Back to its page if that is what this was opened from; otherwise the page takes this one's place.
       // It stays held: nothing can be saved again while the page is on its way.
       router.dismissTo(`/chapters/${saved.chapter.id}`);

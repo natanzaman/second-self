@@ -29,8 +29,8 @@ export function decisionRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: { archived?: string } }>("/api/decisions", async (request): Promise<DecisionList> => listDecisions(request.query.archived === "1"));
 
   app.post("/api/decisions", async (request, reply): Promise<DecisionResponse> => {
-    const decision = await createDecision(readBody(createDecisionRequest, request.body));
-    reply.code(201);
+    const { decision, created } = await createDecision(readBody(createDecisionRequest, request.body));
+    reply.code(created ? 201 : 200);
     return { decision };
   });
 

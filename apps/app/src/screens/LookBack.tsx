@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { dayAndMonth } from "../lib/dates";
+import { inOrder } from "../lib/inOrder";
 import { nearYears, spanText, summaryText } from "../lib/lookBack";
 import { useForeground } from "../lib/useForeground";
 import { LinkText, Notice } from "../ui/controls";
@@ -27,6 +28,7 @@ export function LookBack() {
   // The year asked for (null follows the journal's own year), and which answer still counts.
   const wanted = useRef<number | null>(null);
   const ticket = useRef(0);
+  const [settle] = useState(inOrder);
 
   const loadYear = useCallback(async () => {
     const mine = ++ticket.current;
@@ -44,13 +46,15 @@ export function LookBack() {
   const load = useCallback(() => {
     setVersion((current) => current + 1);
     void loadYear();
-    api<OnThisDay>("/api/look-back/today")
-      .then((next) => {
+    void settle(
+      api<OnThisDay>("/api/look-back/today"),
+      (next) => {
         setMemories(next);
         setProblem(null);
-      })
-      .catch((error) => setProblem(failure(error, "This day")));
-  }, [loadYear]);
+      },
+      (error) => setProblem(failure(error, "This day")),
+    );
+  }, [loadYear, settle]);
   useFocusEffect(load);
   // Back from the background (or a hidden browser tab): today may be another day.
   useForeground(load);

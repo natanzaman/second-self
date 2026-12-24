@@ -80,9 +80,12 @@ export function dayLabel(day: LookBackDay): string {
   return [date, counted(day.entries, "entry", "entries"), day.words > 0 && counted(day.words, "word", "words")].filter(Boolean).join(", ");
 }
 
+/** The first year the journal shows; the API refuses earlier ones. */
+const FIRST_YEAR = 1900;
+
 /** The nearest years with something in them either side of the one shown. This year is always one of them. */
 export function nearYears(years: number[], shown: number, current: number): { previous: number | null; next: number | null } {
-  const all = [...years.filter((year) => year < current), current];
+  const all = [...years.filter((year) => year >= FIRST_YEAR && year < current), current];
   const before = all.filter((year) => year < shown);
   const after = all.filter((year) => year > shown);
   return { previous: before.length ? Math.max(...before) : null, next: after.length ? Math.min(...after) : null };

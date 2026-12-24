@@ -475,6 +475,7 @@ interface ChaptersTable {
   id: Generated<number>;
   title: string;
   note: string | null;
+  client_uid: ColumnType<string | null, string | null | undefined, string | null>;
   starts_on: DateString;
   ends_on: ColumnType<string | null, string | null | undefined, string | null>;
   archived_at: NullableTimestamp;
@@ -485,6 +486,7 @@ interface ChaptersTable {
 interface DecisionsTable {
   id: Generated<number>;
   title: string;
+  client_uid: ColumnType<string | null, string | null | undefined, string | null>;
   why: string | null;
   expected: string | null;
   confidence: number | null;

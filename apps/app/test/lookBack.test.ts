@@ -108,6 +108,11 @@ describe("the years either side", () => {
     expect(nearYears([2023], 2026, 2026)).toEqual({ previous: 2023, next: null });
   });
 
+  it("leaves out years before 1900, which the journal does not show", () => {
+    expect(nearYears([2026, 1900, 1899, 1026], 2026, 2026)).toEqual({ previous: 1900, next: null });
+    expect(nearYears([1900, 1899], 1900, 2026)).toEqual({ previous: null, next: 2026 });
+  });
+
   it("goes nowhere past this year or with no other", () => {
     expect(nearYears([2027, 2026], 2026, 2026)).toEqual({ previous: null, next: null });
     expect(nearYears([], 2026, 2026)).toEqual({ previous: null, next: null });

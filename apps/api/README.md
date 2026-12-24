@@ -554,7 +554,8 @@ holds one database connection until the download ends.
   `entry.json`), `rulebooks`, and every row of `entities` (without the
   embedding), `mentions`, `extracted_items`, `links`, `suggestions`, `tasks`,
   `events`, `reminders`, `core_memories`, `evidence`, `level_changes`,
-  `track_groups`, `tracks` and `track_days`.
+  `track_groups`, `tracks`, `track_days`, `letters` (the text of sealed ones
+  too, because an export is complete), `chapters` and `decisions`.
 
 ## Backups
 

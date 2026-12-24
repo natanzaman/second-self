@@ -15,6 +15,8 @@ export function RandomDayBlock({ version }: { version: number }) {
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const day = picked?.day;
+  // "No day is old enough" is only so until the screen is come back to; then it can be asked again.
+  const none = !!picked && !day && picked.version === version;
 
   async function ask() {
     setAsking(true);
@@ -36,7 +38,7 @@ export function RandomDayBlock({ version }: { version: number }) {
           <T variant="small">{problem}</T>
         </Notice>
       )}
-      {picked && !day ? (
+      {none ? (
         <T soft>No day is old enough yet. Come back in a few weeks.</T>
       ) : (
         <>
@@ -45,7 +47,7 @@ export function RandomDayBlock({ version }: { version: number }) {
               <T accessibilityRole="header" weight="semibold">
                 {`${weekday(day.date)}, ${dayAndMonth(day.date)}`}
               </T>
-              <DayEntries key={`${day.date} ${picked.version}`} date={day.date} version={version} initial={day.entries} />
+              <DayEntries key={`${day.date} ${picked!.version}`} date={day.date} version={version} initial={day.entries} />
             </View>
           )}
           <Button quiet label={day ? "Another day" : "Show me a day"} disabled={asking} onPress={() => void ask()} />

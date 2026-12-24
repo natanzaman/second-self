@@ -70,8 +70,18 @@ export async function listDecisions(archived: boolean, conn: Db = db()): Promise
   return list;
 }
 
-export async function createDecision(fields: DecisionFields & { title: string }, conn: Db = db()): Promise<Decision> {
+async function savedAs(clientUid: string, zone: string, conn: Db): Promise<Decision | null> {
+  const row = await conn.selectFrom("decisions").selectAll().where("client_uid", "=", clientUid).executeTakeFirst();
+  return row ? present(row, zone) : null;
+}
+
+/** Safe to repeat: the same client_uid returns the decision already saved. */
+export async function createDecision(fields: DecisionFields & { title: string; client_uid?: string }, conn: Db = db()): Promise<{ decision: Decision; created: boolean }> {
   const zone = await ownerTimeZone(conn);
+  const uid = fields.client_uid ?? null;
+  const existing = uid && (await savedAs(uid, zone, conn));
+  if (existing) return { decision: existing, created: false };
+
   const at = new Date();
   const now = dayIn(zone, at);
   const decidedOn = fields.decided_on ?? now;
@@ -81,6 +91,7 @@ export async function createDecision(fields: DecisionFields & { title: string },
     .insertInto("decisions")
     .values({
       title: fields.title,
+      client_uid: uid,
       why: written(fields.why),
       expected: written(fields.expected),
       confidence: fields.confidence ?? null,
@@ -89,9 +100,12 @@ export async function createDecision(fields: DecisionFields & { title: string },
       created_at: at,
       updated_at: at,
     })
+    .onConflict((conflict) => conflict.column("client_uid").doNothing())
     .returningAll()
-    .executeTakeFirstOrThrow();
-  return present(row, zone);
+    .executeTakeFirst();
+  if (row) return { decision: present(row, zone), created: true };
+  // Two copies of the same save raced; the other one won.
+  return { decision: (await savedAs(uid!, zone, conn))!, created: false };
 }
 
 /** The day to look again moves until it has been looked at; everything else only on the day it was recorded. */

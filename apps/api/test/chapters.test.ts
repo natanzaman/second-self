@@ -34,6 +34,30 @@ async function chapter(title: string, starts_on: string, ends_on: string | null 
 const titles = (list: any) => list.chapters.map((one: any) => one.title);
 
 describe("making and changing one", () => {
+  test("a repeated save makes one chapter, a race included", async () => {
+    const save = (client_uid: string, change = {}) => api.post("/api/chapters", { title: "Haifa", starts_on: "2024-03-01", client_uid, ...change });
+    const first = await save("one");
+    expect(first.status).toBe(201);
+    expect(first.json.chapter).not.toHaveProperty("client_uid");
+    const again = await save("one");
+    expect([again.status, again.json]).toEqual([200, first.json]);
+
+    const raced = await Promise.all([1, 2, 3, 4].map(() => save("two")));
+    expect(raced.map((response) => response.status).sort()).toEqual([200, 200, 200, 201]);
+    expect(new Set(raced.map((response) => response.json.chapter.id)).size).toBe(1);
+    expect(await db().selectFrom("chapters").select("id").execute()).toHaveLength(2);
+
+    // Without one, each save is its own.
+    for (let round = 0; round < 2; round += 1) expect((await api.post("/api/chapters", { title: "Haifa", starts_on: "2024-03-01" })).status).toBe(201);
+    expect(await db().selectFrom("chapters").select("id").execute()).toHaveLength(4);
+  });
+
+  test("a change cannot give one another save's id", async () => {
+    const { id } = (await api.post("/api/chapters", { title: "Haifa", starts_on: "2024-03-01", client_uid: "mine" })).json.chapter;
+    expect((await api.patch(`/api/chapters/${id}`, { title: "Changed", client_uid: "theirs" })).status).toBe(200);
+    expect(await db().selectFrom("chapters").select(["title", "client_uid"]).execute()).toEqual([{ title: "Changed", client_uid: "mine" }]);
+  });
+
   test("a chapter is kept as it was given, trimmed, with a blank note as none", async () => {
     const made = await api.post("/api/chapters", { title: "  Haifa  ", note: "By the sea.\nTwo rooms.", starts_on: "2024-03-01", ends_on: "2025-02-28" });
     expect([made.status, made.json]).toEqual([

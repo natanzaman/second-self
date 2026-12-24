@@ -1,15 +1,15 @@
 import type { Echo, EchoList, Entry } from "@second-self/shared";
-import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api } from "../../lib/api";
 import { dayAndMonth } from "../../lib/dates";
 import { Section } from "../../ui/Shell";
 import { T } from "../../ui/Text";
+import { usePushOnce } from "../../ui/usePushOnce";
 
 /** Passages of other days close to something in this entry. Nothing shows when there are none, or they cannot be read. */
 export function Echoes({ entry }: { entry: Pick<Entry, "id" | "status"> }) {
-  const router = useRouter();
+  const push = usePushOnce();
   const [found, setFound] = useState<{ id: number; echoes: Echo[] } | null>(null);
 
   useEffect(() => {
@@ -37,7 +37,7 @@ export function Echoes({ entry }: { entry: Pick<Entry, "id" | "status"> }) {
             testID="echo"
             accessibilityRole="link"
             // Pushed, so Back returns to this entry rather than replacing it.
-            onPress={() => router.push(`/entries/${echo.entry.id}?moment=${echo.moment.id}`)}
+            onPress={() => push(`/entries/${echo.entry.id}?moment=${echo.moment.id}`)}
             style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
           >
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 10 }}>

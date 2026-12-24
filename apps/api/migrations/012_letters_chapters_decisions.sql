@@ -18,6 +18,7 @@ CREATE TABLE chapters (
   id bigserial PRIMARY KEY,
   title text NOT NULL CHECK (btrim(title) <> ''),
   note text,
+  client_uid character varying UNIQUE,               -- set by the app, so a retried save makes one chapter
   starts_on date NOT NULL,
   ends_on date,                                      -- null while it is still going on
   archived_at timestamptz,
@@ -30,6 +31,7 @@ CREATE TABLE chapters (
 CREATE TABLE decisions (
   id bigserial PRIMARY KEY,
   title text NOT NULL CHECK (btrim(title) <> ''),
+  client_uid character varying UNIQUE,               -- set by the app, so a retried save makes one decision
   why text,
   expected text,
   confidence smallint CHECK (confidence BETWEEN 0 AND 100),

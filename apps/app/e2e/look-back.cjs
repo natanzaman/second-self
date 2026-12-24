@@ -123,8 +123,37 @@ function check(what, ok, detail = "") {
   check("the year in a line", (await tid("look-back-summary").innerText()) === summary(year), await tid("look-back-summary").innerText());
   check("every day with an entry has one square", (await tid("look-back-day").count()) === year.days.length, `${await tid("look-back-day").count()} of ${year.days.length}`);
   check("nothing runs off the side of a phone", await noSideways());
+  const boxes = await tid("look-back-day").evaluateAll((all) => all.map((el) => el.getBoundingClientRect()).map(({ left, top, right, bottom }) => ({ left, top, right, bottom })));
+  const smallest = Math.min(...boxes.flatMap((box) => [box.right - box.left, box.bottom - box.top]));
+  const touching = boxes.some((a, i) => boxes.some((b, j) => i < j && a.left < b.right + 2 && b.left < a.right + 2 && a.top < b.bottom + 2 && b.top < a.bottom + 2));
+  check("every day is at least 28px on a phone, and touches no other", smallest >= 28 && !touching, `${smallest}px`);
   await shot("02-phone-top");
   await shot("03-phone-full", { full: true });
+
+  // A journal too young for a day at random says so, and can be asked again once come back to.
+  await page.route("**/api/look-back/random*", (route) => route.fulfill({ json: { day: null } }), { times: 1 });
+  await button("Show me a day").click();
+  await page.getByText("No day is old enough yet").waitFor();
+  await nav("Today").click();
+  await tid("on-this-day").waitFor();
+  // A refresh that fails leaves the memory where it is.
+  await page.route("**/api/look-back/today", (route) => route.abort(), { times: 1 });
+  await nav("Timeline").click();
+  const refused = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/look-back/today"));
+  await nav("Today").click();
+  await refused;
+  await page.waitForTimeout(200);
+  check("a failed refresh keeps the memory on Today", (await tid("on-this-day").count()) === 1);
+  await tid("on-this-day").locator('[role="link"]').filter({ hasText: /^Look back$/ }).click();
+  await tid("look-back-summary").waitFor();
+  check("after no day was old enough, coming back offers one again", (await button("Show me a day").count()) === 1);
+
+  // Two quick presses on the shelf open one screen.
+  await link("Chapters").evaluate((el) => (el.click(), el.click()));
+  await page.waitForURL("**/chapters");
+  await page.goBack();
+  await tid("look-back-summary").waitFor({ timeout: 5000 }).catch(() => undefined);
+  check("a quick double press on the shelf opens one screen", new URL(page.url()).pathname === "/look-back", page.url());
 
   await button("Show me a day").click();
   await tid("look-back-random").waitFor();
@@ -152,6 +181,7 @@ function check(what, ok, detail = "") {
     await square.click();
     await tid("look-back-panel").locator('[data-testid="entry-row"]').first().waitFor();
     check(`${name}: pressing a day opens its entries`, (await tid("look-back-panel").locator('[data-testid="entry-row"]').count()) === day.entries && (await square.getAttribute("aria-expanded")) === "true", await headingOf("look-back-panel"));
+    check(`${name}: the opened day's heading has the focus`, (await page.evaluate(() => document.activeElement?.textContent)) === (await headingOf("look-back-panel")));
     const [month, panel] = [await square.boundingBox(), await tid("look-back-panel").boundingBox()];
     check(`${name}: the panel sits under that row of months`, panel.y > month.y && panel.y - month.y < 330, `${Math.round(panel.y - month.y)}px below the square`);
     await tid("look-back-panel").scrollIntoViewIfNeeded();
@@ -198,7 +228,7 @@ function check(what, ok, detail = "") {
   await tid("echo").last().scrollIntoViewIfNeeded();
   await shot("08-phone-echoes");
   await shot("09-phone-echoes-full", { full: true });
-  await tid("echo").first().click();
+  await tid("echo").first().evaluate((el) => (el.click(), el.click()));
   await page.waitForURL(/\/entries\/\d+\?moment=\d+/);
   await tid("moment-target").waitFor();
   check("an echo opens the other entry at its passage", /street party/.test(await tid("moment-target").innerText()) && !page.url().includes(`/entries/${source.id}?`), page.url());
@@ -249,7 +279,9 @@ function check(what, ok, detail = "") {
   await tid("echo").last().scrollIntoViewIfNeeded();
   await shot("20-light-phone-echoes");
 
-  check("no console or page errors", errors.length === 0, errors.join("\n"));
+  // The one refresh refused on purpose above.
+  const unexpected = errors.filter((error) => !/ERR_FAILED.*\/api\/look-back\/today/.test(error));
+  check("no console or page errors", unexpected.length === 0, unexpected.join("\n"));
   console.log(failures ? `${failures} check(s) failed` : "all checks passed");
   await browser.close();
   process.exit(failures ? 1 : 0);

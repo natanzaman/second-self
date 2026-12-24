@@ -14,6 +14,8 @@ import { entrySummaries } from "./present";
 const ECHO_DISTANCE_FACTOR = 0.8;
 /** Shorter passages ("Good night.") resemble each other without saying anything alike. */
 const ECHO_MIN_CHARS = 40;
+/** A very long entry is heard through its longest passages, so the work stays bounded. */
+const ECHO_MAX_MOMENTS = 20;
 
 /** The days of a year that hold an entry; the owner's current year when none is named. */
 export async function lookBackYear(asked: number | null, conn: Db = db()): Promise<LookBackYear> {
@@ -109,7 +111,7 @@ function echoLimit(): { model: string; distance: number } | null {
   }
 }
 
-/** Passages of other entries that say something close to one of this entry's, from the stored embeddings alone. */
+/** Passages of other days that say something close to one of this entry's, from the stored embeddings alone. */
 export async function echoesOf(entryId: number, conn: Db = db()): Promise<Echo[]> {
   const limit = echoLimit();
   if (!limit) return [];
@@ -117,16 +119,26 @@ export async function echoesOf(entryId: number, conn: Db = db()): Promise<Echo[]
   // Both sides are narrowed to the one model before anything is compared:
   // vectors of different sizes cannot be. A zero vector's distance is NaN,
   // which Postgres sorts above every number, so it is never within the limit.
+  //
+  // A stored vector is long enough to be kept out of line, and is fetched and
+  // unpacked again each time it is compared. Passing it through real[] makes a
+  // plain copy, once per moment: OFFSET 0 and the LATERALs keep the planner
+  // from moving that inside the loop over this entry's moments.
   const found = await sql<{ moment_id: number; id: number; text: string; label: string | null; entry_id: number; kind: EntryKind; occurred_on: string }>`
     WITH mine AS MATERIALIZED (
-      SELECT id, embedding FROM moments
+      SELECT id, (embedding::real[])::vector AS v FROM moments
       WHERE entry_id = ${entryId} AND active AND embedding IS NOT NULL AND embedding_model = ${limit.model} AND char_length(text) >= ${ECHO_MIN_CHARS}
+      ORDER BY char_length(text) DESC, id
+      LIMIT ${ECHO_MAX_MOMENTS}
     ), theirs AS MATERIALIZED (
       SELECT moments.id, moments.entry_id, moments.embedding FROM moments JOIN entries ON entries.id = moments.entry_id
-      WHERE moments.entry_id <> ${entryId} AND entries.archived_at IS NULL
+      WHERE entries.occurred_on <> (SELECT occurred_on FROM entries WHERE id = ${entryId}) AND entries.archived_at IS NULL
         AND moments.active AND moments.embedding IS NOT NULL AND moments.embedding_model = ${limit.model} AND char_length(moments.text) >= ${ECHO_MIN_CHARS}
     ), pairs AS (
-      SELECT mine.id AS moment_id, theirs.id, theirs.entry_id, mine.embedding <=> theirs.embedding AS distance FROM mine CROSS JOIN theirs
+      SELECT nearest.moment_id, theirs.id, theirs.entry_id, nearest.distance
+      FROM theirs
+      CROSS JOIN LATERAL (SELECT (theirs.embedding::real[])::vector AS v OFFSET 0) unpacked
+      CROSS JOIN LATERAL (SELECT mine.id AS moment_id, mine.v <=> unpacked.v AS distance FROM mine ORDER BY distance, mine.id LIMIT 1) nearest
     ), closest AS (
       SELECT DISTINCT ON (entry_id) moment_id, id, entry_id, distance FROM pairs
       WHERE distance <= ${limit.distance}::float8

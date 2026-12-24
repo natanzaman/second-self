@@ -61,14 +61,27 @@ export async function listChapters(archived: boolean, conn: Db = db()): Promise<
   return { today: now, chapters: found.rows.map((row) => present(row, row.entries)), archived_count: away.rows[0]!.count };
 }
 
-export async function createChapter(fields: ChapterFields, conn: Db = db()): Promise<Chapter> {
+async function savedAs(clientUid: string, conn: Db): Promise<Chapter | null> {
+  const row = await conn.selectFrom("chapters").selectAll().where("client_uid", "=", clientUid).executeTakeFirst();
+  return row ? withCount(row, conn) : null;
+}
+
+/** Safe to repeat: the same client_uid returns the chapter already saved. */
+export async function createChapter(fields: ChapterFields & { client_uid?: string }, conn: Db = db()): Promise<{ chapter: Chapter; created: boolean }> {
+  const uid = fields.client_uid ?? null;
+  const existing = uid && (await savedAs(uid, conn));
+  if (existing) return { chapter: existing, created: false };
+
   inOrder(fields);
   const row = await conn
     .insertInto("chapters")
-    .values({ title: fields.title, note: noteText(fields.note), starts_on: fields.starts_on, ends_on: fields.ends_on ?? null })
+    .values({ title: fields.title, note: noteText(fields.note), starts_on: fields.starts_on, ends_on: fields.ends_on ?? null, client_uid: uid })
+    .onConflict((conflict) => conflict.column("client_uid").doNothing())
     .returningAll()
-    .executeTakeFirstOrThrow();
-  return withCount(row, conn);
+    .executeTakeFirst();
+  if (row) return { chapter: await withCount(row, conn), created: true };
+  // Two copies of the same save raced; the other one won.
+  return { chapter: (await savedAs(uid!, conn))!, created: false };
 }
 
 /** Changes only what is named. The row is held while its days are checked, so two changes cannot cross them. */

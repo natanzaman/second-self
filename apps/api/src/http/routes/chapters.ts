@@ -29,8 +29,8 @@ export function chapterRoutes(app: FastifyInstance): void {
   });
 
   app.post("/api/chapters", async (request, reply): Promise<ChapterResponse> => {
-    const chapter = await createChapter(parse(createChapterRequest, request.body));
-    reply.code(201);
+    const { chapter, created } = await createChapter(parse(createChapterRequest, request.body));
+    reply.code(created ? 201 : 200);
     return { chapter };
   });
 
