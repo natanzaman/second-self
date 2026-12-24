@@ -3,8 +3,9 @@ import { sql } from "kysely";
 import { db, type Db } from "../db";
 import type { AssetRow, EntryRow, FileRow } from "../db/schema";
 import { HttpError, invalid, notFound } from "../errors";
+import { RESOLVE_LOCK } from "./entities";
 import { ownerTimeZone, refreshEntitiesForEntry } from "./extraction";
-import { confirmUpload } from "./files";
+import { confirmUpload, unrecognisedUpload } from "./files";
 import { preview } from "./text";
 import { isDate } from "./time";
 import { dayIn } from "./when";
@@ -75,7 +76,17 @@ async function insertAsset(entryId: number, input: PreparedInput, position: numb
     })
     .returningAll()
     .executeTakeFirstOrThrow();
-  if (input.file) await conn.updateTable("files").set({ asset_id: asset.id, role: "original" }).where("id", "=", input.file.id).execute();
+  if (input.file) {
+    // Only while no other input has it: two saves can both have found it free.
+    const attached = await conn
+      .updateTable("files")
+      .set({ asset_id: asset.id, role: "original" })
+      .where("id", "=", input.file.id)
+      .where("asset_id", "is", null)
+      .returning("id")
+      .executeTakeFirst();
+    if (!attached) throw unrecognisedUpload();
+  }
   return asset;
 }
 
@@ -145,8 +156,9 @@ export async function createEntry(params: EntryParams): Promise<{ entry: EntryRo
       });
     return { entry, created: true };
   } catch (error) {
-    // Two copies of the same save raced; the other one won.
-    if (isUniqueViolation(error) && params.client_uid) {
+    // Two copies of the same save raced; the other one won. The loser may also
+    // find its upload already taken, by the winner.
+    if ((isUniqueViolation(error) || error instanceof HttpError) && params.client_uid) {
       const winner = await db().selectFrom("entries").selectAll().where("client_uid", "=", params.client_uid).executeTakeFirst();
       if (winner) return { entry: winner, created: false };
     }
@@ -157,17 +169,24 @@ export async function createEntry(params: EntryParams): Promise<{ entry: EntryRo
 /** Any session can take extra notes afterwards for context. */
 export async function addInput(entryId: number, params: InputParams): Promise<{ entry: EntryRow; added: boolean }> {
   const entry = await findEntry(entryId);
-  const existing = params.client_uid ? await db().selectFrom("assets").select("entry_id").where("client_uid", "=", params.client_uid).executeTakeFirst() : undefined;
+  const saved = async (conn: Db) =>
+    params.client_uid ? await conn.selectFrom("assets").select("entry_id").where("client_uid", "=", params.client_uid).executeTakeFirst() : undefined;
+  const existing = await saved(db());
   if (existing) return { entry: await findEntry(existing.entry_id), added: false };
 
-  await db()
+  const raced = await db()
     .transaction()
     .execute(async (tx) => {
       await tx.selectFrom("entries").select("id").where("id", "=", entry.id).forUpdate().executeTakeFirstOrThrow();
+      // The same addition may have been saved while this one waited for the entry.
+      const winner = await saved(tx);
+      if (winner) return winner;
       const input = await prepare(params, tx);
       const last = await tx.selectFrom("assets").select((eb) => eb.fn.max("position").as("position")).where("entry_id", "=", entry.id).executeTakeFirst();
       await insertAsset(entry.id, input, (last?.position ?? -1) + 1, "addition", tx);
+      return null;
     });
+  if (raced) return { entry: await findEntry(raced.entry_id), added: false };
   return { entry: await setStatus(entry.id, "processing"), added: true };
 }
 
@@ -201,15 +220,20 @@ export async function refreshPreview(entryId: number, conn: Db = db()): Promise<
 /** Nothing is deleted, only archived. */
 export async function setArchived(entry: EntryRow, archived: boolean, conn: Db = db()): Promise<EntryRow> {
   if (archived === (entry.archived_at !== null)) return entry;
-  const updated = await conn
-    .updateTable("entries")
-    .set({ archived_at: archived ? new Date() : null, updated_at: new Date() })
-    .where("id", "=", entry.id)
-    .returningAll()
-    .executeTakeFirstOrThrow();
-  // An archived entry's mentions stop counting toward the people and things it mentions.
-  await refreshEntitiesForEntry(entry.id, conn);
-  return updated;
+  const work = async (tx: Db) => {
+    // The recount touches several people at once: taking turns with resolve and merges avoids a deadlock.
+    await sql`SELECT pg_advisory_xact_lock(${RESOLVE_LOCK})`.execute(tx);
+    const updated = await tx
+      .updateTable("entries")
+      .set({ archived_at: archived ? new Date() : null, updated_at: new Date() })
+      .where("id", "=", entry.id)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    // An archived entry's mentions stop counting toward the people and things it mentions.
+    await refreshEntitiesForEntry(entry.id, tx);
+    return updated;
+  };
+  return conn.isTransaction ? work(conn) : conn.transaction().execute(work);
 }
 
 export interface TimelineQuery {
@@ -226,7 +250,7 @@ export async function timeline(query: TimelineQuery, conn: Db = db()): Promise<{
   if (query.on) scope = scope.where("occurred_on", "=", query.on);
   if (query.cursor) {
     const [date, id] = query.cursor.split("_");
-    if (!isDate(date) || !Number.isInteger(Number(id))) throw invalid("That cursor is not valid.");
+    if (!isDate(date) || !/^\d{1,15}$/.test(id ?? "")) throw invalid("That cursor is not valid.");
     scope = scope.where(sql<boolean>`(occurred_on, id) < (${date}::date, ${Number(id)})`);
   }
 

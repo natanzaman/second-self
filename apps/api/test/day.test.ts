@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { db } from "../src/db";
+import { closeFromJournal } from "../src/domain/actions";
 import { dayRange, isDate, isTimeZone, localParts, zonedToUtc } from "../src/domain/time";
 import { Client, client, createOwner } from "./support/helpers";
 import { item, passage, reloadReminder, reloadTask, resetPhase2, rows, suggestion } from "./support/phase2";
@@ -23,6 +24,13 @@ describe("days and clock times in your own zone", () => {
     const autumn = dayRange("2026-11-01", "America/New_York");
     expect((autumn.end.getTime() - autumn.start.getTime()) / 3_600_000).toBe(25);
     expect(zonedToUtc("2026-03-08", "09:00", "America/New_York").toISOString()).toBe("2026-03-08T13:00:00.000Z");
+  });
+
+  test("a time the clocks skip in spring moves forward past the gap, never back", () => {
+    expect(zonedToUtc("2026-03-08", "02:30", "America/New_York").toISOString()).toBe("2026-03-08T07:30:00.000Z"); // 03:30 EDT
+    expect(zonedToUtc("2026-03-29", "02:30", "Europe/Berlin").toISOString()).toBe("2026-03-29T01:30:00.000Z"); // 03:30 CEST
+    // Santiago skips midnight itself: the day starts at 01:00, not at 23:00 the day before.
+    expect(localParts(dayRange("2026-09-06", "America/Santiago").start, "America/Santiago")).toEqual({ date: "2026-09-06", time: "01:00" });
   });
 
   test("dates and zones are checked for being real", () => {
@@ -189,6 +197,19 @@ describe("tasks, the schedule and reminders", () => {
     expect((await reloadReminder(first.id)).status).toBe("acknowledged");
     expect((await reloadReminder(second.id)).status).toBe("cancelled");
     expect((await reloadReminder(unrelated.id)).status).toBe("scheduled");
+  });
+
+  test("a task or schedule item an entry closes settles the reminders about it too", async () => {
+    const at = await passage("Called the bank and went to the dentist.");
+    const task = (await api.post("/api/tasks", { title: "Call the bank" })).json.task;
+    const event = (await api.post("/api/events", { title: "Dentist", date: "2026-11-27" })).json.event;
+    const first = (await api.post("/api/reminders", { title: "Call the bank", remind_at: FUTURE, task_id: task.id })).json.reminder;
+    const second = (await api.post("/api/reminders", { title: "Dentist", remind_at: FUTURE, event_id: event.id })).json.reminder;
+
+    expect(await closeFromJournal("task", task.id, at.moment.id)).toBe(true);
+    expect(await closeFromJournal("event", event.id, at.moment.id)).toBe(true);
+    expect((await reloadReminder(first.id)).status).toBe("acknowledged");
+    expect((await reloadReminder(second.id)).status).toBe("acknowledged");
   });
 });
 
