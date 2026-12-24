@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ISODate, ISODateTime } from "./domain";
+import { MEMORY_KINDS, type MemoryKind, type MemoryLevel } from "./values";
 
 // Core memories, made by hand: "remember this".
 //
@@ -12,35 +13,8 @@ import type { ISODate, ISODateTime } from "./domain";
 // the last passage under one cannot be taken away. The core counts and quotes;
 // it never concludes anything about you.
 
-export const MEMORY_KINDS = ["identity", "interest", "goal", "habit", "relationship", "project", "opinion", "accomplishment", "blocker", "pattern"] as const;
-export type MemoryKind = (typeof MEMORY_KINDS)[number];
-
-/** The kinds in plain words, for the interface. */
-export const MEMORY_KIND_NAMES: Record<MemoryKind, string> = {
-  identity: "About you",
-  interest: "Interest",
-  goal: "Goal",
-  habit: "Habit",
-  relationship: "Relationship",
-  project: "Project",
-  opinion: "Opinion",
-  accomplishment: "Something done",
-  blocker: "In the way",
-  pattern: "Pattern",
-};
-
-/**
- * Importance, from the spec:
- *   4 Defining    values, long-running dreams, closest people
- *   3 Active      live right now
- *   2 Background  true but quiet
- *   1 Passing     mentioned once or twice
- *   0 Archive     faded or replaced
- */
-export const MEMORY_LEVELS = [4, 3, 2, 1, 0] as const;
-export type MemoryLevel = (typeof MEMORY_LEVELS)[number];
-
-export const MEMORY_LEVEL_NAMES: Record<MemoryLevel, string> = { 4: "Defining", 3: "Active", 2: "Background", 1: "Passing", 0: "Archive" };
+// Defined without zod in ./values, so the app can use them without its weight.
+export { MEMORY_KIND_NAMES, MEMORY_KINDS, MEMORY_LEVEL_NAMES, MEMORY_LEVELS, type MemoryKind, type MemoryLevel } from "./values";
 
 /** The levels you can set by hand. Passing is for what has no core memory yet; Archive is reached by archiving. */
 export const SETTABLE_LEVELS = [4, 3, 2] as const;

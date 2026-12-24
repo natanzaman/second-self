@@ -1,15 +1,54 @@
 # US dollars per unit, used only to record what each pipeline run cost.
 # A model missing from this table simply records no cost. Check provider pricing
 # pages when you benchmark models; these drift.
+# Claude, from https://platform.claude.com/docs/en/about-claude/pricing on 2026-12-24.
+# input_tokens is only what was not cached; cache_creation_input_tokens is the
+# 5-minute cache write, cache_read_input_tokens the read. A Claude model listed
+# here needs all four: a missing rate leaves the whole call's cost unknown.
+claude-opus-5-6:
+  input_tokens: 0.000004
+  output_tokens: 0.00002
+  cache_creation_input_tokens: 0.000005
+  cache_read_input_tokens: 0.0000002
 claude-opus-5-5:
   input_tokens: 0.000004
   output_tokens: 0.00002
+  cache_creation_input_tokens: 0.000005
+  cache_read_input_tokens: 0.0000002
+claude-sonnet-5-6:
+  input_tokens: 0.000002
+  output_tokens: 0.00001
+  cache_creation_input_tokens: 0.0000025
+  cache_read_input_tokens: 0.0000001
 claude-sonnet-5-5:
   input_tokens: 0.000002
   output_tokens: 0.00001
+  cache_creation_input_tokens: 0.0000025
+  cache_read_input_tokens: 0.0000001
+# Prompts up to 100,000 tokens; longer ones cost five times as much, which this
+# table cannot say. The passes that cache send far less than that.
 claude-haiku-5-5:
   input_tokens: 0.0000001
   output_tokens: 0.0000005
+  cache_creation_input_tokens: 0.000000125
+  cache_read_input_tokens: 0.00000001
+# Models that may answer in place of the ones above when a request is declined
+# (fallbacks: "default" in src/ai/providers/claude.ts), billed at their own price.
+claude-opus-5:
+  input_tokens: 0.000005
+  output_tokens: 0.000025
+  cache_creation_input_tokens: 0.00000625
+  cache_read_input_tokens: 0.0000005
+claude-opus-4-8:
+  input_tokens: 0.000005
+  output_tokens: 0.000025
+  cache_creation_input_tokens: 0.00000625
+  cache_read_input_tokens: 0.0000005
+claude-sonnet-5:
+  input_tokens: 0.000002
+  output_tokens: 0.00001
+  cache_creation_input_tokens: 0.0000025
+  cache_read_input_tokens: 0.0000002
 # As listed by third-party price trackers in November 2026; not checked against OpenAI's own page.
 gpt-5.5:
   input_tokens: 0.000005

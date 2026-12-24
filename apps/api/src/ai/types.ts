@@ -137,9 +137,22 @@ export interface Vision extends Named {
   readHandwriting(file: string, options: { instructions: string; contentType?: string }): Promise<Reading>;
 }
 
+export interface JsonRequest {
+  instructions: string;
+  input: string;
+  schema: object;
+  /** Which shape is being asked for ("extraction", "resolution"...); providers may pass it along. */
+  name?: string;
+  /**
+   * More calls with the same instructions and schema follow within minutes, so
+   * a provider that can keep the instructions between calls should. Leave it
+   * out for a one-off call: keeping them costs more than sending them once.
+   */
+  reuse?: boolean;
+}
+
 export interface Llm extends Named {
-  /** `name` says which shape is being asked for ("extraction", "resolution"...); providers may pass it along. */
-  json(request: { instructions: string; input: string; schema: object; name?: string }): Promise<Completion>;
+  json(request: JsonRequest): Promise<Completion>;
 }
 
 /** What a text is embedded for: stored for finding later, or a search. Some providers embed the two differently. */

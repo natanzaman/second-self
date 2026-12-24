@@ -218,6 +218,19 @@ describe("configuration", () => {
     expect(() => ai.for("embedding")).toThrow("SECOND_SELF_GEMINI_API_KEY (or GEMINI_API_KEY) is not set");
   });
 
+  test("every Claude model on file has a price for each kind of token, so none of its spend is hidden from the budget", () => {
+    const million = (model: string) => ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].map((unit) => ai.cost(model, { [unit]: 1_000_000 }));
+    expect(million("claude-opus-5-6")).toEqual([4, 20, 5, 0.2]);
+    expect(million("claude-opus-5-5")).toEqual([4, 20, 5, 0.2]);
+    expect(million("claude-sonnet-5-6")).toEqual([2, 10, 2.5, 0.1]);
+    expect(million("claude-sonnet-5-5")).toEqual([2, 10, 2.5, 0.1]);
+    expect(million("claude-haiku-5-5")).toEqual([0.1, 0.5, 0.125, 0.01]);
+    // These answer when one of the above declines.
+    expect(million("claude-opus-5")).toEqual([5, 25, 6.25, 0.5]);
+    expect(million("claude-opus-4-8")).toEqual([5, 25, 6.25, 0.5]);
+    expect(million("claude-sonnet-5")).toEqual([2, 10, 2.5, 0.2]);
+  });
+
   test("costs come from the price table, and an unlisted model has none", () => {
     expect(ai.cost("claude-opus-5-5", { input_tokens: 1000, output_tokens: 500 })).toBe(0.014);
     expect(ai.cost("whisper-1", { audio_seconds: 60 })).toBe(0.006);
@@ -363,6 +376,37 @@ describe("Claude", () => {
     respond = () => ({ body: claudeMessage('{"moments":[]}', { model: "claude-sonnet-5-5" }) });
     const result = await ai.for("llm").json({ instructions: "x", input: "y", schema: MOMENTS_SCHEMA });
     expect([result.model, result.cost_usd]).toEqual(["claude-sonnet-5-5", 0.007]);
+  });
+
+  test("the instructions are cached only when the caller says more calls follow", async () => {
+    respond = () => ({ body: claudeMessage('{"moments":[]}') });
+    const request = { instructions: "Split into moments.", input: "1. One.", schema: MOMENTS_SCHEMA };
+    await ai.for("llm").json(request);
+    await ai.for("llm").json({ ...request, reuse: false });
+    await ai.for("llm").json({ ...request, reuse: true });
+
+    const [plain, off, cached] = requests.map((made) => made.body);
+    expect(plain.system).toBe("Split into moments.");
+    expect(off).toEqual(plain);
+    expect(cached).toEqual({ ...plain, system: [{ type: "text", text: "Split into moments.", cache_control: { type: "ephemeral" } }] });
+  });
+
+  test("what was written to and read from the cache is recorded and priced, after a fallback too", async () => {
+    const ask = async (model: string, cache: Record<string, number | null>) => {
+      respond = () => ({ body: claudeMessage('{"moments":[]}', { model, usage: { input_tokens: 1000, output_tokens: 500, ...cache } }) });
+      const { usage, cost_usd } = await ai.for("llm").json({ instructions: "x", input: "y", schema: MOMENTS_SCHEMA, reuse: true });
+      return [usage, cost_usd];
+    };
+    const plain = { input_tokens: 1000, output_tokens: 500 };
+
+    // 1000 at $4, 500 at $20, and 3000 written at $5 or read at $0.20 per million.
+    expect(await ask("claude-opus-5-5", { cache_creation_input_tokens: 3000, cache_read_input_tokens: 0 })).toEqual([{ ...plain, cache_creation_input_tokens: 3000 }, 0.029]);
+    expect(await ask("claude-opus-5-5", { cache_creation_input_tokens: 0, cache_read_input_tokens: 3000 })).toEqual([{ ...plain, cache_read_input_tokens: 3000 }, 0.0146]);
+    // Nothing cached (instructions too short, say): the record keeps its old shape.
+    expect(await ask("claude-opus-5-5", { cache_creation_input_tokens: 0, cache_read_input_tokens: 0 })).toEqual([plain, 0.014]);
+    expect(await ask("claude-opus-5-5", { cache_creation_input_tokens: null, cache_read_input_tokens: null })).toEqual([plain, 0.014]);
+    // A stand-in model writes its own cache, at its own price: $5, $25 and $6.25.
+    expect(await ask("claude-opus-5", { cache_creation_input_tokens: 3000, cache_read_input_tokens: 0 })).toEqual([{ ...plain, cache_creation_input_tokens: 3000 }, 0.03625]);
   });
 
   test("a refusal, a cut-off answer and broken JSON are each a plain failure, not something to retry", async () => {

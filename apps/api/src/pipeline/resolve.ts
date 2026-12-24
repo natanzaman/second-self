@@ -3,7 +3,7 @@ import { sql } from "kysely";
 import { AiError, TransientError, ai } from "../ai";
 import { RESOLUTION_SCHEMA } from "../ai/extraction-schemas";
 import { db, json, vector, type Db } from "../db";
-import type { EntityRow, PipelineRunRow, Rulebook } from "../db/schema";
+import { ENTITY_FIELDS, type EntityFields, type PipelineRunRow, type Rulebook } from "../db/schema";
 import { RESOLVE_LOCK, mergeEntities } from "../domain/entities";
 import { createEntity, learnAbout, liveEntities, liveEntity, nameKey, nameSimilarity, supersedeMoments } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
@@ -25,9 +25,9 @@ interface Pending extends MentionCandidate {
 }
 
 type Verdict =
-  | { how: "exact" | "relation" | "named" | "same"; entity: EntityRow; merge?: EntityRow }
+  | { how: "exact" | "relation" | "named" | "same"; entity: EntityFields; merge?: EntityFields }
   | { how: "new" }
-  | { how: "ambiguous"; candidates: EntityRow[] };
+  | { how: "ambiguous"; candidates: EntityFields[] };
 
 interface ModelDecision {
   decision: "same" | "new" | "unclear";
@@ -102,8 +102,8 @@ export async function resolve(entryId: number, context: PassContext, options: { 
         for (const [index, mention] of pending.entries()) {
           let verdict = await judge(mention, rulebook, tx, asked.nearby.get(index));
           let how: string = verdict.how;
-          let entity: EntityRow;
-          let question: { candidates: EntityRow[] } | null = null;
+          let entity: EntityFields;
+          let question: { candidates: EntityFields[] } | null = null;
 
           if (verdict.how === "ambiguous") {
             const decided = asked.decisions.get(index);
@@ -182,7 +182,7 @@ function relationOf(mention: MentionCandidate): string {
 }
 
 /** True for a person known only by what they are to you: "My sister", "The landlord". */
-function isStandIn(entity: EntityRow): boolean {
+function isStandIn(entity: EntityFields): boolean {
   if (!entity.relation || entity.user_edited_at) return false;
   return nameKey(entity.name).replace(/^(my|the|our) /, "") === entity.relation;
 }
@@ -195,12 +195,12 @@ function isShared(relation: string, rulebook: Rulebook): boolean {
   return param<string[]>(rulebook, "shared_relations", []).includes(relation);
 }
 
-function named(entities: EntityRow[], key: string): EntityRow[] {
+function named(entities: EntityFields[], key: string): EntityFields[] {
   if (!key) return [];
   return entities.filter((entity) => nameKey(entity.name) === key || entity.aliases.some((alias) => nameKey(alias) === key));
 }
 
-function resembling(entities: EntityRow[], label: string, rulebook: Rulebook): EntityRow[] {
+function resembling(entities: EntityFields[], label: string, rulebook: Rulebook): EntityFields[] {
   const minimum = param(rulebook, "similar_name_min", 0.75);
   return entities
     .map((entity) => ({ entity, score: Math.max(nameSimilarity(label, entity.name), ...entity.aliases.map((alias) => nameSimilarity(label, alias))) }))
@@ -270,7 +270,7 @@ function newEntity(mention: MentionCandidate): { kind: EntityKind; name: string;
 }
 
 /** What a mention teaches about the entity it was matched to. */
-function learned(mention: MentionCandidate, entity: EntityRow, how: string, rulebook: Rulebook): { aliases: string[]; relation: string | null; name: string | null } {
+function learned(mention: MentionCandidate, entity: EntityFields, how: string, rulebook: Rulebook): { aliases: string[]; relation: string | null; name: string | null } {
   const relation = relationOf(mention) || null;
   // "My friend" is not another name for one friend in particular.
   const generic = relation !== null && isShared(relation, rulebook) && !mention.name;
@@ -293,7 +293,7 @@ async function askModel(
 ): Promise<{ decisions: Map<number, ModelDecision>; nearby: Map<number, number[]>; record: unknown; accounting: Partial<Outcome> | null }> {
   const decisions = new Map<number, ModelDecision>();
   const nearby = await nearbyByMeaning(pending, rulebook);
-  const unclear: { index: number; mention: Pending; candidates: EntityRow[] }[] = [];
+  const unclear: { index: number; mention: Pending; candidates: EntityFields[] }[] = [];
 
   for (const [index, mention] of pending.entries()) {
     const verdict = await judge(mention, rulebook, db(), nearby.get(index));
@@ -387,20 +387,20 @@ async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<
  * decided it (the entry it came from was read again), so it can be asked again.
  * Null when there was none, or you answered or dismissed one, or one is waiting.
  */
-async function undecided(entity: EntityRow, conn: Db): Promise<{ candidates: EntityRow[] } | null> {
+async function undecided(entity: Pick<EntityFields, "id">, conn: Db): Promise<{ candidates: EntityFields[] } | null> {
   const asked = await conn.selectFrom("suggestions").select(["status", "proposal"]).where("kind", "=", "question").where("entity_id", "=", entity.id).orderBy("id", "desc").execute();
   if (asked.length === 0 || asked.some((question) => question.status !== "withdrawn")) return null;
   const ids = ((asked[0]!.proposal as SuggestionProposal).options ?? []).flatMap((option) => option.value.match(/^merge:(\d+)$/)?.[1] ?? []).map(Number);
   if (ids.length === 0) return null;
-  const known = await conn.selectFrom("entities").selectAll().where("id", "in", ids).execute();
+  const known = await conn.selectFrom("entities").select(ENTITY_FIELDS).where("id", "in", ids).execute();
   return { candidates: ids.flatMap((id) => known.find((candidate) => candidate.id === id) ?? []) };
 }
 
 /** Puts a question in the inbox about a provisional entity. Returns the suggestion's id, or null if one is already waiting. */
 async function ask(
-  entity: EntityRow,
+  entity: EntityFields,
   mention: MentionCandidate,
-  candidates: EntityRow[],
+  candidates: EntityFields[],
   source: { entryId: number; runId: number; label: string },
   conn: Db,
 ): Promise<number | null> {
@@ -408,7 +408,7 @@ async function ask(
   if (waiting) return null;
 
   const person = entity.kind === "person";
-  const live = (await Promise.all(candidates.map((candidate) => liveEntity(candidate.id, conn)))).filter((candidate): candidate is EntityRow => candidate !== null && candidate.id !== entity.id);
+  const live = (await Promise.all(candidates.map((candidate) => liveEntity(candidate.id, conn)))).filter((candidate): candidate is EntityFields => candidate !== null && candidate.id !== entity.id);
   if (live.length === 0) return null;
 
   const title =
@@ -445,7 +445,7 @@ async function ask(
 // --- embeddings for entities ------------------------------------------------------------
 
 /** The text an entity is embedded as, so near names and near meanings can be found. */
-export function entityText(entity: Pick<EntityRow, "name" | "kind" | "aliases" | "relation" | "summary">): string {
+export function entityText(entity: Pick<EntityFields, "name" | "kind" | "aliases" | "relation" | "summary">): string {
   return [entity.name, entity.relation ? `(${entity.relation})` : "", entity.aliases.join(", "), entity.summary ?? ""].filter(Boolean).join(" ");
 }
 

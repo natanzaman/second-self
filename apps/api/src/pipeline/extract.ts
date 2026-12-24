@@ -113,8 +113,10 @@ export async function extract(entryId: number, context: PassContext, options: { 
     // From extract@3 an intention also says how often it is meant, or that it is a stop.
     const recurrence = param<boolean>(rulebook, "recurrence", false) === true;
     const schema = recurrence ? EXTRACTION_SCHEMA_WITH_RECURRENCE : param<boolean>(rulebook, "when_before", false) === true ? EXTRACTION_SCHEMA_WITH_BEFORE : EXTRACTION_SCHEMA;
-    for (const window of windows(pending, rulebook)) {
-      const result = await llm.json({ instructions: rulebook.instructions, input: prompt(window, entry.occurred_on), schema, name: "extraction" });
+    const stretches = windows(pending, rulebook);
+    const reuse = stretches.length > 1; // the same instructions go out with every stretch
+    for (const window of stretches) {
+      const result = await llm.json({ instructions: rulebook.instructions, input: prompt(window, entry.occurred_on), schema, name: "extraction", ...(reuse && { reuse }) });
       provider = result.provider;
       model = result.model;
       for (const [key, value] of Object.entries(result.usage)) usage[key] = (usage[key] ?? 0) + Math.trunc(Number(value) || 0);

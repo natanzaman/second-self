@@ -7,7 +7,7 @@
     "start": "expo start",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "build": "expo export --platform web",
+    "build": "expo export --platform web && node scripts/finish-web-export.mjs",
     "typecheck": "tsc --noEmit",
     "doctor": "expo-doctor",
     "test": "vitest run"

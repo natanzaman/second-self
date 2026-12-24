@@ -1,7 +1,7 @@
 import type { EntityKind } from "@second-self/shared";
 import { sql } from "kysely";
 import { db, json, type Db } from "../db";
-import type { EntityRow } from "../db/schema";
+import { ENTITY_FIELDS, type EntityFields, type EntityRow } from "../db/schema";
 import { squish } from "./text";
 import { validTimeZone } from "./when";
 
@@ -112,17 +112,17 @@ export async function ownerTimeZone(conn: Db = db()): Promise<string> {
 // --- entities ------------------------------------------------------------------------
 
 /** An entity as it stands now: a merged one is followed to the one that survives. */
-export async function liveEntity(id: number, conn: Db = db()): Promise<EntityRow | null> {
-  let entity = await conn.selectFrom("entities").selectAll().where("id", "=", id).executeTakeFirst();
+export async function liveEntity(id: number, conn: Db = db()): Promise<EntityFields | null> {
+  let entity = await conn.selectFrom("entities").select(ENTITY_FIELDS).where("id", "=", id).executeTakeFirst();
   for (let hops = 0; entity?.merged_into_id && hops < 10; hops++) {
-    entity = await conn.selectFrom("entities").selectAll().where("id", "=", entity.merged_into_id).executeTakeFirst();
+    entity = await conn.selectFrom("entities").select(ENTITY_FIELDS).where("id", "=", entity.merged_into_id).executeTakeFirst();
   }
   return entity ?? null;
 }
 
 /** Every entity of a kind that mentions can attach to. */
-export async function liveEntities(kind: EntityKind | string, conn: Db = db()): Promise<EntityRow[]> {
-  return conn.selectFrom("entities").selectAll().where("kind", "=", kind).where("merged_into_id", "is", null).orderBy("id").execute();
+export async function liveEntities(kind: EntityKind | string, conn: Db = db()): Promise<EntityFields[]> {
+  return conn.selectFrom("entities").select(ENTITY_FIELDS).where("kind", "=", kind).where("merged_into_id", "is", null).orderBy("id").execute();
 }
 
 export interface NewEntity {
@@ -160,7 +160,7 @@ export function distinctAliases(name: string, aliases: string[]): string[] {
  * you, a real name in place of a stand-in. An entity you edited yourself is
  * left exactly as you set it.
  */
-export async function learnAbout(entity: EntityRow, learned: { aliases?: string[]; relation?: string | null; name?: string | null }, conn: Db = db()): Promise<EntityRow> {
+export async function learnAbout(entity: EntityFields, learned: { aliases?: string[]; relation?: string | null; name?: string | null }, conn: Db = db()): Promise<EntityFields> {
   if (entity.user_edited_at) return entity;
 
   const name = learned.name ? squish(learned.name) : entity.name;
@@ -173,7 +173,7 @@ export async function learnAbout(entity: EntityRow, learned: { aliases?: string[
     .updateTable("entities")
     .set({ name, aliases: json(aliases), relation, updated_at: new Date() })
     .where("id", "=", entity.id)
-    .returningAll()
+    .returning(ENTITY_FIELDS)
     .executeTakeFirstOrThrow();
 }
 
@@ -201,6 +201,9 @@ export async function recomputeEntities(ids: number[], conn: Db = db()): Promise
   }
 }
 
+/** Links written in one statement, well inside Postgres's limit on parameters. */
+const LINKS_AT_ONCE = 1000;
+
 /**
  * Recomputes every link that touches these entities.
  *
@@ -212,57 +215,74 @@ export async function recomputeEntities(ids: number[], conn: Db = db()): Promise
  * A link whose entities no longer appear together keeps its row at strength 0.
  */
 export async function recomputeLinks(ids: number[], conn: Db = db()): Promise<void> {
-  const momentCount = async (id: number): Promise<number> => {
-    const { rows } = await sql<{ moments: string }>`
-      SELECT count(DISTINCT m.moment_id) AS moments
+  const own = [...new Set(ids)];
+  if (own.length === 0) return;
+
+  const { rows: pairs } = await sql<{ id: number; other: number; together: string; last: string | null }>`
+    SELECT m.entity_id AS id, m2.entity_id AS other, count(DISTINCT m.moment_id) AS together, max(e.occurred_on) AS last
+    FROM mentions m
+    JOIN mentions m2 ON m2.moment_id = m.moment_id AND m2.entity_id <> m.entity_id AND m2.active
+    JOIN moments mo ON mo.id = m.moment_id
+    JOIN entries e ON e.id = m.entry_id
+    WHERE m.entity_id IN (${sql.join(own)}) AND ${COUNTED}
+    GROUP BY m.entity_id, m2.entity_id
+  `.execute(conn);
+
+  // How many moments mention each entity on either side of a pair.
+  const moments = new Map<number, number>();
+  if (pairs.length > 0) {
+    const { rows } = await sql<{ id: number; moments: string }>`
+      SELECT m.entity_id AS id, count(DISTINCT m.moment_id) AS moments
       FROM mentions m JOIN moments mo ON mo.id = m.moment_id JOIN entries e ON e.id = m.entry_id
-      WHERE m.entity_id = ${id} AND ${COUNTED}
+      WHERE m.entity_id IN (${sql.join([...new Set(pairs.flatMap((pair) => [pair.id, pair.other]))])}) AND ${COUNTED}
+      GROUP BY m.entity_id
     `.execute(conn);
-    return Number(rows[0]!.moments);
-  };
+    for (const row of rows) moments.set(row.id, Number(row.moments));
+  }
 
-  for (const id of new Set(ids)) {
-    const { rows } = await sql<{ other: number; together: string; last: string | null }>`
-      SELECT m2.entity_id AS other, count(DISTINCT m.moment_id) AS together, max(e.occurred_on) AS last
-      FROM mentions m
-      JOIN mentions m2 ON m2.moment_id = m.moment_id AND m2.entity_id <> m.entity_id AND m2.active
-      JOIN moments mo ON mo.id = m.moment_id
-      JOIN entries e ON e.id = m.entry_id
-      WHERE m.entity_id = ${id} AND ${COUNTED}
-      GROUP BY m2.entity_id
-    `.execute(conn);
+  // One row per pair, lower id first: a pair whose ends are both in `ids` was found from each.
+  const key = (one: number, two: number) => `${Math.min(one, two)}:${Math.max(one, two)}`;
+  const found = new Map<string, { a_type: string; a_id: number; b_type: string; b_id: number; strength: number; together_count: number; last_seen_on: string | null }>();
+  for (const { id, other, together: count, last } of pairs) {
+    const together = Number(count);
+    const either = (moments.get(id) ?? 0) + (moments.get(other) ?? 0) - together;
+    const strength = either > 0 ? Math.round((together / either) * 1000) / 1000 : 0;
+    found.set(key(id, other), { a_type: "entity", a_id: Math.min(id, other), b_type: "entity", b_id: Math.max(id, other), strength, together_count: together, last_seen_on: last });
+  }
 
-    const own = await momentCount(id);
-    const seen = new Set<number>();
-    for (const row of rows) {
-      const other = Number(row.other);
-      seen.add(other);
-      const together = Number(row.together);
-      const either = own + (await momentCount(other)) - together;
-      const strength = either > 0 ? Math.round((together / either) * 1000) / 1000 : 0;
-      const [a, b] = id < other ? [id, other] : [other, id];
-      await conn
-        .insertInto("links")
-        .values({ a_type: "entity", a_id: a, b_type: "entity", b_id: b, strength, together_count: together, last_seen_on: row.last })
-        .onConflict((conflict) =>
-          conflict.columns(["a_type", "a_id", "b_type", "b_id"]).doUpdateSet({ strength, together_count: together, last_seen_on: row.last, updated_at: new Date() }),
-        )
-        .execute();
-    }
-
-    // Links this entity had that no moment supports any more.
-    const existing = await conn
-      .selectFrom("links")
-      .select(["id", "a_id", "b_id"])
-      .where("a_type", "=", "entity")
-      .where("b_type", "=", "entity")
-      .where((eb) => eb.or([eb("a_id", "=", id), eb("b_id", "=", id)]))
-      .where("together_count", ">", 0)
+  // Written in a fixed order, so two entries working at once wait for each other rather than deadlock.
+  const links = [...found.values()].sort((one, two) => one.a_id - two.a_id || one.b_id - two.b_id);
+  for (let start = 0; start < links.length; start += LINKS_AT_ONCE) {
+    await conn
+      .insertInto("links")
+      .values(links.slice(start, start + LINKS_AT_ONCE))
+      .onConflict((conflict) =>
+        conflict.columns(["a_type", "a_id", "b_type", "b_id"]).doUpdateSet((eb) => ({
+          strength: eb.ref("excluded.strength"),
+          together_count: eb.ref("excluded.together_count"),
+          last_seen_on: eb.ref("excluded.last_seen_on"),
+          updated_at: new Date(),
+        })),
+      )
       .execute();
-    for (const link of existing) {
-      const other = link.a_id === id ? link.b_id : link.a_id;
-      if (!seen.has(other)) await conn.updateTable("links").set({ strength: 0, together_count: 0, updated_at: new Date() }).where("id", "=", link.id).execute();
-    }
+  }
+
+  // Links these entities had that no moment supports any more.
+  const existing = await conn
+    .selectFrom("links")
+    .select(["id", "a_id", "b_id"])
+    .where("a_type", "=", "entity")
+    .where("b_type", "=", "entity")
+    .where((eb) => eb.or([eb("a_id", "in", own), eb("b_id", "in", own)]))
+    .where("together_count", ">", 0)
+    .execute();
+  const gone = existing.filter((link) => !found.has(key(link.a_id, link.b_id))).map((link) => link.id);
+  if (gone.length > 0) {
+    await conn
+      .updateTable("links")
+      .set({ strength: 0, together_count: 0, updated_at: new Date() })
+      .where("id", "in", (eb) => eb.selectFrom("links").select("id").where("id", "in", gone).orderBy("a_id").orderBy("b_id").forUpdate())
+      .execute();
   }
 }
 

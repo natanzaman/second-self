@@ -1,15 +1,14 @@
-import {
-  MEMORY_KIND_NAMES,
-  MEMORY_KINDS,
-  type AddEvidenceRequest,
-  type CoreMemory,
-  type CoreMemoryDetail,
-  type CoreMemoryList,
-  type CreateMemoryRequest,
-  type EvidenceStance,
-  type ItemKind,
-  type MemoryKind,
+import type {
+  AddEvidenceRequest,
+  CoreMemory,
+  CoreMemoryDetail,
+  CoreMemoryList,
+  CreateMemoryRequest,
+  EvidenceStance,
+  ItemKind,
+  MemoryKind,
 } from "@second-self/shared";
+import { MEMORY_KIND_NAMES, MEMORY_KINDS } from "@second-self/shared/values";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api } from "../lib/api";
