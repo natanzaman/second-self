@@ -12,7 +12,8 @@ import { db } from "../../db";
 import { MAX_BYTES, UnsupportedUpload, UploadTooLarge, createUpload, signedId } from "../../domain/files";
 import { HttpError, invalid, missing, notFound } from "../../errors";
 import { storage } from "../../storage";
-import { LocalStorage } from "../../storage/local";
+import { contentDisposition } from "../../storage/disposition";
+import { LocalStorage, type UploadToken } from "../../storage/local";
 
 /** Scheme and host as the client sees this server, for links that must be absolute. */
 export function baseUrl(request: FastifyRequest): string {
@@ -57,34 +58,52 @@ export function uploadRoutes(app: FastifyInstance): void {
       const file = await db().selectFrom("files").select(["asset_id"]).where("key", "=", token.key).executeTakeFirst();
       if (!file) throw notFound();
       const landed = await local.stat(token.key);
-      if (file.asset_id !== null) throw new HttpError(409, "already_saved", "That file is already saved and cannot be replaced.");
+      if (file.asset_id !== null) throw alreadySaved();
       // A client that lost the reply and sends the same file again is told it arrived.
       if (landed?.size === token.size) {
         (request.body as Readable).resume();
+        await local.syncFolders(token.key); // the first send may have died before it got to this
         return reply.code(204).send();
       }
 
       const sent = String(request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
       if (token.type && sent !== token.type) throw invalid("The file's type does not match what was announced.");
 
+      const body = request.body as Readable;
       const target = local.pathFor(token.key);
       const partial = `${target}.${randomToken(6)}.part`;
       await mkdir(path.dirname(target), { recursive: true });
       const md5 = createHash("md5");
       try {
-        await pipeline(request.body as Readable, async function* (source) {
-          for await (const chunk of source) {
+        let received = 0;
+        await pipeline(async function* () {
+          // The body is left open on an early stop: destroying it would cut the connection before the reply.
+          for await (const chunk of body.iterator({ destroyOnReturn: false })) {
+            received += (chunk as Buffer).length;
+            if (received > token.size) throw wrongSize();
             md5.update(chunk as Buffer);
             yield chunk;
           }
-        }, createWriteStream(partial));
+        }, createWriteStream(partial, { flush: true }));
 
-        if ((await stat(partial)).size !== token.size) throw invalid("The file is not the size that was announced.");
+        if ((await stat(partial)).size !== token.size) throw wrongSize();
         if (token.md5 && md5.digest("base64") !== token.md5) throw invalid("The file arrived damaged. Send it again.");
-        await rename(partial, target);
+        const placed = (await local.publish(partial, token.key)) || (await replaceLeftover(local, partial, token));
+        try {
+          await local.syncFolders(token.key);
+        } catch (error) {
+          if (placed) await takeBack(local, token.key);
+          throw error;
+        }
       } catch (error) {
-        await rm(partial, { force: true });
+        // Let what is still coming drain away, and end the connection after the reply.
+        if (!body.readableEnded) {
+          reply.header("Connection", "close");
+          body.resume();
+        }
         throw error;
+      } finally {
+        await rm(partial, { force: true });
       }
       return reply.code(204).send();
     });
@@ -101,10 +120,9 @@ export function uploadRoutes(app: FastifyInstance): void {
     const type = token.type ?? "application/octet-stream";
     // Only media a browser renders passively is shown inline; anything else downloads.
     const inline = token.disposition === "inline" && /^(audio|video|image)\//.test(type) && !type.includes("svg");
-    const filename = token.filename.replace(/["\\\r\n]/g, "_");
     reply
       .header("Content-Type", type)
-      .header("Content-Disposition", `${inline ? "inline" : "attachment"}; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(token.filename)}`)
+      .header("Content-Disposition", contentDisposition(inline ? "inline" : "attachment", token.filename))
       .header("Accept-Ranges", "bytes")
       .header("Cache-Control", "private, no-store");
 
@@ -120,6 +138,38 @@ export function uploadRoutes(app: FastifyInstance): void {
   app.get("/api/files/:token", { config: { tokenSigned: true } }, serve);
   app.get("/api/files/:token/:filename", { config: { tokenSigned: true } }, serve);
 }
+
+const wrongSize = () => invalid("The file is not the size that was announced.");
+
+/**
+ * Something already has this file's name. A whole file there came from another
+ * send of the same upload and stays (false). A leftover of the wrong size is
+ * replaced (true), but only while no entry has the file. The row lock keeps an
+ * entry from taking the file, and another send from replacing it, in between.
+ */
+async function replaceLeftover(local: LocalStorage, partial: string, token: UploadToken): Promise<boolean> {
+  return db().transaction().execute(async (trx) => {
+    const file = await trx.selectFrom("files").select("asset_id").where("key", "=", token.key).forUpdate().executeTakeFirst();
+    if (!file) throw notFound();
+    if ((await local.statStrict(token.key))?.size === token.size) return false;
+    if (file.asset_id !== null) throw alreadySaved();
+    await rename(partial, local.pathFor(token.key));
+    return true;
+  });
+}
+
+/** Removes a file this send just placed but could not make safe, unless an entry took it meanwhile. */
+async function takeBack(local: LocalStorage, key: string): Promise<void> {
+  await db()
+    .transaction()
+    .execute(async (trx) => {
+      const file = await trx.selectFrom("files").select("asset_id").where("key", "=", key).forUpdate().executeTakeFirst();
+      if (file?.asset_id == null) await rm(local.pathFor(key), { force: true });
+    })
+    .catch(() => undefined); // the sync error is the one to report
+}
+
+const alreadySaved = () => new HttpError(409, "already_saved", "That file is already saved and cannot be replaced.");
 
 function parseRange(header: string | undefined, size: number): { start: number; end: number } | "invalid" | null {
   if (!header) return null;
