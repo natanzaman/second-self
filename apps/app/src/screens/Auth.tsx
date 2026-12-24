@@ -4,13 +4,14 @@ import { useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ApiError, confirmSetup, describe, signIn, startSetup } from "../lib/api";
+import { keepNotifications } from "../lib/newAuthenticator";
 import { useSession } from "../session";
 import { displayType, size, space, useTheme } from "../theme";
 import { Button, Field, LinkText, Notice, Row } from "../ui/controls";
 import { Enrollment } from "../ui/Enrollment";
 import { RecoveryCodes } from "../ui/RecoveryCodes";
 import { T } from "../ui/Text";
-import { NewAuthenticator, useNewAuthenticator } from "./NewAuthenticator";
+import { NewAuthenticator, UnsavedCodesNotice, useNewAuthenticator } from "./NewAuthenticator";
 
 function AuthFrame({ title, children }: { title: string; children: ReactNode }) {
   const theme = useTheme();
@@ -75,6 +76,7 @@ export function SignIn() {
         recovery_code: step === "recovery" ? code : undefined,
         end_other_sessions: step !== "password" && endOthers ? true : undefined,
       });
+      void keepNotifications(); // forgotten if a new authenticator app was set up elsewhere
       await session.refresh();
     } catch (error) {
       if (error instanceof ApiError && error.code === "otp_required") {
@@ -104,6 +106,9 @@ export function SignIn() {
 
   return (
     <AuthFrame title="Second Self">
+      <UnsavedCodesNotice>
+        A new authenticator app may be in place without its new recovery codes having been saved. Sign in with a code from the new app, then make new recovery codes in Settings.
+      </UnsavedCodesNotice>
       {step === "password" ? (
         <View style={{ gap: 16 }}>
           <Field label="Email" value={email} onChangeText={setEmail} autoFocus autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="username" textContentType="username" returnKeyType="next" />
@@ -158,7 +163,7 @@ function LostPhone({ email, password, recoveryCode, onBack }: { email: string; p
   return (
     <AuthFrame title={flow.codes ? "Keep these somewhere safe" : "New authenticator app"}>
       <NewAuthenticator flow={flow} askEmail onSaved={() => void session.refresh()} />
-      {!flow.codes && <LinkText label="Back to signing in" onPress={onBack} />}
+      {!flow.codes && !flow.busy && <LinkText label="Back to signing in" onPress={onBack} />}
     </AuthFrame>
   );
 }

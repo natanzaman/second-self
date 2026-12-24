@@ -119,6 +119,16 @@ A session lasts 30 days from its last use. The owner manages them in Settings
 Wrong passwords and codes on these count against the same throttle as signing
 in.
 
+A code is spent, and what it was for is written, in one transaction that locks
+the account's row (`spendAndWrite` in `src/auth/users.ts`): the authenticator
+secret, the password if it was checked, and the asking session must still be
+what they were when the secrets were checked, or the answer is the same 401 and
+nothing is spent. A new session at sign-in is added under the same lock. So a
+request already on its way when the authenticator or the password is replaced
+changes nothing afterwards, and a sign-in that finishes first is ended by the
+change. New code that replaces an account secret or adds a session must go
+through that lock, with any slow hashing done before it.
+
 ### A lost phone
 
 The password and one recovery code set up a new authenticator app, from the
@@ -130,9 +140,17 @@ sign-in screen (recovery code step, "Lost your phone?") or from Settings
    goes back to the client, with a signed `reset_id` good for 15 minutes.
 2. `POST /api/authenticator/confirm` takes a code from the new app. In one
    transaction the new secret and 8 new recovery codes replace the old ones,
-   every session ends, and this client gets a new one. Until then everything
-   old keeps working. A `reset_id` is dead once the password changed or its
+   every session ends, every device's notifications stop (its `devices` row
+   goes, the lost phone's too), and this client gets a new session. Until then
+   everything old keeps working. A `reset_id` is dead once the password changed or its
    recovery code is gone, so it works once.
+
+The app registers its own device for notifications again after the switch, and
+after any sign-in, if they were on. It also keeps a note on the device, with no
+secret in it, from just before the confirm until new recovery codes are marked
+as saved: if the reply was lost or the page closed, the sign-in screen and
+Settings say that the new codes may be missing and how to make others
+(`apps/app/src/lib/newAuthenticator.ts`).
 
 The stored secret is never read, so this is also the way back in when the
 server can no longer decrypt it. It cuts off a thief who holds the phone and
@@ -556,7 +574,8 @@ device, registered through `POST /api/devices`:
 
 The payload is the reminder's or track's id and its title (and a track's cue and page),
 nothing else. A device the push
-service says is gone is forgotten. `GET /api/push` says which channels the
+service says is gone is forgotten, and setting up a new authenticator app
+forgets them all ([above](#a-lost-phone)). `GET /api/push` says which channels the
 server has credentials for.
 
 ## Export

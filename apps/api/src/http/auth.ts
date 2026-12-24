@@ -4,6 +4,7 @@ import { createSession, csrfToken, destroySession, findSession, type SessionKind
 import { findOwner, secondFactorConfirmed } from "../auth/users";
 import { config } from "../config";
 import { randomToken, safeEqual } from "../crypto";
+import { db, type Db } from "../db";
 import type { Session, User } from "../db/schema";
 import { reminderPolicy } from "../domain/reminder-engine";
 import { HttpError } from "../errors";
@@ -187,11 +188,10 @@ function reminderSettings(user: User): NonNullable<NonNullable<SessionState["use
   };
 }
 
-/** Starts a fresh session for the user. Returns the bearer token when one was asked for. */
-export async function signIn(request: FastifyRequest, reply: FastifyReply, user: User, kind: SessionKind): Promise<string | undefined> {
-  if (request.auth.session) await destroySession(request.auth.session);
-  const { token, session } = await createSession(user, kind, request.headers["user-agent"]);
-  return adoptSession(request, reply, user, session, token);
+/** Adds a fresh session for the user in place of the one this client had. The client gets it with `adoptSession`. */
+export async function replaceSession(request: FastifyRequest, user: User, kind: SessionKind, conn: Db = db()): Promise<{ token: string; session: Session }> {
+  if (request.auth.session) await destroySession(request.auth.session, conn);
+  return createSession(user, kind, request.headers["user-agent"], conn);
 }
 
 /** Makes a session just created this client's own. Returns the bearer token when it is a token session. */

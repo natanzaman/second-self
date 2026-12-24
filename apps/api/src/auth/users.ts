@@ -53,12 +53,17 @@ export function checkPassword(password: string): void {
 }
 
 export async function setPassword(user: User, password: string, conn: Db = db()): Promise<void> {
+  await storePassword(user.id, await hashPassword(password), conn);
+}
+
+/** Slow, so never done while the account is locked. */
+export async function hashPassword(password: string): Promise<string> {
   checkPassword(password);
-  await conn
-    .updateTable("users")
-    .set({ password_digest: await bcrypt.hash(password, cost("password")), updated_at: new Date() })
-    .where("id", "=", user.id)
-    .execute();
+  return bcrypt.hash(password, cost("password"));
+}
+
+export async function storePassword(userId: number, digest: string, conn: Db): Promise<void> {
+  await conn.updateTable("users").set({ password_digest: digest, updated_at: new Date() }).where("id", "=", userId).execute();
 }
 
 export async function authenticate(user: User, password: string): Promise<boolean> {
@@ -103,7 +108,7 @@ export async function verifyOtp(user: User, code: unknown, conn: Db = db()): Pro
   // Read the last used step fresh; spending it is conditional, so two requests cannot both spend one code.
   const fresh = await conn.selectFrom("users").select("otp_last_used_step").where("id", "=", user.id).executeTakeFirst();
   const step = otpStep(secret, fresh?.otp_last_used_step ?? null, code);
-  return step !== null && spendOtpStep(user.id, step, conn);
+  return step !== null && spendOtpStep(user, step, conn);
 }
 
 /** The time step a code belongs to, if it is right and not yet used. Records nothing, and tries all three steps every time. */
@@ -119,12 +124,13 @@ function otpStep(secret: string, lastUsed: number | null, code: unknown): number
   return found;
 }
 
-/** Marks a time step used, unless that step or a later one was used first. */
-async function spendOtpStep(userId: number, step: number, conn: Db): Promise<boolean> {
+/** Marks a time step used, unless that step or a later one was used first, or the code was checked against a secret since replaced. */
+async function spendOtpStep(read: User, step: number, conn: Db): Promise<boolean> {
   const result = await conn
     .updateTable("users")
     .set({ otp_last_used_step: step, updated_at: new Date() })
-    .where("id", "=", userId)
+    .where("id", "=", read.id)
+    .where("otp_secret", "=", read.otp_secret)
     .where((eb) => eb.or([eb("otp_last_used_step", "is", null), eb("otp_last_used_step", "<", step)]))
     .executeTakeFirst();
   return Number(result.numUpdatedRows) > 0;
@@ -176,20 +182,31 @@ export interface Verdict {
   passwordRight: boolean;
   /** Whether an app code or a recovery code was sent at all. */
   codeGiven: boolean;
-  /** Everything asked for was right, and the code is now spent. */
-  ok: boolean;
+  /** Set when everything asked for was right. Nothing is spent until `spendAndWrite` takes it. */
+  approved: Approval | null;
+}
+
+/** Secrets that were right for the account as it was read. */
+export interface Approval {
+  user: User;
+  passwordChecked: boolean;
+  /** The app code's time step, tried before the recovery code. */
+  step: number | null;
+  /** The digest the recovery code matched. */
+  recovery: string | null;
 }
 
 /**
  * Checks a password and a second factor for an account, doing the same work
  * whether the password was right or wrong, whether the account exists, and
  * however many recovery codes are left: the work depends only on which
- * secrets were sent. Every code sent is checked; a code is spent only when
- * everything is right (an app code before a recovery code). `allowAppCode` is
- * asked, once the password is right, whether an app code may count.
+ * secrets were sent. Every code sent is checked and none is spent: that is
+ * for `spendAndWrite`, together with whatever the secrets were asked for.
+ * `allowAppCode` is asked, once the password is right, whether an app code may
+ * count.
  */
-export async function checkCredentials(userId: number | null, secrets: Secrets, conn: Db = db(), allowAppCode: () => boolean = () => true): Promise<Verdict> {
-  const found = (await conn.selectFrom("users").selectAll().where("id", "=", userId ?? -1).executeTakeFirst()) ?? null;
+export async function checkCredentials(userId: number | null, secrets: Secrets, allowAppCode: () => boolean = () => true): Promise<Verdict> {
+  const found = await findUser(userId ?? -1);
   const user = found && secondFactorConfirmed(found) ? found : null;
 
   let passwordRight = true;
@@ -206,12 +223,49 @@ export async function checkCredentials(userId: number | null, secrets: Secrets, 
   const digests = user?.recovery_code_digests ?? [];
   const matched = recovery ? await matchRecoveryCode(digests, recovery) : null;
 
-  const verdict = { passwordRight, codeGiven: code !== "" || recovery !== "", ok: false };
+  const verdict = { passwordRight, codeGiven: code !== "" || recovery !== "", approved: null };
   if (!user || !passwordRight || secret === fillerOtpSecret) return verdict;
   const appCodeCounts = code !== "" && allowAppCode();
-  if (step !== null && appCodeCounts && (await spendOtpStep(user.id, step, conn))) return { ...verdict, ok: true };
-  if (matched !== null && (await spendRecoveryCode(user.id, matched, digests, conn))) return { ...verdict, ok: true };
-  return verdict;
+  const approval: Approval = { user, passwordChecked: secrets.password !== undefined, step: appCodeCounts ? step : null, recovery: matched };
+  return approval.step === null && approval.recovery === null ? verdict : { ...verdict, approved: approval };
+}
+
+/**
+ * Spends the code that was approved and makes the change it was asked for, in
+ * one transaction that holds the account's row, so neither can happen after
+ * the authenticator or the password was replaced: whatever the code and the
+ * password were checked against must still be what is stored. With a
+ * `sessionId`, that session must still be live too. Null when refused, with
+ * nothing spent or written. Keep `write` quick: do slow hashing before.
+ */
+export async function spendAndWrite<T>(approval: Approval, sessionId: number | null, write: (tx: Db, user: User) => Promise<T>): Promise<T | null> {
+  const read = approval.user;
+  return db()
+    .transaction()
+    .execute(async (tx) => {
+      const user = await lockAccount(read.id, sessionId, tx);
+      if (!user || !secondFactorConfirmed(user) || user.otp_secret !== read.otp_secret) return null;
+      if (approval.passwordChecked && user.password_digest !== read.password_digest) return null;
+      const spent =
+        (approval.step !== null && (await spendOtpStep(user, approval.step, tx))) ||
+        (approval.recovery !== null && user.recovery_code_digests.includes(approval.recovery) && (await spendRecoveryCode(user.id, approval.recovery, user.recovery_code_digests, tx)));
+      return spent ? write(tx, (await findUser(user.id, tx))!) : null;
+    });
+}
+
+/**
+ * The account, its row locked until the transaction ends. Everything that
+ * replaces its secrets or adds a session takes this lock, so they happen one
+ * after the other. Null when the session given has ended meanwhile.
+ */
+export async function lockAccount(userId: number, sessionId: number | null, tx: Db): Promise<User | null> {
+  const user = await tx.selectFrom("users").selectAll().where("id", "=", userId).forUpdate().executeTakeFirst();
+  if (!user) return null;
+  if (sessionId !== null) {
+    const session = await tx.selectFrom("sessions").select("id").where("id", "=", sessionId).where("user_id", "=", userId).forUpdate().executeTakeFirst();
+    if (!session) return null;
+  }
+  return user;
 }
 
 export async function confirmSecondFactor(user: User, conn: Db = db()): Promise<void> {
@@ -221,12 +275,16 @@ export async function confirmSecondFactor(user: User, conn: Db = db()): Promise<
 /** Returns the plain codes once; only their digests are stored. */
 export async function generateRecoveryCodes(user: User, conn: Db = db()): Promise<string[]> {
   const { codes, digests } = await makeRecoveryCodes();
-  await conn.updateTable("users").set({ recovery_code_digests: json(digests), updated_at: new Date() }).where("id", "=", user.id).execute();
+  await storeRecoveryCodes(user.id, digests, conn);
   return codes;
 }
 
-/** A full set of new codes with their digests. Stores nothing. */
-async function makeRecoveryCodes(): Promise<{ codes: string[]; digests: string[] }> {
+export async function storeRecoveryCodes(userId: number, digests: string[], conn: Db): Promise<void> {
+  await conn.updateTable("users").set({ recovery_code_digests: json(digests), updated_at: new Date() }).where("id", "=", userId).execute();
+}
+
+/** A full set of new codes with their digests. Stores nothing. Slow, so never done while the account is locked. */
+export async function makeRecoveryCodes(): Promise<{ codes: string[]; digests: string[] }> {
   const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
   const part = () => Array.from({ length: 5 }, () => alphabet[randomInt(alphabet.length)]).join("");
   const codes = Array.from({ length: RECOVERY_CODE_COUNT }, () => `${part()}-${part()}`);
@@ -289,7 +347,8 @@ export type NewAuthenticator = { user: User; codes: string[]; token: string; ses
 
 /**
  * Switches the account to the new app: its secret, new recovery codes, every
- * session ended and one new one, all or nothing. "expired" when the reset no
+ * session ended and one new one, every device's notifications stopped (the
+ * lost phone's among them), all or nothing. "expired" when the reset no
  * longer holds, "wrong_code" when the code is not the new app's.
  */
 export async function confirmNewAuthenticator(resetId: string, code: string, kind: SessionKind, userAgent: string | undefined): Promise<NewAuthenticator | "expired" | "wrong_code"> {
@@ -303,7 +362,7 @@ export async function confirmNewAuthenticator(resetId: string, code: string, kin
   return db()
     .transaction()
     .execute(async (tx) => {
-      const locked = await tx.selectFrom("users").selectAll().where("id", "=", reset.user_id).forUpdate().executeTakeFirst();
+      const locked = await lockAccount(reset.user_id, null, tx);
       if (!resetStillHolds(reset, locked)) return "expired";
       const now = new Date();
       const user = await tx
@@ -313,6 +372,7 @@ export async function confirmNewAuthenticator(resetId: string, code: string, kin
         .returningAll()
         .executeTakeFirstOrThrow();
       await tx.deleteFrom("sessions").where("user_id", "=", user.id).execute();
+      await tx.deleteFrom("devices").where("user_id", "=", user.id).execute();
       return { user, codes, ...(await createSession(user, kind, userAgent, tx)) };
     });
 }

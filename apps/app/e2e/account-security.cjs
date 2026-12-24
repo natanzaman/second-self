@@ -246,10 +246,131 @@ function check(what, ok, detail = "") {
   check("the new codes stay on screen though this browser is signed in", (await codesShown()).length === 8 && (await page.evaluate(() => fetch("/api/session").then((r) => r.json()))).state === "signed_in");
   await narrow("the new codes");
   await shot("account-12-lost-phone-codes");
+  let saved = await codesShown();
   await page.getByRole("button", { name: "I've saved them" }).click();
   await page.getByRole("button", { name: "Start recording" }).waitFor();
   check("then the journal opens", true);
   check("and the newest app signs in", (await signInWith({ otp: code() })) === 200);
+
+  // --- the confirm's reply is lost after the server handled it ---
+  const appears = (locator) => locator.first().waitFor({ timeout: 8000 }).then(() => true, () => false);
+  const unsaved = () => live('[data-testid="codes-unsaved"]');
+  const GONE = "The change may already have gone through. Sign in with a code from the new app, then make new recovery codes in Settings: the old ones no longer work.";
+  /** Lets one confirm reach the server once `release` is called, and drops everything it answers, its cookies too. */
+  const loseReply = async () => {
+    let release;
+    let status = 0;
+    const held = new Promise((resolve) => (release = resolve));
+    await page.route("**/api/authenticator/confirm", async (route) => {
+      await held;
+      const { host, connection, "content-length": length, ...headers } = await route.request().allHeaders();
+      status = (await fetch(route.request().url(), { method: "POST", headers, body: route.request().postData() })).status;
+      await route.abort();
+    }, { times: 1 });
+    return { release, status: () => status };
+  };
+  const makeAndSaveCodes = async (where) => {
+    await page.getByRole("link", { name: "Settings" }).click();
+    await rows().first().waitFor();
+    check(`${where}: Settings says the codes were not saved`, await appears(unsaved()));
+    await shot(`account-${where === "Settings" ? 15 : 19}-settings-notice`);
+    await page.getByRole("button", { name: "New recovery codes" }).click();
+    await page.getByLabel("Code from your authenticator app").last().fill(code());
+    await page.getByRole("button", { name: "Make new codes" }).click();
+    await live('[data-testid="recovery-codes"]').last().waitFor();
+    saved = await codesShown();
+    await page.getByRole("button", { name: "I've saved them" }).click();
+    await unsaved().waitFor({ state: "detached", timeout: 8000 }).catch(() => undefined);
+    check(`${where}: and no longer once new ones are saved`, (await unsaved().count()) === 0);
+  };
+  const signBackIn = async () => {
+    await page.getByLabel("Email").fill(EMAIL);
+    await page.getByLabel("Password").fill(NEW_PASSWORD);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Code from your authenticator app").fill(code());
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Start recording" }).waitFor();
+  };
+
+  // From Settings, where the browser's session dies with the old ones.
+  await move();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await rows().first().waitFor();
+  check("no notice after codes that were saved", (await unsaved().count()) === 0);
+  await page.getByRole("button", { name: "New authenticator app" }).click();
+  await page.getByLabel("Password", { exact: true }).fill(NEW_PASSWORD);
+  await page.getByLabel("Recovery code", { exact: true }).fill(saved[1]);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await live('[data-testid="otp-secret"]').waitFor();
+  secret = (await live('[data-testid="otp-secret"]').textContent()).trim();
+  let lose = await loseReply();
+  lose.release();
+  await page.getByLabel("Code from the new app").fill(totp(secret));
+  await page.getByRole("button", { name: "Confirm the new app" }).click();
+  await page.getByText(/Can't reach the journal/).waitFor();
+  check("Settings: the server made the change", lose.status() === 200, String(lose.status()));
+  await page.getByLabel("Code from the new app").fill(totp(secret));
+  await page.getByRole("button", { name: "Confirm the new app" }).click();
+  check("Settings: trying again says how to get back in", await appears(page.getByText(GONE)));
+  await shot("account-13-reply-lost-settings");
+  await page.goto(BASE);
+  await page.getByLabel("Email").waitFor();
+  check("Settings: the sign-in screen says the codes were not saved", await appears(unsaved()));
+  await narrow("the notice on the sign-in screen");
+  await shot("account-14-sign-in-notice");
+  await signBackIn();
+  await makeAndSaveCodes("Settings");
+
+  // And from the sign-in screen.
+  await move();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByLabel("Email").waitFor();
+  check("signed out: no notice after codes that were saved", (await unsaved().count()) === 0);
+  await page.getByLabel("Email").fill(EMAIL);
+  await page.getByLabel("Password").fill(NEW_PASSWORD);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("link", { name: "Use a recovery code" }).click();
+  await page.getByLabel("Recovery code").fill(saved[0]);
+  await page.getByRole("link", { name: "Lost your phone? Set up a new authenticator app" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await live('[data-testid="otp-secret"]').waitFor();
+  secret = (await live('[data-testid="otp-secret"]').textContent()).trim();
+  const back = page.getByRole("link", { name: "Back to signing in" });
+  check("there is a way back before the confirm", (await back.count()) === 1);
+  lose = await loseReply();
+  await page.getByLabel("Code from the new app").fill(totp(secret));
+  await page.getByRole("button", { name: "Confirm the new app" }).click();
+  await page.getByRole("button", { name: "Confirming" }).waitFor();
+  check("and none while it is on its way", (await back.count()) === 0);
+  await shot("account-16-confirming");
+  lose.release();
+  await page.getByText(/Can't reach the journal/).waitFor();
+  check("signed out: the server made the change", lose.status() === 200, String(lose.status()));
+  check("and the way back returns", (await back.count()) === 1);
+  await page.getByLabel("Code from the new app").fill(totp(secret));
+  await page.getByRole("button", { name: "Confirm the new app" }).click();
+  check("signed out: trying again says how to get back in", await appears(page.getByText(GONE)));
+  await shot("account-17-reply-lost-signed-out");
+  await back.click();
+  check("signed out: the sign-in screen says the codes were not saved", await appears(unsaved()));
+  await shot("account-18-sign-in-notice");
+  await page.goto(BASE);
+  await signBackIn();
+  await makeAndSaveCodes("signed out");
+
+  // --- a browser with notifications on, whose registration the switch dropped, registers again on signing in ---
+  await move();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByLabel("Email").waitFor();
+  await context.addInitScript(() => {
+    Object.defineProperty(Notification, "permission", { get: () => "granted" });
+    PushManager.prototype.getSubscription = async () => ({ endpoint: "https://push.example.com/fake", toJSON: () => ({ endpoint: "https://push.example.com/fake" }), unsubscribe: async () => true });
+  });
+  await context.route("**/api/push", (route) => route.fulfill({ json: { web_public_key: "fake" } }));
+  await page.goto(BASE);
+  const registering = page.waitForRequest((request) => request.url().endsWith("/api/devices") && request.method() === "POST", { timeout: 8000 }).then(() => true, () => false);
+  await signBackIn();
+  check("signing in registers this browser for notifications again", await registering);
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await browser.close();

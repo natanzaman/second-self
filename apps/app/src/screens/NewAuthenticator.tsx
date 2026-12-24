@@ -1,8 +1,9 @@
 import type { NewAuthenticatorResponse } from "@second-self/shared";
 import * as Clipboard from "expo-clipboard";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { View } from "react-native";
-import { ApiError, confirmNewAuthenticator, describe, OfflineError, startNewAuthenticator } from "../lib/api";
+import { ApiError, describe, startNewAuthenticator } from "../lib/api";
+import { codesUnsaved, confirmSwitch, keepNotifications, setCodesUnsaved, watchCodesUnsaved } from "../lib/newAuthenticator";
 import { size } from "../theme";
 import { Button, Field, LinkText, Notice, Row } from "../ui/controls";
 import { Enrollment } from "../ui/Enrollment";
@@ -28,6 +29,9 @@ export function useNewAuthenticator(initial: { email: string; password?: string;
   const [problem, setProblem] = useState<string | null>(null);
   // A confirm whose reply never came may have gone through all the same.
   const [unsure, setUnsure] = useState(false);
+  const [notedBefore, setNotedBefore] = useState(false);
+  // Notifications were on here and could not be registered again after the switch.
+  const [pushLost, setPushLost] = useState(false);
   const email = typedEmail ?? initial.email;
 
   async function run(action: () => Promise<void>, failed: (error: unknown) => void) {
@@ -49,6 +53,7 @@ export function useNewAuthenticator(initial: { email: string; password?: string;
     setStarted(null);
     setOtp("");
     setCodes(null);
+    setPushLost(false);
     setProblem(null);
     setUnsure(false);
   }
@@ -59,6 +64,7 @@ export function useNewAuthenticator(initial: { email: string; password?: string;
         setStarted(await startNewAuthenticator({ email, password, recovery_code: recoveryCode }));
         setOtp("");
         setUnsure(false);
+        setNotedBefore(await codesUnsaved());
       },
       (error) => {
         // The server's words for this ask for the app's code, which is what was lost.
@@ -70,25 +76,42 @@ export function useNewAuthenticator(initial: { email: string; password?: string;
   const confirm = () =>
     void run(
       async () => {
-        const result = await confirmNewAuthenticator({ reset_id: started!.reset_id, otp });
-        setCodes(result.recovery_codes);
+        const result = await confirmSwitch({ reset_id: started!.reset_id, otp }, { unsure, notedBefore });
+        if (!("codes" in result)) {
+          setOtp("");
+          setUnsure(result.unsure);
+          setProblem(result.problem);
+          if (result.startAgain) setStarted(null);
+          return;
+        }
+        setCodes(result.codes);
         setPassword("");
         setRecoveryCode("");
         setStarted(null);
+        void keepNotifications().then((kept) => setPushLost(!kept));
       },
-      (error) => {
-        setOtp("");
-        if (error instanceof OfflineError) setUnsure(true);
-        if (error instanceof ApiError && error.code === "reset_expired") {
-          setStarted(null);
-          setProblem(unsure ? "The change may already have gone through. Try signing in with a code from the new app." : "This setup no longer works. Start again.");
-        } else {
-          setProblem(describe(error));
-        }
-      },
+      (error) => setProblem(describe(error)),
     );
 
-  return { email, setEmail, password, setPassword, recoveryCode, setRecoveryCode, started, otp, setOtp, codes, busy, problem, start, confirm, reset };
+  return { email, setEmail, password, setPassword, recoveryCode, setRecoveryCode, started, otp, setOtp, codes, pushLost, busy, problem, start, confirm, reset };
+}
+
+/** Shown while new recovery codes were made and never marked as saved, on this device. */
+export function UnsavedCodesNotice({ children }: { children: string }) {
+  const [unsaved, setUnsaved] = useState(false);
+  useEffect(() => {
+    const read = () => void codesUnsaved().then(setUnsaved);
+    read();
+    return watchCodesUnsaved(read);
+  }, []);
+  if (!unsaved) return null;
+  return (
+    <View testID="codes-unsaved">
+      <Notice>
+        <T variant="small">{children}</T>
+      </Notice>
+    </View>
+  );
 }
 
 export function NewAuthenticator({ flow, askEmail, onSaved }: { flow: NewAuthenticatorFlow; askEmail?: boolean; onSaved: () => void }) {
@@ -102,8 +125,19 @@ export function NewAuthenticator({ flow, askEmail, onSaved }: { flow: NewAuthent
           The old codes no longer work.
         </T>
         <RecoveryCodes codes={codes} />
+        {flow.pushLost && (
+          <T variant="small" soft>
+            Reminders to this device could not be turned on again. In Settings, turn them off and on.
+          </T>
+        )}
         <Row>
-          <Button label="I've saved them" onPress={onSaved} />
+          <Button
+            label="I've saved them"
+            onPress={() => {
+              void setCodesUnsaved(false);
+              onSaved();
+            }}
+          />
           <LinkText label="Copy the codes" onPress={() => void Clipboard.setStringAsync(codes.join("\n"))} />
         </Row>
       </>

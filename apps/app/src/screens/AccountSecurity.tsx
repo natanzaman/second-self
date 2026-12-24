@@ -4,6 +4,7 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { View } from "react-native";
 import { changePassword, describe, endOtherSessions, endSession, listSessions, newRecoveryCodes, OfflineError } from "../lib/api";
+import { setCodesUnsaved } from "../lib/newAuthenticator";
 import { useSession } from "../session";
 import { size, useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
@@ -11,7 +12,7 @@ import { Button, Disclosure, Field, LinkText, Row } from "../ui/controls";
 import { RecoveryCodes } from "../ui/RecoveryCodes";
 import { Section } from "../ui/Shell";
 import { T } from "../ui/Text";
-import { NewAuthenticator, useNewAuthenticator } from "./NewAuthenticator";
+import { NewAuthenticator, UnsavedCodesNotice, useNewAuthenticator, type NewAuthenticatorFlow } from "./NewAuthenticator";
 
 // Keeping the account safe: which devices are signed in and signing any of
 // them out, changing the password, making new recovery codes, and moving to a
@@ -35,6 +36,9 @@ const otpStyle = { fontSize: size.h2, letterSpacing: 7 };
 
 export function AccountSecurity() {
   const { colors } = useTheme();
+  const session = useSession();
+  // Held out here, so closing its section does not lose codes that are shown only once.
+  const replacing = useNewAuthenticator({ email: session.email ?? "" });
   const [sessions, setSessions] = useState<SignedInSession[] | null>(null);
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -141,8 +145,14 @@ export function AccountSecurity() {
 
       <View style={{ marginTop: 20 }}>
         <ChangePassword onChanged={() => void load()} />
+        {/* Not while those codes are on screen, or on their way. */}
+        {!replacing.codes && !replacing.busy && (
+          <UnsavedCodesNotice>
+            A new authenticator app may be in place without its new recovery codes having been saved. If you do not have them, make new ones here: the old ones may no longer work.
+          </UnsavedCodesNotice>
+        )}
         <NewRecoveryCodes />
-        <ReplaceAuthenticator onReplaced={() => void load()} />
+        <ReplaceAuthenticator flow={replacing} onReplaced={() => void load()} />
       </View>
     </Section>
   );
@@ -259,7 +269,13 @@ function NewRecoveryCodes() {
             <T>Each recovery code signs you in once if you lose your phone. They are shown only now. The old codes no longer work.</T>
             <RecoveryCodes codes={codes} />
             <Row>
-              <Button label="I've saved them" onPress={() => setCodes(null)} />
+              <Button
+                label="I've saved them"
+                onPress={() => {
+                  void setCodesUnsaved(false);
+                  setCodes(null);
+                }}
+              />
               <LinkText label="Copy the codes" onPress={() => void Clipboard.setStringAsync(codes.join("\n"))} />
             </Row>
           </>
@@ -284,10 +300,8 @@ function NewRecoveryCodes() {
   );
 }
 
-function ReplaceAuthenticator({ onReplaced }: { onReplaced: () => void }) {
+function ReplaceAuthenticator({ flow, onReplaced }: { flow: NewAuthenticatorFlow; onReplaced: () => void }) {
   const session = useSession();
-  // Held out here, so closing the section does not lose codes that are shown only once.
-  const flow = useNewAuthenticator({ email: session.email ?? "" });
   return (
     <Disclosure title="New authenticator app">
       <View style={{ gap: 16, paddingTop: 14 }}>

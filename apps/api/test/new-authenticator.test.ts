@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { PassThrough } from "node:stream";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { signInFailures, wrongAppCodes } from "../src/auth/throttle";
@@ -317,5 +318,224 @@ describe("a reset that no longer holds", () => {
       });
     await expired(reply);
     expect(await count("sessions")).toBe(0);
+  });
+});
+
+// Whoever holds the lost phone may have a request already on its way when the
+// owner switches over (or changes the password). It was allowed when it
+// started; it must not write anything once the switch is done.
+describe("a request already in flight when the account is switched over", () => {
+  /** Holds the first call of a slow bcrypt step until opened; every later call runs as usual. */
+  function holdFirst(step: "hash" | "compare") {
+    const real = bcrypt[step].bind(bcrypt) as (...args: unknown[]) => Promise<unknown>;
+    let open!: () => void;
+    let arrive!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const reached = new Promise<void>((resolve) => (arrive = resolve));
+    let first = true;
+    vi.spyOn(bcrypt, step).mockImplementation((async (...args: unknown[]) => {
+      if (first) {
+        first = false;
+        arrive();
+        await gate;
+      }
+      return real(...args);
+    }) as never);
+    return { reached, open };
+  }
+
+  /** Holds the query that is about to add a session row. */
+  function holdSessionInsert() {
+    const real = pg.Client.prototype.query as (this: unknown, ...args: unknown[]) => unknown;
+    let open!: () => void;
+    let arrive!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const reached = new Promise<void>((resolve) => (arrive = resolve));
+    let first = true;
+    vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: unknown, ...args: unknown[]) {
+      const text = typeof args[0] === "string" ? args[0] : (args[0] as { text?: string }).text;
+      if (first && /^insert into "sessions"/.test(text ?? "")) {
+        first = false;
+        arrive();
+        return gate.then(() => real.apply(this, args));
+      }
+      return real.apply(this, args);
+    } as never);
+    return { reached, open };
+  }
+
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const forgetStep = () => db().updateTable("users").set({ otp_last_used_step: null }).execute();
+  /** The new app's code of the time step before: the switch then leaves this step's codes unspent, so nothing but the check itself refuses the old app's. */
+  const earlierCodeOf = (started: { secret: string }) => currentOtp(plain(started.secret), Date.now() - 30_000);
+  const refusedPlainly = (reply: { status?: number; statusCode?: number; json: unknown }) => {
+    const body = (typeof reply.json === "function" ? reply.json() : reply.json) as { error?: string };
+    expect([reply.status ?? reply.statusCode, body.error]).toEqual([401, "invalid_credentials"]);
+  };
+
+  /** The thief's phone, signed in, and the owner's reset, waiting for its last step. */
+  async function thiefAndReset() {
+    const { owner, codes } = await ownerWithCodes();
+    const thief = new Client(await app());
+    thief.bearer = (await signIn(owner, { recovery_code: codes[7] })).json().token;
+    const started = (await start(owner, codes[0]!)).json();
+    return { owner, codes, thief, started };
+  }
+
+  /** The switch stands: the owner's new session is the only one, and the owner's new codes and password work. */
+  async function expectOwnerKeepsTheAccount(owner: Owner, done: Awaited<ReturnType<typeof confirm>>) {
+    expect(done.statusCode).toBe(200);
+    expect(await count("sessions")).toBe(1);
+    const mine = new Client(await app());
+    mine.bearer = done.json().token;
+    expect((await mine.get("/api/entries")).status).toBe(200);
+    expect((await row()).recovery_code_digests).toHaveLength(8);
+    expect((await signIn(owner, { recovery_code: done.json().recovery_codes[0] })).statusCode).toBe(200);
+  }
+
+  test("new recovery codes: refused, and the owner's stay", async () => {
+    const { owner, thief, started } = await thiefAndReset();
+    const hold = holdFirst("hash");
+    const late = thief.post("/api/account/recovery-codes", { otp: currentOtp(owner.secret) });
+    await hold.reached;
+    const done = await confirm(started, { otp: earlierCodeOf(started) });
+    hold.open();
+    refusedPlainly(await late);
+    await expectOwnerKeepsTheAccount(owner, done);
+  });
+
+  test("a new password: refused, and the owner's stays", async () => {
+    const { owner, thief, started } = await thiefAndReset();
+    const hold = holdFirst("hash");
+    const late = thief.post("/api/account/password", { current_password: PASSWORD, new_password: "the thief's own long password", otp: currentOtp(owner.secret) });
+    await hold.reached;
+    const done = await confirm(started, { otp: earlierCodeOf(started) });
+    hold.open();
+    refusedPlainly(await late);
+    await expectOwnerKeepsTheAccount(owner, done);
+  });
+
+  test("signing every other device out: refused, and the owner stays signed in", async () => {
+    const { owner, thief, started } = await thiefAndReset();
+    const hold = holdFirst("compare");
+    const late = thief.delete("/api/account/sessions", { body: { otp: currentOtp(owner.secret), recovery_code: "aaaaa-bbbbb" } });
+    await hold.reached;
+    const done = await confirm(started, { otp: earlierCodeOf(started) });
+    hold.open();
+    refusedPlainly(await late);
+    await expectOwnerKeepsTheAccount(owner, done);
+  });
+
+  test.each(["the old app's code", "an old recovery code"])("signing in with %s, checked before the switch: refused", async (which) => {
+    const { owner, codes, started } = await thiefAndReset();
+    const hold = holdFirst("compare");
+    const late = signIn(owner, which === "the old app's code" ? { otp: currentOtp(owner.secret) } : { recovery_code: codes[1] });
+    await hold.reached;
+    const done = await confirm(started, { otp: earlierCodeOf(started) });
+    hold.open();
+    refusedPlainly(await late);
+    await expectOwnerKeepsTheAccount(owner, done);
+  });
+
+  test.each(["the old app's code", "an old recovery code"])("signing in with %s, about to add its session: the switch ends it", async (which) => {
+    const { owner, codes, started } = await thiefAndReset();
+    const hold = holdSessionInsert();
+    const late = signIn(owner, which === "the old app's code" ? { otp: currentOtp(owner.secret) } : { recovery_code: codes[1] });
+    await hold.reached;
+    const confirming = confirm(started, { otp: earlierCodeOf(started) });
+    await Promise.race([confirming, pause(500)]); // done, or waiting for the sign-in to finish
+    hold.open();
+    const [reply, done] = await Promise.all([late, confirming]);
+    const thief = new Client(await app());
+    thief.bearer = reply.json().token ?? "none";
+    expect((await thief.get("/api/entries")).status).toBe(401);
+    await expectOwnerKeepsTheAccount(owner, done);
+  });
+
+  test("signing in with the old password while the password is changed: refused", async () => {
+    const { owner, codes } = await ownerWithCodes();
+    const web = await client();
+    await web.signIn(owner);
+    await forgetStep();
+    const hold = holdFirst("compare");
+    const late = signIn(owner, { otp: currentOtp(owner.secret) });
+    await hold.reached;
+    const changed = await web.post("/api/account/password", { current_password: PASSWORD, new_password: "a brand new password for the journal", recovery_code: codes[0] });
+    expect(changed.status).toBe(200);
+    hold.open();
+    refusedPlainly(await late);
+    expect(await count("sessions")).toBe(1);
+    expect((await web.get("/api/entries")).status).toBe(200);
+    expect((await row()).otp_last_used_step).toBeNull(); // and its code is not spent
+  });
+
+  test("a sign-in finishing as the password changes is signed out by the change", async () => {
+    const { owner, codes } = await ownerWithCodes();
+    const web = await client();
+    await web.signIn(owner);
+    await forgetStep();
+    const hold = holdSessionInsert();
+    const late = signIn(owner, { otp: currentOtp(owner.secret) });
+    await hold.reached;
+    const changing = web.post("/api/account/password", { current_password: PASSWORD, new_password: "a brand new password for the journal", recovery_code: codes[0] });
+    await Promise.race([changing, pause(500)]);
+    hold.open();
+    await late;
+    expect((await changing).status).toBe(200);
+    expect(await count("sessions")).toBe(1);
+    expect((await web.get("/api/entries")).status).toBe(200);
+  });
+
+  test("a request from a session the owner has just ended writes nothing", async () => {
+    const { owner, codes, thief } = await thiefAndReset();
+    const web = await client();
+    await web.signIn(owner);
+    await forgetStep();
+    const before = await row();
+    const hold = holdFirst("hash");
+    const late = thief.post("/api/account/recovery-codes", { otp: currentOtp(owner.secret) });
+    await hold.reached;
+    expect((await web.delete("/api/account/sessions", { body: { recovery_code: codes[1] } })).status).toBe(200);
+    hold.open();
+    refusedPlainly(await late);
+    expect((await row()).recovery_code_digests).toEqual(before.recovery_code_digests.filter((_, index) => index !== 1));
+  });
+});
+
+describe("notifications to the lost phone", () => {
+  const devices = () => db().selectFrom("devices").select("push_token").execute();
+
+  test("stop with the switch, and not before", async () => {
+    const { owner, codes } = await ownerWithCodes();
+    const phone = new Client(await app());
+    phone.bearer = (await signIn(owner, { otp: currentOtp(owner.secret) })).json().token;
+    expect((await phone.post("/api/devices", { platform: "ios", push_token: "fake-lost-phone" })).status).toBe(201);
+    const started = (await start(owner, codes[0]!)).json();
+    await confirm(started, { otp: wrongCodeOf(started) });
+    expect(await devices()).toHaveLength(1);
+
+    const done = await confirm(started);
+    expect(done.statusCode).toBe(200);
+    expect(await devices()).toEqual([]);
+    // This device registers again with its new session.
+    phone.bearer = done.json().token;
+    expect((await phone.post("/api/devices", { platform: "ios", push_token: "fake-this-phone" })).status).toBe(201);
+    expect(await devices()).toEqual([{ push_token: "fake-this-phone" }]);
+  });
+
+  test("do not come back through a registration already in flight", async () => {
+    const { owner, codes } = await ownerWithCodes();
+    const token = (await signIn(owner, { otp: currentOtp(owner.secret) })).json().token;
+    const started = (await start(owner, codes[0]!)).json();
+    // Signed in when its headers arrive; its body comes only after the switch.
+    const body = new PassThrough();
+    const late = (await app()).inject({ method: "POST", url: "/api/devices", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, payload: body });
+    void late.then(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await confirm(started)).statusCode).toBe(200);
+    body.end(JSON.stringify({ platform: "ios", push_token: "fake-lost-phone" }));
+    const reply = await late;
+    expect([reply.statusCode, reply.json().error]).toEqual([401, "signed_out"]);
+    expect(await devices()).toEqual([]);
   });
 });
