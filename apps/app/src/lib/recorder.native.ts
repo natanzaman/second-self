@@ -83,7 +83,6 @@ export async function startRecording(options: RecordingOptions): Promise<Recordi
       }
       subscription.remove();
       recorder.release();
-      markRecording(id, false);
       // Give the speaker back to playback.
       await setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false }).catch(() => undefined);
     })());
@@ -120,7 +119,12 @@ export async function startRecording(options: RecordingOptions): Promise<Recordi
     async discard() {
       stopping = true;
       await finish();
-      await remove(id);
+      // Gone from the outbox first: unmarked while still listed, it would be sent.
+      try {
+        await remove(id);
+      } finally {
+        markRecording(id, false);
+      }
     },
   };
 }

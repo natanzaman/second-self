@@ -25,6 +25,10 @@ export function FilmPanel({ date, ways, onBusy, onProblem, active }: PanelProps)
   const keep = useRef(true);
   const dateRef = useRef(date);
   dateRef.current = date;
+  // Read after the permission prompts, when this render's values are old.
+  const mounted = useRef(true);
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   const stop = useCallback((save: boolean) => {
     keep.current = save;
@@ -33,9 +37,19 @@ export function FilmPanel({ date, ways, onBusy, onProblem, active }: PanelProps)
 
   // A film in progress is saved, not lost, when you leave the screen.
   useEffect(() => {
-    if (!active && open) stop(true);
-  }, [active, open, stop]);
-  useEffect(() => () => camera.current?.stopRecording(), []);
+    if (active || !open) return;
+    if (startedAt !== null) return stop(true);
+    // The camera was still opening, so there is nothing to save: close it before it starts.
+    setOpen(false);
+    onBusy(false);
+  }, [active, open, startedAt, stop, onBusy]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      camera.current?.stopRecording();
+    };
+  }, []);
 
   useEffect(() => {
     if (startedAt === null) return;
@@ -45,16 +59,28 @@ export function FilmPanel({ date, ways, onBusy, onProblem, active }: PanelProps)
 
   async function begin() {
     onProblem(null);
-    // Asked for here, the first time you film, not at launch.
-    const cameraPermission = await requestCamera();
-    const microphonePermission = cameraPermission.granted ? await requestMicrophone() : cameraPermission;
-    if (!cameraPermission.granted || !microphonePermission.granted) {
-      onProblem("Second Self isn't allowed to use the camera and microphone. Allow them in Settings, then try again.");
+    onBusy(true);
+    try {
+      // Asked for here, the first time you film, not at launch.
+      const cameraPermission = await requestCamera();
+      const microphonePermission = cameraPermission.granted ? await requestMicrophone() : cameraPermission;
+      if (!cameraPermission.granted || !microphonePermission.granted) {
+        onBusy(false);
+        onProblem("Second Self isn't allowed to use the camera and microphone. Allow them in Settings, then try again.");
+        return;
+      }
+    } catch {
+      onBusy(false);
+      onProblem("Couldn't start the camera. Check that nothing else is using it.");
+      return;
+    }
+    // The screen was left while the prompts were up: nothing has been filmed, so don't open the camera.
+    if (!mounted.current || !activeRef.current) {
+      onBusy(false);
       return;
     }
     keep.current = true;
     setOpen(true);
-    onBusy(true);
   }
 
   // Runs once the camera is live: record until stopped, then queue the file.

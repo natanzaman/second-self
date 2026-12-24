@@ -13,6 +13,10 @@ export function FilmPanel({ date, ways, onBusy, onProblem, active }: PanelProps)
   const [starting, setStarting] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const recordingRef = useRef<Recording | null>(null);
+  // Read after the wait for the microphone, when this render's values are old.
+  const mounted = useRef(true);
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const viewfinder = useRef<HTMLVideoElement>(null);
   const supported = useMemo(canRecord, []);
 
@@ -34,8 +38,12 @@ export function FilmPanel({ date, ways, onBusy, onProblem, active }: PanelProps)
     if (!active) void end(true);
   }, [active, end]);
   useEffect(
-    () => () => {
-      void recordingRef.current?.stop();
+    () => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+        void recordingRef.current?.stop();
+      };
     },
     [],
   );
@@ -57,13 +65,19 @@ export function FilmPanel({ date, ways, onBusy, onProblem, active }: PanelProps)
     if (recordingRef.current || starting) return;
     onProblem(null);
     setStarting(true);
+    onBusy(true);
     try {
       const next = await startRecording({ video: true, occurredOn: date });
       recordingRef.current = next;
+      // The screen was left while the device was starting: end it the way leaving does.
+      if (!mounted.current || !activeRef.current) {
+        void end(true);
+        return;
+      }
       setElapsed(0);
       setRecording(next);
-      onBusy(true);
     } catch (error) {
+      onBusy(false);
       onProblem(
         error instanceof PermissionDenied
           ? "Second Self isn't allowed to use the camera and microphone. Allow it in your browser's site settings, then try again."

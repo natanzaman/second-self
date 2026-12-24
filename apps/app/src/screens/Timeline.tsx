@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { clockTime, duration, fromISODate, toISODate } from "../lib/dates";
+import { answerOrder, reloadThrough } from "../lib/timelinePaging";
 import { displayType, size, useTheme } from "../theme";
 import { Button, LinkText, Notice } from "../ui/controls";
 import { Screen, ScreenTitle, useGo, useWide } from "../ui/Shell";
@@ -45,19 +46,25 @@ export function Timeline() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [focused, setFocused] = useState(false);
   const loaded = useRef(0);
+  // A refresh never replaces the list while an earlier page is on its way, or with an answer from before that page landed.
+  const paging = useRef(false);
+  const [order] = useState(answerOrder);
 
   const load = useCallback(async () => {
+    const asked = order.ask();
     try {
       // Refreshes keep however much of the timeline is already on screen.
-      const page = await api<EntryList>(`/api/entries?limit=${Math.min(100, Math.max(30, loaded.current))}`);
+      const page = await reloadThrough((limit, from) => api<EntryList>(`/api/entries?limit=${limit}${from ? `&cursor=${encodeURIComponent(from)}` : ""}`), loaded.current);
+      if (paging.current || !order.accept(asked)) return;
       loaded.current = page.entries.length;
       setEntries(page.entries);
       setCursor(page.next_cursor);
       setProblem(null);
     } catch (error) {
+      if (paging.current || !order.accept(asked)) return;
       setProblem(error instanceof OfflineError ? "No connection. The timeline will load when you're back online." : "The timeline couldn't be loaded.");
     }
-  }, []);
+  }, [order]);
 
   useFocusEffect(
     useCallback(() => {
@@ -76,16 +83,19 @@ export function Timeline() {
   }, [working, focused, load]);
 
   async function more() {
-    if (!cursor) return;
+    if (!cursor || paging.current) return;
+    paging.current = true;
     setLoadingMore(true);
     try {
       const page = await api<EntryList>(`/api/entries?cursor=${encodeURIComponent(cursor)}`);
+      order.supersede();
       setEntries((current) => [...(current ?? []), ...page.entries]);
       loaded.current += page.entries.length;
       setCursor(page.next_cursor);
     } catch {
       setProblem("Earlier entries couldn't be loaded. Check your connection.");
     } finally {
+      paging.current = false;
       setLoadingMore(false);
     }
   }

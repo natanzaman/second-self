@@ -40,18 +40,26 @@ const otpStyle = { fontSize: size.h2, letterSpacing: 7 };
 export function AccountSecurity() {
   const { colors } = useTheme();
   const [sessions, setSessions] = useState<SignedInSession[] | null>(null);
+  const [loadProblem, setLoadProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // Signing another device out takes a current code, so a stolen session cannot sign the owner out.
   const [code, setCode] = useState("");
   const [useRecovery, setUseRecovery] = useState(false);
   const proof = () => (useRecovery ? { recovery_code: code } : { otp: code });
 
+  const load = useCallback(async () => {
+    try {
+      setSessions((await listSessions()).sessions);
+      setLoadProblem(null);
+    } catch (error) {
+      setLoadProblem(error instanceof OfflineError ? "No connection." : "Your devices couldn't be loaded.");
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
-      void listSessions()
-        .then((result) => setSessions(result.sessions))
-        .catch(() => undefined);
-    }, []),
+      void load();
+    }, [load]),
   );
 
   async function signOutOne(session: SignedInSession) {
@@ -83,7 +91,7 @@ export function AccountSecurity() {
   return (
     <Section title="Signed-in devices">
       {sessions === null ? (
-        <T soft>No connection.</T>
+        <T soft>{loadProblem ?? "Loading"}</T>
       ) : (
         <View style={{ gap: 12 }} testID="signed-in-devices">
           {sessions.map((session) => (
@@ -136,7 +144,7 @@ export function AccountSecurity() {
       )}
 
       <View style={{ marginTop: 20 }}>
-        <ChangePassword onChanged={() => void listSessions().then((result) => setSessions(result.sessions)).catch(() => undefined)} />
+        <ChangePassword onChanged={() => void load()} />
         <NewRecoveryCodes />
       </View>
     </Section>

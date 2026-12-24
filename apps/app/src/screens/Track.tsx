@@ -43,13 +43,29 @@ export function TrackPage() {
   const [problem, setProblem] = useState<string | null>(null);
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
 
+  // Only the latest request may show: an earlier month can answer last.
+  const seq = useRef(0);
+  // The month the days on show belong to; undefined before the first load.
+  const shownMonth = useRef<string | null | undefined>(undefined);
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     // Without a range the journal sends the last 35 days to its today, which holds all of this month so far.
     const range = month ? monthDays(month) : null;
     try {
-      setDetail(await api<TrackDetail>(`/api/tracks/${id}${range ? `?from=${range.first}&to=${range.last}` : ""}`));
+      const next = await api<TrackDetail>(`/api/tracks/${id}${range ? `?from=${range.first}&to=${range.last}` : ""}`);
+      if (mine !== seq.current) return;
+      shownMonth.current = month;
+      setDetail(next);
       setLoadProblem(null);
     } catch (error) {
+      if (mine !== seq.current) return;
+      if (shownMonth.current !== undefined && shownMonth.current !== month) {
+        // Back to the month on show. That loads it again, which clears loadProblem, so the reason goes in `problem`.
+        setProblem(error instanceof OfflineError ? "No connection. That month couldn't be loaded." : "That month couldn't be loaded.");
+        setSelected(null);
+        setMonth(shownMonth.current);
+        return;
+      }
       setLoadProblem(error instanceof ApiError && error.status === 404 ? "This track doesn't exist." : error instanceof OfflineError ? "No connection. This track will load when you're back online." : "This track couldn't be loaded.");
     }
   }, [id, month]);
@@ -198,6 +214,7 @@ export function TrackPage() {
             onSelect={(day) => setSelected(selected === day ? null : day)}
             onMonth={(next) => {
               setSelected(null);
+              setProblem(null);
               setMonth(next);
             }}
           />
@@ -342,6 +359,8 @@ function DayCell({ cell, selected, onPress, look }: { cell: GridCell; selected: 
       accessibilityLabel={`${longDay(cell.day)}, ${CELL_WORDS[cell.state]}${cell.amount !== null ? `, ${numberText(cell.amount)}` : ""}`}
       accessibilityState={{ selected }}
       testID="day-cell"
+      // Half the gap on each side (10 between weeks, 6 between days): any more would reach into the next day.
+      hitSlop={{ top: 5, bottom: 5, left: 3, right: 3 }}
       onPress={onPress}
       style={({ pressed }) => [style, { opacity: pressed ? 0.75 : 1 }]}
     >
@@ -432,6 +451,8 @@ function GoalBody({ detail, onChanged, onMark, enqueue }: { detail: TrackDetail;
   const [stepTitle, setStepTitle] = useState("");
   const [stepDue, setStepDue] = useState<string | null>(null);
   const [more, setMore] = useState("");
+  // The button and the keyboard's return key both add: one step at a time.
+  const sending = useRef(false);
   if (stats.kind !== "goal") return null;
 
   const left = daysLeftText(stats.days_left);
@@ -439,14 +460,20 @@ function GoalBody({ detail, onChanged, onMark, enqueue }: { detail: TrackDetail;
   const extra = parseAmount(more);
 
   async function addStep() {
-    const ok = await enqueue(async () => {
-      await api(`/api/tracks/${track.id}/steps`, { method: "POST", body: { title: stepTitle.trim(), due_on: stepDue } });
-    });
-    if (ok) {
-      setStepTitle("");
-      setStepDue(null);
-      setAdding(false);
-      await onChanged();
+    if (sending.current) return;
+    sending.current = true;
+    try {
+      const ok = await enqueue(async () => {
+        await api(`/api/tracks/${track.id}/steps`, { method: "POST", body: { title: stepTitle.trim(), due_on: stepDue } });
+      });
+      if (ok) {
+        setStepTitle("");
+        setStepDue(null);
+        setAdding(false);
+        await onChanged();
+      }
+    } finally {
+      sending.current = false;
     }
   }
 
@@ -539,7 +566,7 @@ function StepRow({ step, next, onToggle }: { step: Task; next: boolean; onToggle
         aria-checked={done}
         accessibilityLabel={done ? `Mark as not done: ${step.title}` : `Mark as done: ${step.title}`}
         disabled={dropped}
-        hitSlop={10}
+        hitSlop={11}
         onPress={onToggle}
         style={{ width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: done ? colors.ok : "transparent", borderWidth: done ? 0 : 1.5, borderColor: next ? colors.ink : colors.inkSoft, opacity: dropped ? 0.4 : 1 }}
       >

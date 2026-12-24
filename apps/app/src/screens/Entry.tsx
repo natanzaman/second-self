@@ -24,6 +24,7 @@ import { openOriginal, useMediaUrl } from "../lib/media";
 import { enqueue, newId, onEntrySaved } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { kindOf, pickAddition } from "../lib/pick";
+import { answerOrder } from "../lib/timelinePaging";
 import { canRecord, startRecording, type Recording } from "../lib/recorder";
 import { SUGGESTION_NAMES } from "../lib/when";
 import { displayType, readingType, size, useTheme, type Theme } from "../theme";
@@ -55,15 +56,21 @@ export function EntryScreen() {
   const [focused, setFocused] = useState(false);
   const players = useRef(new Map<number, PlayerHandle>());
   const scroll = useRef<ScrollHandle>(null);
+  // A check on the entry sent before a change can answer after it, with the old text.
+  const [order] = useState(answerOrder);
 
   const load = useCallback(async () => {
+    const asked = order.ask();
     try {
-      setEntry((await api<EntryResponse>(`/api/entries/${id}`)).entry);
+      const { entry: read } = await api<EntryResponse>(`/api/entries/${id}`);
+      if (!order.accept(asked)) return;
+      setEntry(read);
       setProblem(null);
     } catch (error) {
+      if (!order.accept(asked)) return;
       setProblem(error instanceof ApiError && error.status === 404 ? "This entry doesn't exist." : "This entry couldn't be loaded. Check your connection.");
     }
-  }, [id]);
+  }, [id, order]);
 
   useFocusEffect(
     useCallback(() => {
@@ -72,7 +79,15 @@ export function EntryScreen() {
       return () => setFocused(false);
     }, [load]),
   );
-  useEffect(() => onEntrySaved((saved) => void (saved.id === id && setEntry(saved))), [id]);
+  useEffect(
+    () =>
+      onEntrySaved((saved) => {
+        if (saved.id !== id) return;
+        order.supersede();
+        setEntry(saved);
+      }),
+    [id, order],
+  );
 
   const working = entry?.status === "saved" || entry?.status === "processing";
   useEffect(() => {
@@ -81,12 +96,17 @@ export function EntryScreen() {
     return () => clearInterval(timer);
   }, [working, focused, load]);
 
-  async function act(path: string, options: { method?: string; body?: unknown } = { method: "POST" }) {
+  /** Whether it went through; when it didn't, the reason is on screen. */
+  async function act(path: string, options: { method?: string; body?: unknown } = { method: "POST" }): Promise<boolean> {
     try {
-      setEntry((await api<EntryResponse>(path, options)).entry);
+      const { entry: changed } = await api<EntryResponse>(path, options);
+      order.supersede();
+      setEntry(changed);
       setProblem(null);
+      return true;
     } catch (error) {
       setProblem(error instanceof ApiError ? error.message : "That didn't go through. Check your connection and try again.");
+      return false;
     }
   }
 
@@ -190,8 +210,7 @@ export function EntryScreen() {
               label="Archive entry"
               onPress={async () => {
                 if (!(await confirm("Archive this entry? It is kept and can be brought back, but leaves the timeline and search.", "Archive"))) return;
-                await act(`/api/entries/${entry.id}/archive`);
-                go("/timeline");
+                if (await act(`/api/entries/${entry.id}/archive`)) go("/timeline");
               }}
             />
           )}
@@ -214,8 +233,8 @@ interface InputBlockProps {
   scroll: RefObject<ScrollHandle | null>;
   registerPlayer(handle: PlayerHandle | null): void;
   seek(ms: number): void;
-  onCorrect(text: string): Promise<void>;
-  onConfirm(): Promise<void>;
+  onCorrect(text: string): Promise<boolean>;
+  onConfirm(): Promise<boolean>;
   onRemembered(): void;
 }
 
@@ -232,9 +251,9 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
 
   async function save() {
     setSaving(true);
-    await onCorrect(draft);
+    const saved = await onCorrect(draft);
     setSaving(false);
-    setEditing(false);
+    if (saved) setEditing(false); // otherwise what was typed stays, to try again
   }
 
   const startEditing = () => {
@@ -583,18 +602,34 @@ function markUncertain(text: string, offset: number, flagged: Uncertain[]): Reac
 function Versions({ inputId, current }: { inputId: number; current: Transcript }) {
   const { colors, readingScale } = useTheme();
   const [versions, setVersions] = useState<Transcript[] | null>(null);
+  // Counts the openings, so opening again after a failure tries again.
+  const [opened, setOpened] = useState(0);
+  const [failed, setFailed] = useState(false);
   const names = { typed: "As you typed it", machine: "Machine reading", user: "Your correction" };
 
-  useEffect(() => setVersions(null), [current.id]);
+  useEffect(() => {
+    if (opened === 0) return;
+    let alive = true;
+    api<TranscriptList>(`/api/inputs/${inputId}/transcripts`)
+      .then((data) => {
+        if (!alive) return;
+        setVersions(data.transcripts);
+        setFailed(false);
+      })
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+    };
+  }, [opened, inputId, current.id]);
 
   return (
     <View style={{ marginTop: 16 }}>
-      <Disclosure
-        title="Earlier versions of this text"
-        onOpen={() => {
-          if (!versions) void api<TranscriptList>(`/api/inputs/${inputId}/transcripts`).then((data) => setVersions(data.transcripts));
-        }}
-      >
+      <Disclosure title="Earlier versions of this text" onOpen={() => setOpened((count) => count + 1)}>
+        {failed && (
+          <T variant="small" soft style={{ marginTop: 8 }}>
+            Earlier versions couldn't be loaded. Check your connection.
+          </T>
+        )}
         {versions
           ?.filter((version) => version.id !== current.id)
           .reverse()
@@ -620,6 +655,8 @@ function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
   const [note, setNote] = useState("");
   const [recording, setRecording] = useState<Recording | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
   const [problem, setProblem] = useState<string | null>(null);
   const pending = useOutbox().filter((item) => item.entryId === entry.id && item.state !== "recording");
   const recordable = useMemo(canRecord, []);
@@ -640,11 +677,19 @@ function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
     if (!active) setRecording(null);
   }, [active]);
 
+  // Two taps in one frame both run before a render; the ref does not wait for one.
+  const sending = useRef(false);
+
   async function addNote() {
-    if (!note.trim()) return;
-    await enqueue({ ...base, id: newId() }, [{ kind: "text", text: note.trim() }]);
-    setNote("");
-    setMode("closed");
+    if (!note.trim() || sending.current) return;
+    sending.current = true;
+    try {
+      await enqueue({ ...base, id: newId() }, [{ kind: "text", text: note.trim() }]);
+      setNote("");
+      setMode("closed");
+    } finally {
+      sending.current = false;
+    }
   }
 
   async function addFile() {
@@ -656,14 +701,34 @@ function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
     await enqueue({ ...base, id: newId() }, [{ kind, mime: file.mime, name: file.name, blob: file.blob, uri: file.uri, durationMs: file.durationMs }]);
   }
 
+  // Read after the wait for the microphone, when this render's values are old.
+  const mounted = useRef(true);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   async function toggleRecording() {
+    if (startingRef.current) return;
     if (recording) return setRecording(null); // the effect cleanup stops and sends it
+    startingRef.current = true;
+    setStarting(true);
     try {
       setProblem(null);
       setElapsed(0);
-      setRecording(await startRecording({ video: false, entryId: entry.id, occurredOn: entry.occurred_on }));
+      const next = await startRecording({ video: false, entryId: entry.id, occurredOn: entry.occurred_on });
+      // The screen was left while the microphone was starting: save it, as leaving does.
+      if (!mounted.current || !activeRef.current) void next.stop();
+      else setRecording(next);
     } catch {
       setProblem("Couldn't start the microphone. Check that Second Self is allowed to use it.");
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
     }
   }
 
@@ -682,9 +747,9 @@ function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
         </View>
       ) : (
         <Row>
-          <Button quiet label="Write a note" disabled={!!recording} onPress={() => setMode("note")} />
-          {recordable && <Button quiet label={recording ? `Stop and add, ${duration(elapsed)}` : "Record a voice note"} onPress={() => void toggleRecording()} />}
-          <Button quiet label="Add a file" disabled={!!recording} onPress={() => void addFile()} />
+          <Button quiet label="Write a note" disabled={!!recording || starting} onPress={() => setMode("note")} />
+          {recordable && <Button quiet label={recording ? `Stop and add, ${duration(elapsed)}` : "Record a voice note"} disabled={starting} onPress={() => void toggleRecording()} />}
+          <Button quiet label="Add a file" disabled={!!recording || starting} onPress={() => void addFile()} />
         </Row>
       )}
       {pending.map((item) => (

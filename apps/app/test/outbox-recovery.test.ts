@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INDEX_FILES, parseIndex, pickIndex, recoverOrphans, serializeIndex, stillToDelete, UNREADABLE, type StoredFile } from "../src/lib/outbox/recovery";
+import { captureFile, INDEX_FILES, parseIndex, pickIndex, recoverOrphans, serializeIndex, stillToDelete, UNREADABLE, type StoredFile } from "../src/lib/outbox/recovery";
 import type { OutboxItem } from "../src/lib/outbox/types";
 
 const item = (id: string, paths: string[] = []): OutboxItem => ({
@@ -153,5 +153,22 @@ describe("stillToDelete", () => {
       "outbox/a-0.m4a",
       "/ExpoAudio/b.m4a",
     ]);
+  });
+});
+
+describe("captureFile", () => {
+  it("is ready when it can be seen and has something in it", () => {
+    expect(captureFile({ listed: true, exists: true, size: 5 })).toBe("ready");
+    // Seen directly, whatever the listing made of its name.
+    expect(captureFile({ listed: false, exists: true, size: 5 })).toBe("ready");
+  });
+
+  it("is unreadable, never gone, when the folder lists it but it cannot be seen", () => {
+    expect(captureFile({ listed: true, exists: false, size: 0 })).toBe("unreadable");
+  });
+
+  it("is empty only when it is not in the folder, or is there with nothing in it", () => {
+    expect(captureFile({ listed: false, exists: false, size: 0 })).toBe("empty");
+    expect(captureFile({ listed: true, exists: true, size: 0 })).toBe("empty");
   });
 });

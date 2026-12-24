@@ -65,6 +65,7 @@ export function SuggestionBlock({ suggestion, onChange, plain, inPlan, compact }
   const incomplete = (suggestion.kind === "reminder" && (!suggestion.proposal.remind_at || passed)) || (suggestion.kind === "schedule_block" && !suggestion.proposal.date);
 
   async function decide(path: string, body?: unknown) {
+    if (busy) return; // one decision at a time: the links have no disabled state
     setBusy(true);
     setProblem(null);
     try {

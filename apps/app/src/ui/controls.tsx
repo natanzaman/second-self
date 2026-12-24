@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   Animated,
   Pressable,
+  StyleSheet,
   TextInput,
   View,
   type PressableProps,
@@ -82,15 +83,33 @@ interface LinkProps extends Omit<TProps, "children"> {
 /** An underlined text action. Sits inline inside a sentence or on its own. */
 export function LinkText({ label, onPress, variant, style, ...rest }: LinkProps) {
   const { colors } = useTheme();
+  // A link inside a sentence keeps its plain size. The phone ignores padding there, but a browser would
+  // stretch the link over the lines around it; the browser draws nested text as a span.
+  const [inline, setInline] = useState(false);
+  const watch = { ref: (node: { tagName?: string } | null) => void (node?.tagName === "SPAN" && setInline(true)) };
+  // On its own: a target at least 44pt tall. The padding is taken back by the margins, so nothing moves.
+  const tall = inline ? 0 : variant === "small" ? 13 : 11;
+  const own = StyleSheet.flatten(style) ?? {};
+  const room = (value: unknown) => (typeof value === "number" ? value : 0);
   return (
     <T
+      {...watch}
       accessibilityRole="link"
       variant={variant}
       weight="medium"
       onPress={onPress}
       suppressHighlighting
       {...rest}
-      style={[{ textDecorationLine: "underline", textDecorationColor: colors.line }, style]}
+      style={[
+        { textDecorationLine: "underline", textDecorationColor: colors.line },
+        own,
+        {
+          paddingTop: room(own.paddingTop ?? own.paddingVertical ?? own.padding) + tall,
+          paddingBottom: room(own.paddingBottom ?? own.paddingVertical ?? own.padding) + tall,
+          marginTop: room(own.marginTop ?? own.marginVertical ?? own.margin) - tall,
+          marginBottom: room(own.marginBottom ?? own.marginVertical ?? own.margin) - tall,
+        },
+      ]}
     >
       {label}
     </T>
@@ -168,6 +187,8 @@ export function Choices<V extends string>({ label, options, value, onChange, sma
             accessibilityState={{ checked: selected }}
             // The browser reads the chosen one from aria-checked; accessibilityState alone does not reach it.
             aria-checked={selected}
+            // 44 high, and half the gap to the next choice on each side.
+            hitSlop={{ top: 3, bottom: 3, left: 2, right: 2 }}
             onPress={() => onChange(option.value)}
             style={({ pressed }) => ({
               paddingTop: 7,
@@ -228,6 +249,7 @@ export function Disclosure({ title, children, onOpen, small }: { title: string; 
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
+        hitSlop={small ? { top: 13, bottom: 13 } : { top: 11, bottom: 11 }}
         onPress={() => {
           if (!open) onOpen?.();
           setOpen(!open);

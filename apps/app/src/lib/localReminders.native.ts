@@ -87,6 +87,11 @@ export async function syncLocalReminders(): Promise<void> {
   }
 }
 
+/** On sign-out: nothing from the journal stays scheduled on this phone. */
+export async function cancelLocalReminders(): Promise<void> {
+  await Notifications.cancelAllScheduledNotificationsAsync();
+}
+
 /**
  * Where a tapped notification leads. A push's ids are under its payload's
  * `body`, which expo-notifications on iOS gives as content.data; the push's
