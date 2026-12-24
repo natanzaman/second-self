@@ -34,6 +34,7 @@ import { AudioPlayer, VideoPlayer, type PlayerHandle } from "../ui/players";
 import { Screen, Section, useGo, type ScrollHandle } from "../ui/Shell";
 import { Mark, T } from "../ui/Text";
 import { Paper } from "../ui/Paper";
+import { Echoes } from "./lookback/Echoes";
 import { KIND_FOR_ITEM, RememberForm, type Passage } from "./Remember";
 import { entryStatus } from "./Timeline";
 import { Working } from "./Working";
@@ -174,6 +175,8 @@ export function EntryScreen() {
       </View>
 
       <EntrySuggestions entry={entry} />
+
+      <Echoes entry={entry} />
 
       <AddToSession entry={entry} active={focused} />
 

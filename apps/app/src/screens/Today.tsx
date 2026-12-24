@@ -12,6 +12,9 @@ import { Button, LinkText, Notice, Row } from "../ui/controls";
 import { DateField } from "../ui/DateField";
 import { Screen, useGo, useWide } from "../ui/Shell";
 import { T } from "../ui/Text";
+import { DecisionsDue } from "./decisions/DecisionsDue";
+import { LettersReady } from "./letters/LettersReady";
+import { OnThisDayBlock } from "./lookback/OnThisDayBlock";
 import { failureText, SuggestionBlock } from "./SuggestionBlock";
 import { EventForm, ReminderForm, TaskForm } from "./today/forms";
 import { TracksBlock } from "./today/TracksBlock";
@@ -254,6 +257,10 @@ export function Today() {
           )}
         </View>
       )}
+
+      {isToday && <LettersReady />}
+      {isToday && <DecisionsDue />}
+      {isToday && <OnThisDayBlock />}
     </Screen>
   );
 }

@@ -461,6 +461,43 @@ export interface TrackDaysTable {
   updated_at: Timestamp;
 }
 
+interface LettersTable {
+  id: Generated<number>;
+  body: string;
+  client_uid: string | null;
+  sealed_on: DateString;
+  open_on: DateString;
+  opened_at: NullableTimestamp;
+  created_at: Timestamp;
+}
+
+interface ChaptersTable {
+  id: Generated<number>;
+  title: string;
+  note: string | null;
+  starts_on: DateString;
+  ends_on: ColumnType<string | null, string | null | undefined, string | null>;
+  archived_at: NullableTimestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+interface DecisionsTable {
+  id: Generated<number>;
+  title: string;
+  why: string | null;
+  expected: string | null;
+  confidence: number | null;
+  decided_on: DateString;
+  review_on: ColumnType<string | null, string | null | undefined, string | null>;
+  outcome: string | null;
+  verdict: string | null;
+  reviewed_on: ColumnType<string | null, string | null | undefined, string | null>;
+  archived_at: NullableTimestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
 export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
@@ -489,6 +526,9 @@ export interface Database {
   track_groups: TrackGroupsTable;
   tracks: TracksTable;
   track_days: TrackDaysTable;
+  letters: LettersTable;
+  chapters: ChaptersTable;
+  decisions: DecisionsTable;
 }
 
 export type User = Selectable<UsersTable>;
@@ -512,3 +552,6 @@ export type ReminderRow = Selectable<RemindersTable>;
 export type TrackGroupRow = Selectable<TrackGroupsTable>;
 export type TrackRow = Selectable<TracksTable>;
 export type TrackDayRow = Selectable<TrackDaysTable>;
+export type LetterRow = Selectable<LettersTable>;
+export type ChapterRow = Selectable<ChaptersTable>;
+export type DecisionRow = Selectable<DecisionsTable>;

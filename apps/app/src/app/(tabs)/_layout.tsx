@@ -14,6 +14,7 @@ export default function PlacesLayout() {
       <Tabs.Screen name="inbox" options={{ title: "Inbox" }} />
       <Tabs.Screen name="tracks" options={{ title: "Tracks" }} />
       <Tabs.Screen name="timeline" options={{ title: "Timeline" }} />
+      <Tabs.Screen name="look-back" options={{ title: "Look back" }} />
       <Tabs.Screen name="people" options={{ title: "People" }} />
       <Tabs.Screen name="memories" options={{ title: "Core memories" }} />
       <Tabs.Screen name="search" options={{ title: "Search" }} />

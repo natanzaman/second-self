@@ -11,6 +11,7 @@ import { NotConfigured, SetUp, SignIn } from "../screens/Auth";
 import { SessionProvider, useSession } from "../session";
 import { statusBarStyle } from "../looks";
 import { ThemeProvider, useLooks, useTheme } from "../theme";
+import { QuickJump } from "../ui/QuickJump";
 import { Shell, useWide } from "../ui/Shell";
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -76,6 +77,7 @@ function Gate({ fontsReady }: { fontsReady: boolean }) {
   return (
     <Shell>
       <Reminders />
+      <QuickJump />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: wide && colors.cover ? colors.cover : colors.paper } }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="entries/[id]" />
@@ -83,6 +85,17 @@ function Gate({ fontsReady }: { fontsReady: boolean }) {
         <Stack.Screen name="memories/[id]" />
         <Stack.Screen name="tracks/[id]" />
         <Stack.Screen name="tracks/new" />
+        <Stack.Screen name="letters/index" />
+        <Stack.Screen name="letters/new" />
+        <Stack.Screen name="letters/[id]" />
+        <Stack.Screen name="chapters/index" />
+        <Stack.Screen name="chapters/[id]" />
+        <Stack.Screen name="chapters/new" />
+        <Stack.Screen name="decisions/index" />
+        <Stack.Screen name="decisions/[id]" />
+        <Stack.Screen name="decisions/new" />
+        <Stack.Screen name="wall" />
+        <Stack.Screen name="book" />
       </Stack>
     </Shell>
   );
