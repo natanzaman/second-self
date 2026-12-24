@@ -19,13 +19,18 @@ export interface NewTranscript {
   reviewed?: boolean;
 }
 
-/** Adds a version for this asset and makes it the current one. */
+/**
+ * Adds a version for this asset and makes it the current one, unless you have
+ * corrected the text: a machine reading that finishes after your correction is
+ * kept as a version, and your correction stays current.
+ */
 export async function appendTranscript(input: NewTranscript, conn: Db = db()): Promise<TranscriptRow> {
   const work = async (tx: Db) => {
     // Serialise per asset so two writers cannot both claim the next version.
     await tx.selectFrom("assets").select("id").where("id", "=", input.asset.id).forUpdate().executeTakeFirstOrThrow();
     const last = await tx.selectFrom("transcripts").select((eb) => eb.fn.max("version").as("version")).where("asset_id", "=", input.asset.id).executeTakeFirst();
-    await tx.updateTable("transcripts").set({ current: false }).where("asset_id", "=", input.asset.id).where("current", "=", true).execute();
+    const current = input.source === "user" || (await currentTranscript(input.asset.id, tx))?.source !== "user";
+    if (current) await tx.updateTable("transcripts").set({ current: false }).where("asset_id", "=", input.asset.id).where("current", "=", true).execute();
     return tx
       .insertInto("transcripts")
       .values({
@@ -39,7 +44,7 @@ export async function appendTranscript(input: NewTranscript, conn: Db = db()): P
         language: input.language ?? null,
         pipeline_run_id: input.pipelineRunId ?? null,
         uncertain_reviewed_at: input.reviewed ? new Date() : null,
-        current: true,
+        current,
       })
       .returningAll()
       .executeTakeFirstOrThrow();

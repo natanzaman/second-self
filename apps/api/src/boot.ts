@@ -9,6 +9,7 @@ import { VENDOR_CLEANUP_CRON, VENDOR_CLEANUP_JOB, sweepVendorTranscripts } from 
 import { pipelineHandlers, setQueue } from "./pipeline";
 import { monthlyLimitUsd } from "./pipeline/budget";
 import { PgBossQueue } from "./pipeline/queue";
+import { STUCK_SWEEP_CRON, STUCK_SWEEP_JOB, sweepStuckEntries } from "./pipeline/sweep";
 
 // What every process does before it can work: bring the schema and rulebooks
 // up to date, and connect the job queue.
@@ -34,6 +35,8 @@ export async function boot(options: { work: boolean }): Promise<PgBossQueue> {
     await queue.schedule(VENDOR_CLEANUP_JOB, VENDOR_CLEANUP_CRON, () => sweepVendorTranscripts());
     // Every hour: clear away uploads that can never become an entry (never their landed bytes).
     await queue.schedule(UPLOAD_CLEANUP_JOB, UPLOAD_CLEANUP_CRON, () => sweepAbandonedUploads());
+    // Every fifteen minutes: mark failed any entry whose job is gone, so it can be tried again.
+    await queue.schedule(STUCK_SWEEP_JOB, STUCK_SWEEP_CRON, () => sweepStuckEntries());
     // Nightly, when backups are set up: an encrypted database dump and every new file, to the owner's bucket.
     if (settings.backup) await queue.schedule(BACKUP_JOB, settings.backup.cron, ({ signal }) => runBackup({ signal }));
     else await queue.unschedule(BACKUP_JOB);

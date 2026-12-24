@@ -17,7 +17,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Session } from "../../db/schema";
 import QRCode from "qrcode";
 import { endOtherSessions, endSession, listSessions } from "../../auth/sessions";
-import { allowSetup, allowSignIn, startAccountCheck, startSecretCheck } from "../../auth/throttle";
+import { allowSetup, allowSignIn, appCodesStopped, startAccountCheck, startAppCodeCheck, startSecretCheck } from "../../auth/throttle";
 import {
   checkCredentials,
   checkPassword,
@@ -44,7 +44,7 @@ import { SETUP_COOKIE, sessionState, setSetupCookie, signIn, signOut } from "../
 const slowDown = () => new HttpError(429, "slow_down", "Too many attempts. Wait a few minutes.");
 const wrongCredentials = () => new HttpError(401, "invalid_credentials", "That email, password or code is not right.");
 const guardedReply = () =>
-  new HttpError(429, "guarded", "There have been many wrong sign-in attempts lately. Enter your password and the code from your authenticator app together.");
+  new HttpError(429, "guarded", "There have been many wrong sign-in attempts lately. Enter your password and the code from your authenticator app together. If that does not work, use a recovery code.");
 
 export function accountRoutes(app: FastifyInstance): void {
   // Tells the client where it stands and hands it the CSRF token.
@@ -58,7 +58,7 @@ export function accountRoutes(app: FastifyInstance): void {
     // Every failure counts against the limit for everywhere together; while
     // that limit is met, every failure gets the same reply (src/auth/throttle.ts).
     const check = startSecretCheck();
-    const fail = (error: HttpError) => (check.guarded ? guardedReply() : error);
+    const fail = (error: HttpError) => (check.guarded || appCodesStopped() ? guardedReply() : error);
 
     const parsed = signInRequest.safeParse(request.body ?? {});
     if (!parsed.success) throw fail(wrongCredentials());
@@ -67,13 +67,15 @@ export function accountRoutes(app: FastifyInstance): void {
     // The same work whichever secret is wrong (src/auth/users.ts), so the time
     // a reply takes says no more than the reply does.
     const user = await findUserByEmail(body.email);
-    const verdict = await checkCredentials(user?.id ?? null, { password: body.password, otp: body.otp, recovery_code: body.recovery_code });
+    const appCode = startAppCodeCheck();
+    const verdict = await checkCredentials(user?.id ?? null, { password: body.password, otp: body.otp, recovery_code: body.recovery_code }, db(), appCode.allow);
     if (!verdict.ok) {
       if (verdict.passwordRight && !verdict.codeGiven) throw fail(new HttpError(401, "otp_required", "Enter the code from your authenticator app."));
       throw fail(wrongCredentials());
     }
 
     check.succeeded();
+    appCode.succeeded();
     const token = await signIn(request, reply, (await findUser(user!.id)) ?? user!, body.session);
     // A full sign-in can always sign every other device out, so a stolen session can never keep the owner out.
     if (body.end_other_sessions) await endOtherSessions(user!.id, request.auth.session!.id);

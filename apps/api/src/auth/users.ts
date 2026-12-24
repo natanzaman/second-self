@@ -184,9 +184,10 @@ export interface Verdict {
  * whether the password was right or wrong, whether the account exists, and
  * however many recovery codes are left: the work depends only on which
  * secrets were sent. Every code sent is checked; a code is spent only when
- * everything is right (an app code before a recovery code).
+ * everything is right (an app code before a recovery code). `allowAppCode` is
+ * asked, once the password is right, whether an app code may count.
  */
-export async function checkCredentials(userId: number | null, secrets: Secrets, conn: Db = db()): Promise<Verdict> {
+export async function checkCredentials(userId: number | null, secrets: Secrets, conn: Db = db(), allowAppCode: () => boolean = () => true): Promise<Verdict> {
   const found = (await conn.selectFrom("users").selectAll().where("id", "=", userId ?? -1).executeTakeFirst()) ?? null;
   const user = found && secondFactorConfirmed(found) ? found : null;
 
@@ -206,7 +207,8 @@ export async function checkCredentials(userId: number | null, secrets: Secrets, 
 
   const verdict = { passwordRight, codeGiven: code !== "" || recovery !== "", ok: false };
   if (!user || !passwordRight || secret === fillerOtpSecret) return verdict;
-  if (step !== null && (await spendOtpStep(user.id, step, conn))) return { ...verdict, ok: true };
+  const appCodeCounts = code !== "" && allowAppCode();
+  if (step !== null && appCodeCounts && (await spendOtpStep(user.id, step, conn))) return { ...verdict, ok: true };
   if (matched !== null && (await spendRecoveryCode(user.id, matched, digests, conn))) return { ...verdict, ok: true };
   return verdict;
 }

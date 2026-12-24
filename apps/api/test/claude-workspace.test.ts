@@ -145,7 +145,7 @@ describe("Claude workspace", () => {
     expect(error.message).not.toContain("test-key");
     expect(requests).toHaveLength(1); // the stand-in sends no x-should-retry here: a 400 is never retried
 
-    // A workspace id Anthropic refuses is a different problem: say so, with Anthropic's reason.
+    // A workspace id Anthropic refuses is a different problem: say so, in our own words.
     process.env.SECOND_SELF_ANTHROPIC_WORKSPACE_ID = "wrkspc_unknown";
     respond = () => ({
       status: 400,
@@ -154,13 +154,13 @@ describe("Claude workspace", () => {
     const refused = await askLanguage().then(() => new Error("expected a failure"), (caught: unknown) => caught as Error);
     expect(refused).toBeInstanceOf(AiError);
     expect(refused.message).not.toMatch(/Set SECOND_SELF_ANTHROPIC_WORKSPACE_ID/);
-    expect(refused.message).toMatch(/must be a valid workspace ID/);
+    expect(refused.message).toMatch(/must be a valid workspace id that this key may use/);
     delete process.env.SECOND_SELF_ANTHROPIC_WORKSPACE_ID;
 
     // Any other 400 keeps the usual wording.
     respond = () => ({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "bad schema" } } });
     const other = await askLanguage().then(() => new Error("expected a failure"), (caught: unknown) => caught as Error);
-    expect(other.message).toMatch(/Claude rejected the request \(400\)/);
+    expect(other.message).toBe("Claude rejected the request (400, invalid_request_error)");
     expect(other.message).not.toMatch(/SECOND_SELF_ANTHROPIC_WORKSPACE_ID/);
   });
 });

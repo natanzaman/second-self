@@ -42,6 +42,7 @@ describe("routes that take a date", () => {
     expect((await db().selectFrom("entries").select("occurred_on").where("id", "=", entry.id).executeTakeFirstOrThrow()).occurred_on).toBe("2026-11-27");
     refused(await api.get("/api/entries?on=2026-02-31"));
     refused(await api.get("/api/entries?cursor=2026-02-31_5"));
+    refused(await api.get(`/api/entries?cursor=2026-02-28_${"9".repeat(20)}`));
     expect((await api.patch(`/api/entries/${entry.id}`, { occurred_on: "2028-02-29" })).status).toBe(200);
   });
 

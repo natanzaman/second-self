@@ -7,6 +7,7 @@ import path from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Config } from "../config";
+import { contentDisposition } from "./disposition";
 import { LINK_SECONDS, type ByteRange, type LinkOptions, type Storage, type UploadTarget } from "./index";
 import { MissingFile } from "./local";
 
@@ -99,12 +100,11 @@ export class S3Storage implements Storage {
   }
 
   async link(key: string, options: LinkOptions): Promise<string> {
-    const filename = options.filename.replace(/["\\\r\n]/g, "_");
     const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: key,
       ResponseContentType: options.contentType ?? undefined,
-      ResponseContentDisposition: `${options.disposition}; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(options.filename)}`,
+      ResponseContentDisposition: contentDisposition(options.disposition, options.filename),
     });
     return getSignedUrl(this.client, command, { expiresIn: options.expiresIn ?? LINK_SECONDS });
   }

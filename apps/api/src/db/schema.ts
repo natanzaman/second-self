@@ -86,6 +86,8 @@ export interface EntriesTable {
 export interface PipelineOwed {
   force: string[];
   versions: Record<string, number>;
+  /** What the chain has gathered so far, for its next job (see ChainJob in src/pipeline/index.ts). */
+  carried?: { failures: string[]; paused?: string; unfinished?: string[] };
 }
 
 export interface AssetsTable {
@@ -461,6 +463,16 @@ export interface TrackDaysTable {
   updated_at: Timestamp;
 }
 
+/** What the owner undid of what an entry ticked or closed by itself (migrations/012). */
+export interface UndoneMatchesTable {
+  id: Generated<number>;
+  entry_id: number;
+  target: string;
+  target_id: number;
+  day: DateString | null;
+  created_at: Timestamp;
+}
+
 export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
@@ -489,6 +501,7 @@ export interface Database {
   track_groups: TrackGroupsTable;
   tracks: TracksTable;
   track_days: TrackDaysTable;
+  undone_matches: UndoneMatchesTable;
 }
 
 export type User = Selectable<UsersTable>;
