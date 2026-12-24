@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { sql } from "kysely";
 import { describe, expect, test } from "vitest";
 import { EXTRACTION_SCHEMA_WITH_BEFORE } from "../src/ai/extraction-schemas";
 import { apiRoot } from "../src/config";
@@ -10,6 +11,7 @@ import { findEntry, setArchived } from "../src/domain/entries";
 import { mergeEntities } from "../src/domain/entities";
 import { createEntity, nameSimilarity, phraseSimilarity } from "../src/domain/extraction";
 import { correctTranscript } from "../src/domain/transcripts";
+import { answerSuggestion, dismissSuggestion } from "../src/domain/suggestions";
 import { addDays, dayIn, instantIn } from "../src/domain/when";
 import { QUEUES, enqueueProcessing } from "../src/pipeline";
 import { summarise } from "../src/pipeline/connect";
@@ -242,6 +244,33 @@ describe("resolve: who or what each mention is", () => {
     expect((await suggestions()).map((row) => row.status)).toEqual(["withdrawn"]); // the question has been answered
   });
 
+  test("a question withdrawn by a correction before you decided it is asked again; one you decided is not", async () => {
+    await read("Coffee with Dana Levi.", { Coffee: { mentions: [mention("Dana Levi", "person", { name: "Dana Levi" })] } }, { on: YESTERDAY });
+    const llm = new RoutedLlm({ resolution: deciding({ decision: "unclear" }) });
+    const { entry } = await read("Dana wants to go sailling.", { "Dana wants": { mentions: [mention("Dana", "person", { name: "Dana" })] } }, { llm });
+    const reword = async (text: string) => {
+      await correctTranscript(await currentTranscriptOf(await firstAsset(entry)), text);
+      await ai.with({ llm }, () => process(entry, { trigger: "correction" }));
+    };
+    await reword("Dana wants to go sailing.");
+    const asked = await suggestions();
+    expect(asked.map((row) => [row.status, row.title])).toEqual([
+      ["withdrawn", "Is Dana the same person as Dana Levi?"],
+      ["pending", "Is Dana the same person as Dana Levi?"],
+    ]);
+    expect(asked[1]!.proposal).toEqual(asked[0]!.proposal);
+    expect(asked[1]!.moment_id).toBe((await activeMoments(entry))[0]!.id);
+
+    await dismissSuggestion(asked[1]!.id);
+    await reword("Dana wants to go sailing!");
+    expect((await suggestions()).map((row) => row.status)).toEqual(["withdrawn", "dismissed"]);
+    // Answered: settled as well.
+    await db().updateTable("suggestions").set({ status: "pending", decided_at: null }).where("id", "=", asked[1]!.id).execute();
+    await answerSuggestion(asked[1]!.id, "separate");
+    await reword("Dana wants to go sailing.");
+    expect((await suggestions()).map((row) => row.status)).toEqual(["withdrawn", "accepted"]);
+  });
+
   test("when the model cannot answer or names someone it was not shown, nothing is guessed", async () => {
     await read("Coffee with Dana Levi.", { Coffee: { mentions: [mention("Dana Levi", "person", { name: "Dana Levi" })] } }, { on: YESTERDAY });
 
@@ -355,6 +384,41 @@ describe("resolve: who or what each mention is", () => {
   });
 });
 
+describe("an entry read again, and what waits in the inbox", () => {
+  test("a correction withdraws what waits from the old passages, but not the check-in of a reminder", async () => {
+    const { entry } = await read("I need to send the form.", { form: { items: [intention("send the form", "I need to send the form", "need")] } });
+    const [task] = await suggestions("pending");
+    const reminder = await db().insertInto("reminders").values({ title: "Send the form", remind_at: new Date(), status: "converted" }).returning("id").executeTakeFirstOrThrow();
+    const checkIn = await db()
+      .insertInto("suggestions")
+      .values({ kind: "check_in", title: "Send the form", entry_id: entry.id, moment_id: task!.moment_id, extracted_item_id: task!.extracted_item_id, reminder_id: reminder.id, proposal: json({ options: [{ value: "done", label: "Done" }] }), rule_version: "reminders@1" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await correctTranscript(await currentTranscriptOf(await firstAsset(entry)), "It rained.");
+    await ai.with({ llm: new RoutedLlm() }, () => process(entry, { trigger: "correction" }));
+    expect((await suggestions()).map((row) => [row.kind, row.status])).toEqual([["task", "withdrawn"], ["check_in", "pending"]]);
+    await answerSuggestion(checkIn.id, "done");
+    expect((await db().selectFrom("reminders").select("status").where("id", "=", reminder.id).executeTakeFirstOrThrow()).status).toBe("acknowledged");
+  });
+
+  test("a reminder's day is the owner's day, not the day it is in UTC", async () => {
+    const owner = await createOwner();
+    const zone = "America/New_York";
+    await db().updateTable("users").set({ time_zone: zone }).where("id", "=", owner.user.id).execute();
+    const day = addDays(dayIn(zone), 2);
+    // Nine in the evening there is the next day in UTC.
+    await db()
+      .insertInto("suggestions")
+      .values({ kind: "reminder", title: "Call the bank", proposal: json({ title: "Call the bank", remind_at: instantIn(zone, day, "21:00").toISOString() }), rule_version: "propose@4" })
+      .execute();
+    const on = (date: string) => ({ bank: { items: [intention("call the bank", "call the bank", "plan", { when: when({ words: "then", day: "date", date_text: date }) })] } });
+    const same = await read("I'll call the bank then.", on(day), { on: dayIn(zone) });
+    expect(((await runsOf(same.entry, "propose"))[0]!.output as { skipped: { reason: string }[] }).skipped.map((row) => row.reason)).toEqual(["already waiting in the inbox"]);
+    await read("Then I'll call the bank.", on(addDays(day, 1)), { on: dayIn(zone) });
+    expect((await suggestions("pending")).map((row) => row.kind)).toEqual(["reminder", "schedule_block"]);
+  });
+});
+
 describe("connect: links, counts and summary sheets", () => {
   const together = {
     mentions: [mention("Dana", "person", { name: "Dana", quote: "Dana and I went sailing." }), mention("sailing", "interest", { name: "sailing", quote: "Dana and I went sailing." })],
@@ -383,6 +447,33 @@ describe("connect: links, counts and summary sheets", () => {
     expect(await link()).toMatchObject({ together_count: 0, strength: 0 });
     await setArchived(archived, false);
     expect([(await entity("Dana")).mention_count, (await link()).strength]).toEqual([2, 0.5]);
+  });
+
+  test("a sheet is written again when a correction changes what was said, though not how often", async () => {
+    const llm = new RoutedLlm();
+    const { entry } = await read("Dana moved to Rome.", { Dana: { mentions: [mention("Dana", "person", { name: "Dana", quote: "Dana moved to Rome." })] } }, { llm });
+    expect(llm.count("summaries")).toBe(1);
+    const reword = async (text: string, found: Record<string, Found>) => {
+      llm.handlers.extraction = extracting(found);
+      await correctTranscript(await currentTranscriptOf(await firstAsset(entry)), text);
+      await ai.with({ llm }, () => process(entry, { trigger: "correction" }));
+    };
+    const berlin = { Dana: { mentions: [mention("Dana", "person", { name: "Dana", quote: "Dana moved to Berlin." })] } };
+    await reword("Dana moved to Berlin.", berlin);
+    expect(llm.count("summaries")).toBe(2);
+    expect(llm.calls.filter((call) => call.name === "summaries")[1]!.input).toContain("Berlin");
+
+    // Read again with nothing changed about her: no call.
+    await ai.with({ llm }, () => process(entry));
+    await ai.with({ llm }, () => process(entry, { force: ["extract", "resolve"] }));
+    await reword("Dana moved to Berlin. It rained.", berlin);
+    expect(llm.count("summaries")).toBe(2);
+
+    // A sheet written before what it was written from was recorded: once more after a correction, then not again.
+    await db().updateTable("pipeline_runs").set({ output: sql`output - 'said'` }).where("pass", "=", "connect").execute();
+    await reword("Dana moved to Paris.", { Dana: { mentions: [mention("Dana", "person", { name: "Dana", quote: "Dana moved to Paris." })] } });
+    await ai.with({ llm }, () => process(entry));
+    expect(llm.count("summaries")).toBe(3);
   });
 
   test("a sheet is written when an entity gains mentions, and not again until it gains more", async () => {

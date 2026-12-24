@@ -455,12 +455,16 @@ interface RecordedTick {
   amount: number | null;
 }
 
-/** What the evening match applied for this entry, as its runs recorded it, oldest first, each once. */
+/**
+ * What the evening match applied for this entry, as its runs recorded it, oldest
+ * first, each once. What a later reading took back by itself is not listed.
+ */
 async function recordedTicks(entryId: number, conn: Db): Promise<RecordedTick[]> {
   const runs = await conn.selectFrom("pipeline_runs").select("output").where("entry_id", "=", entryId).where("pass", "=", "propose").where("status", "=", "succeeded").orderBy("id").execute();
   const ticks = new Map<string, RecordedTick>();
   for (const run of runs) {
-    const match = (run.output as { evening_match?: { matched?: Record<string, unknown>[]; track_ticks?: Record<string, unknown>[] } }).evening_match;
+    const match = (run.output as { evening_match?: { matched?: Record<string, unknown>[]; track_ticks?: Record<string, unknown>[]; taken_back?: { kind: string; id: number }[] } }).evening_match;
+    for (const gone of match?.taken_back ?? []) ticks.delete(`${gone.kind}:${gone.id}`);
     for (const made of match?.matched ?? []) {
       const [kind, id] = String(made.target).split(":");
       if ((kind !== "task" && kind !== "event") || !Number(id)) continue;
@@ -481,7 +485,67 @@ async function recordedTicks(entryId: number, conn: Db): Promise<RecordedTick[]>
       });
     }
   }
+  // Marks no run of this entry recorded: a run that stopped before it was saved, or a day another entry
+  // had ticked and this one says too.
+  for (const { moment_id: _moment, ...mark } of await standingMarks(entryId, conn)) {
+    if (!ticks.has(`${mark.kind}:${mark.id}`)) ticks.set(`${mark.kind}:${mark.id}`, { ...mark, item_id: null });
+  }
   return [...ticks.values()];
+}
+
+/** A mark an entry left by itself, as it stands now. */
+export interface EntryMark {
+  kind: EntryTick["kind"];
+  /** The track_days row, the task or the event. */
+  id: number;
+  moment_id: number;
+  title: string;
+  track_id: number | null;
+  day: string | null;
+  state: "kept" | "slipped" | null;
+  amount: number | null;
+}
+
+/**
+ * What stands because this entry said so and nobody confirmed it: the days,
+ * tasks and schedule items still pointing at one of its passages. What you
+ * changed by hand no longer points at one, and what you confirmed through a
+ * done check is left out: both are yours.
+ */
+export async function standingMarks(entryId: number, conn: Db = db()): Promise<EntryMark[]> {
+  const moments = await momentsOf(entryId, conn);
+  if (moments.length === 0) return [];
+  const accepted = await conn.selectFrom("suggestions").select(["moment_id", "proposal", "decision"]).where("kind", "=", "done_check").where("status", "=", "accepted").where("moment_id", "in", moments).execute();
+  const confirmed = new Set(
+    accepted.map((check) => {
+      const said = { ...(check.proposal as SuggestionProposal), ...((check.decision ?? {}) as SuggestionProposal) };
+      return `${said.target}:${said.target_id}@${said.target === "track" ? said.day : ""}/${check.moment_id}`;
+    }),
+  );
+  const days = await conn
+    .selectFrom("track_days")
+    .innerJoin("tracks", "tracks.id", "track_days.track_id")
+    .select(["track_days.id", "track_days.moment_id", "track_days.track_id", "track_days.day", "track_days.state", "track_days.amount", "tracks.title"])
+    .where("track_days.source", "=", "entry")
+    .where("track_days.moment_id", "in", moments)
+    .orderBy("track_days.id")
+    .execute();
+  const closed = async (table: "tasks" | "events") =>
+    conn.selectFrom(table).select(["id", "title", "done_moment_id"]).where("status", "=", "done").where("done_source", "=", "journal").where("done_moment_id", "in", moments).orderBy("id").execute();
+
+  const marks: EntryMark[] = [];
+  for (const kind of ["task", "event"] as const) {
+    for (const row of await closed(kind === "task" ? "tasks" : "events")) {
+      if (confirmed.has(`${kind}:${row.id}@/${row.done_moment_id}`)) continue;
+      marks.push({ kind, id: row.id, moment_id: row.done_moment_id!, title: row.title, track_id: null, day: null, state: null, amount: null });
+    }
+  }
+  for (const row of days) {
+    if (confirmed.has(`track:${row.track_id}@${row.day}/${row.moment_id}`)) continue;
+    const state = row.state === "kept" || row.state === "slipped" ? row.state : null;
+    marks.push({ kind: "track_day", id: row.id, moment_id: row.moment_id!, title: row.title, track_id: row.track_id, day: row.day, state, amount: row.amount === null ? null : Number(row.amount) });
+  }
+  return marks;
 }
 
 const momentsOf = async (entryId: number, conn: Db): Promise<number[]> => (await conn.selectFrom("moments").select("id").where("entry_id", "=", entryId).execute()).map((row) => row.id);
@@ -512,18 +576,24 @@ export async function entryChanges(entryId: number, conn: Db = db()): Promise<En
 
 /**
  * POST /api/entries/:id/changes/undo: takes back one thing the entry ticked or
- * closed by itself. Refused (409) once it no longer stands as the entry left it.
+ * closed by itself, for good: the entry read again leaves it alone. Refused
+ * (409) once it no longer stands as the entry left it.
  */
 export async function undoEntryChange(entryId: number, change: { kind: EntryTick["kind"]; id: number }, now = new Date()): Promise<EntryChanges> {
   const entry = await findEntry(entryId);
   const recorded = await recordedTicks(entry.id, db());
-  if (!recorded.some((tick) => tick.kind === change.kind && tick.id === change.id)) throw notFound();
+  const tick = recorded.find((made) => made.kind === change.kind && made.id === change.id);
+  if (!tick) throw notFound();
   await db()
     .transaction()
     .execute(async (tx) => {
       const moments = await momentsOf(entry.id, tx);
       const undone = change.kind === "track_day" ? await unmarkDayFromEntry(change.id, moments, tx) : await reopenFromJournal(change.kind, change.id, moments, tx, now);
       if (!undone) throw changedSince("It has been undone or changed by hand since, so it is left as it is.");
+      // Remembered, so that reading the entry again does not do it again.
+      const target = tick.kind === "track_day" ? { target: "track", target_id: tick.track_id, day: tick.day } : { target: tick.kind, target_id: tick.id, day: null };
+      if (target.target_id === null || (target.target === "track" && target.day === null)) return;
+      await tx.insertInto("undone_matches").values({ entry_id: entry.id, ...target, target_id: target.target_id }).onConflict((conflict) => conflict.doNothing()).execute();
     });
   return entryChanges(entry.id);
 }
