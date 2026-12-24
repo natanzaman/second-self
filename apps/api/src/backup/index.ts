@@ -56,7 +56,7 @@ export interface Progress {
   files_added: number;
   /** Files that could not be backed up this run: they go again next time. */
   files_failed: number;
-  /** Files whose upload had not fully landed: they wait for a later run. */
+  /** Files no entry has yet whose upload had not fully landed: they wait for a later run. */
   files_skipped: number;
   dumps_pruned: number;
 }
@@ -244,7 +244,7 @@ async function uploadFiles(settings: BackupSettings, bucket: BackupBucket, runId
   for (;;) {
     const rows = await db()
       .selectFrom("files")
-      .select(["id", "key", "byte_size"])
+      .select(["id", "key", "byte_size", "asset_id"])
       .where("id", ">", after)
       .where(({ not, exists, selectFrom }) =>
         not(
@@ -269,7 +269,17 @@ async function uploadFiles(settings: BackupSettings, bucket: BackupBucket, runId
         // Only bytes that fully landed: an upload still under way waits for a later night.
         const landed = await storage().statStrict(row.key);
         if (!landed || landed.size !== size) {
-          progress.files_skipped += 1;
+          if (row.asset_id === null) {
+            progress.files_skipped += 1;
+            continue;
+          }
+          // An entry has this file, so its bytes were whole once: the owner must hear of it.
+          // Not counted in a row: this says nothing about the bucket.
+          const where = storage().name === "local" ? "on the server's disk" : "in the file bucket";
+          const reason = landed ? `the wrong size ${where}` : `missing ${where.replace(/^(on|in)/, "from")}`;
+          progress.files_failed += 1;
+          failures.push(`${row.key}: ${reason}`);
+          console.warn(`backup: file ${row.id} could not be backed up: ${reason}`);
           continue;
         }
         const objectKey = `files/${row.key}.age`;

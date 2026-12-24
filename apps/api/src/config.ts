@@ -176,8 +176,15 @@ function wholeInRange(name: string, value: string | undefined, fallback: number,
   return number;
 }
 
+/** A mistyped "production" must not run as development, whose secret is public: anything unknown refuses to start. */
+function environment(value: string | undefined): Environment {
+  if (!value) return "development";
+  if (value === "production" || value === "development" || value === "test") return value;
+  throw new Error("NODE_ENV must be production, development or test (or unset, for development).");
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const mode = (env.NODE_ENV === "production" || env.NODE_ENV === "test" ? env.NODE_ENV : "development") as Environment;
+  const mode = environment(env.NODE_ENV);
   const root = apiRoot();
 
   const secretKeyBase = env.SECRET_KEY_BASE || (mode === "production" ? "" : DEVELOPMENT_SECRET);
@@ -195,7 +202,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   return {
     env: mode,
-    port: Number(env.PORT || 3000),
+    port: wholeInRange("PORT", env.PORT, 3000, 1, 65535),
     host: env.HOST || "0.0.0.0",
     databaseUrl: localDatabaseUrl(databaseUrl, env),
     secretKeyBase,
@@ -205,7 +212,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustedProxyHops: wholeInRange("TRUSTED_PROXY_HOPS", env.TRUSTED_PROXY_HOPS, mode === "production" ? 3 : 0, 0, 10),
     secureCookies: mode === "production" && env.FORCE_SSL !== "false",
     jobsInProcess: env.JOBS_IN_PROCESS !== "false",
-    jobConcurrency: Number(env.JOB_CONCURRENCY || 2),
+    jobConcurrency: wholeInRange("JOB_CONCURRENCY", env.JOB_CONCURRENCY, 2, 1, 100),
     corsOrigins: (env.CORS_ORIGINS || "").split(",").map((origin) => origin.trim()).filter(Boolean),
     publicUrl: env.PUBLIC_URL ? env.PUBLIC_URL.replace(/\/+$/, "") : null,
     webDist: path.resolve(env.WEB_DIST || path.join(root, "../app/dist")),
