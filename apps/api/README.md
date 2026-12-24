@@ -599,6 +599,10 @@ holds one database connection until the download ends.
   `track_groups`, `tracks`, `track_days`, `letters` (the text of sealed ones
   too, because an export is complete), `chapters` and `decisions`.
 
+## Importing an old journal
+
+`/api/imports` takes a Day One or Apple Journal export zip: upload, scan, save, and, only when asked, read with AI under a dollar limit. How it works: `docs/how-it-works/06-import.md`. It has no settings of its own; the limit sits inside `AI_MONTHLY_LIMIT_USD`. HEIC photos need `heif-convert` (`libheif-examples` in the Dockerfile; on Ubuntu also `libheif-plugin-libde265`); without it the original is kept and served as it is.
+
 ## Backups
 
 Every night (`BACKUP_CRON`, default 03:17 UTC) the `backup.nightly` job copies

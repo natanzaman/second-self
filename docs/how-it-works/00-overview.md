@@ -1,6 +1,6 @@
 # Overview
 
-Last verified: 2026-12-04
+Last verified: 2026-12-24
 
 ## What the system is
 Second Self is a private journal for one owner. Entries go in as text, voice, a photo of a handwritten page, or video, from the iPhone app or the web app. Each entry is kept exactly as made, turned into text in the background, and split into moments; later passes read out people, places, projects and interests, plans and things done, and propose tasks, schedule items, reminders, goals and tracks that become real only when the owner accepts them. The spec (https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr) is the source of truth; for people, see `README.md`.
@@ -34,3 +34,4 @@ The full list is "Rules the build holds to" in `AGENTS.md`. In short: raw files 
 - `02-extraction-and-inbox.md`: extract, resolve, connect, propose, and what accepting a suggestion makes.
 - `03-models-and-keys.md`: which AI model does what, the settings that choose them, and the key names.
 - `05-look-back.md`: meeting old entries again, and what the owner keeps by hand (letters, chapters, decisions).
+- `06-import.md`: bringing in a Day One or Apple Journal export, free, and reading it with AI under a limit.

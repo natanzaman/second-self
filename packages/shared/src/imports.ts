@@ -75,7 +75,7 @@ export interface JournalImport {
   undone_at: ISODateTime | null;
   reading: {
     state: ImportReadState;
-    /** Why it is paused, in a sentence. */
+    /** Why it is paused, or what was left undone when it is done, in a sentence. */
     detail: string | null;
     /** Of the entries asked for in the latest POST read: how many, read so far, and not readable. */
     of: number;
