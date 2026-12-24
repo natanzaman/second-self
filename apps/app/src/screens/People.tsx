@@ -1,12 +1,13 @@
 import type { Entity, EntityKind, EntityList } from "@second-self/shared";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { TextInput, View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { dayText } from "../lib/when";
 import { size, useTheme } from "../theme";
 import { Choices, Notice } from "../ui/controls";
 import { Screen, ScreenTitle } from "../ui/Shell";
+import { Tap } from "../ui/Tap";
 import { T } from "../ui/Text";
 
 export const KIND_CHOICES: { value: EntityKind; label: string }[] = [
@@ -119,12 +120,12 @@ export function People() {
 
       <View style={{ marginTop: 8 }}>
         {entities?.map((entity, index) => (
-          <Pressable
+          <Tap
             key={entity.id}
             accessibilityRole="link"
             testID="entity-row"
             onPress={() => router.navigate(`/people/${entity.id}`)}
-            style={({ pressed }) => ({ paddingVertical: 16, borderTopWidth: index === 0 ? 0 : 1, borderColor: colors.line, opacity: pressed ? 0.7 : 1 })}
+            style={{ paddingVertical: 16, borderTopWidth: index === 0 ? 0 : 1, borderColor: colors.line }}
           >
             <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 10 }}>
               <T variant="lead" weight="medium" testID="entity-name">
@@ -136,7 +137,7 @@ export function People() {
               {seenText(entity)}
               {entity.aliases.length > 0 ? ` Also called ${entity.aliases.join(", ")}.` : ""}
             </T>
-          </Pressable>
+          </Tap>
         ))}
       </View>
     </Screen>

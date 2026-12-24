@@ -29,6 +29,13 @@ Not verified: prompt caching against the live Claude API (OI-20); a real cron ti
 - Sign-in: after 10 wrong app codes sent with the right password in 15 minutes, app codes stop until the count falls; recovery codes still work.
 - Reviewed by four Opus reviewers, re-checked by two. Not verified: a real power loss, a real bucket, Render's proxy chain.
 
+## 2026-12-24 Motion layer
+What: `apps/app/src/ui/Motion.tsx` with its numbers in `motionValues.ts` (React Native `Animated`, transform and opacity only, still under reduced motion): buttons give with a spring, the phone tab indicator slides, a screen eases in when you arrive at a place, a look change fades in, an opened section eases in, the native stack fades. Second set: `Tap.tsx` (rows, cards, look swatches), `Pop.tsx` (ticks in Tracks and Today), `Key.tsx` (the big key springs, a ring breathes while recording, the dot pops). `apps/app/e2e/motion-tour.cjs` films a tour. How it works: `docs/how-it-works/04-motion.md`.
+Why: Natan asked for smoother animations and interactions on 2026-12-24, in all twelve looks.
+Checks: typecheck clean, build clean, app unit tests 85 passing (26 new), API tests 578 of 581 before main's speed work came in (it repairs the 3, F-2026-12-24-3) and 605 of 605 after, browser checks looks.cjs 52/52, phase2-screens.cjs 46/46, tracks.cjs 36/36; journey.cjs saved its voice, written and page entries and then stopped where it needs a speech model, which this container does not have.
+Review: one full review of the first set, 5 findings (2 bugs, 3 small), all fixed, tests first for the three code ones.
+Not verified: anything on a phone (OI-20); the looks other than the five in the film were not looked at one by one, though nothing reads a colour outside the look.
+
 ## 2026-12-24 Look back, letters, chapters, decisions, wall, book, filters, quick jump, Listen back, cues
 What: eleven features asked for as "deaming and research for new features", listed in `docs/how-it-works/04-look-back.md`. Migrations 014 and 015 (012 and 013 belong to other branches of the same evening).
 Why: research says people underrate how much they will enjoy meeting ordinary days again; the ranked list and sources: https://claude.ai/artifact/BxAztCyBW4aZaYBa7bQ4ph

@@ -11,6 +11,7 @@ import { NotConfigured, SetUp, SignIn } from "../screens/Auth";
 import { SessionProvider, useSession } from "../session";
 import { statusBarStyle } from "../looks";
 import { ThemeProvider, useLooks, useTheme } from "../theme";
+import { LookFade } from "../ui/Motion";
 import { QuickJump } from "../ui/QuickJump";
 import { Shell, useWide } from "../ui/Shell";
 
@@ -40,13 +41,15 @@ function Root() {
       {/* The paper is behind the bar here; the Shell takes over where it draws a skin's cover band. */}
       <StatusBar style={statusBarStyle(theme, false)} />
       <View style={{ flex: 1, backgroundColor: colors.paper }}>
-        {apiConfigured ? (
-          <SessionProvider>
-            <Gate fontsReady={fontsReady} />
-          </SessionProvider>
-        ) : (
-          <Unconfigured fontsReady={fontsReady} />
-        )}
+        <LookFade lookId={theme.id} ready={fontsReady}>
+          {apiConfigured ? (
+            <SessionProvider>
+              <Gate fontsReady={fontsReady} />
+            </SessionProvider>
+          ) : (
+            <Unconfigured fontsReady={fontsReady} />
+          )}
+        </LookFade>
       </View>
     </>
   );
@@ -78,7 +81,7 @@ function Gate({ fontsReady }: { fontsReady: boolean }) {
     <Shell>
       <Reminders />
       <QuickJump />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: wide && colors.cover ? colors.cover : colors.paper } }}>
+      <Stack screenOptions={{ headerShown: false, animation: "fade", animationDuration: 180, contentStyle: { backgroundColor: wide && colors.cover ? colors.cover : colors.paper } }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="entries/[id]" />
         <Stack.Screen name="people/[id]" />

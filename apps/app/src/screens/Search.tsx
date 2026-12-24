@@ -1,12 +1,13 @@
 import type { SearchResponse, SearchResult } from "@second-self/shared";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { TextInput, View } from "react-native";
 import { api, ApiError, OfflineError } from "../lib/api";
 import { dayAndMonth, duration, today, weekday } from "../lib/dates";
 import { addressKey, addressMoved, addressOf, anyFilter, filtersFrom, oneOf, searchPath, statusText, type SearchFilters } from "../lib/searchFilters";
 import { size, useTheme } from "../theme";
 import { Screen } from "../ui/Shell";
+import { Tap } from "../ui/Tap";
 import { Mark, T } from "../ui/Text";
 import { SearchFilterPanel } from "./SearchFilters";
 
@@ -123,12 +124,12 @@ export function Search() {
         }}
       />
       {results?.map((result) => (
-        <Pressable
+        <Tap
           key={result.id}
           accessibilityRole="link"
           testID="result"
           onPress={() => router.navigate(`/entries/${result.entry.id}?moment=${result.id}`)}
-          style={({ pressed }) => ({ paddingVertical: 18, borderTopWidth: 1, borderColor: colors.line, opacity: pressed ? 0.7 : 1 })}
+          style={{ paddingVertical: 18, borderTopWidth: 1, borderColor: colors.line }}
         >
           <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 10 }}>
             <T variant="small" weight="semibold">
@@ -154,7 +155,7 @@ export function Search() {
           <T variant="readingSmall" testID="result-text" numberOfLines={shown?.query ? undefined : 4} style={{ marginTop: 4 }}>
             {result.highlight.map((piece, index) => (piece.hit ? <Mark key={index}>{piece.text}</Mark> : piece.text))}
           </T>
-        </Pressable>
+        </Tap>
       ))}
     </Screen>
   );

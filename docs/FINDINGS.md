@@ -24,3 +24,6 @@ Lines below were collected on 2026-12-04 from the speech report and the old sess
 - F-2026-12-24-6: `replace(/^\n+|\s+$/g, "")` is quadratic on a long run of blanks inside the text; 100,000 blanks held the server for 8.5 s. Use `trimEnd()`. Evidence: apps/api/test/book.test.ts
 - F-2026-12-24-20: a pg-boss job sent inside an open transaction can run before the commit and see the old row; the reader must take a share lock (`chainState`). From: the 2026-12-24 Opus review.
 - F-2026-12-24-21: two test runs on one checkout clash even with separate databases, because they share `apps/api/tmp/storage`; use a worktree each.
+- F-2026-12-24-5: two files whose names differ only by case (`motion.ts`, `Motion.tsx`) resolve to one file on a default Mac disk, so the motion numbers live in `motionValues.ts`.
+- F-2026-12-24-6: a cloud container needs `apt-get update` before `apt-get install postgresql-16-pgvector`, and a `root` Postgres role (`su postgres -c "psql -c 'create role root superuser login'"`), before `npm test` runs.
+- F-2026-12-24-7: react-native-web's `AccessibilityInfo` keys its listeners by the handler's source text, and every React state setter reads the same as text, so `remove()` drops the wrong listener; the reduced-motion setting is now one subscription in `apps/app/src/ui/reducedMotionStore.ts`.

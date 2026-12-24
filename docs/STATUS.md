@@ -14,7 +14,7 @@ Whole-app Opus review of 2026-12-24: server, pipeline, database, sign-in and bac
 Every open check was closed as PASS or WAIVED on 2026-12-03 (table in `docs/archive/HANDOFF.md`, "Check closure").
 
 ## In progress
-- Nothing.
+- Motion layer (2026-12-24, `docs/how-it-works/04-motion.md`): springy buttons, rows and the record key, a sliding tab indicator, ticks that pop, screen and look fades; seen in the browser only.
 
 ## Next step
 Natan picks the next piece (the ranked ideas above).
