@@ -86,7 +86,10 @@ export class Throttle {
 
   /** Records a hit, whether or not the limit has been reached. */
   record(key: string): void {
-    const now = this.now();
+    this.recordAt(key, this.now());
+  }
+
+  private recordAt(key: string, now: number): void {
     // Twice the limit: enough that taking back a reserved hit (a success) never
     // uncovers a slot an older failure was dropped from.
     this.store(key, [...this.recent(key, now), now].slice(-2 * this.limit), now);
@@ -100,7 +103,8 @@ export class Throttle {
   reserve(key: string): { full: boolean; release(): void } {
     const now = this.now();
     const full = this.recent(key, now).length >= this.limit;
-    this.record(key);
+    // At the same reading of the clock: `release` finds the hit by its time.
+    this.recordAt(key, now);
     return {
       full,
       release: () => {

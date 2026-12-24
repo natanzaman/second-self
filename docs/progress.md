@@ -69,3 +69,7 @@ Not verified: anything on an iPhone; echoes on real entries (OI-50).
 
 ## 2026-12-24 New authenticator app: review fixes (OI-46 closed)
 What: (1) a request already in flight when the authenticator or the password is replaced writes nothing afterwards: new recovery codes, a new password, signing other devices out, sign-in's session and a device's registration are written in one transaction that locks the account and checks that the secrets (and the session) they were allowed by still stand. (2) A lost confirm reply, or a page closed on the codes, no longer leaves the owner unaware that the old recovery codes are dead: the app says so and keeps a note until new ones are saved. (3) "Back to signing in" is gone while the confirm is on its way. (4) The switch stops notifications to every device; a device that had them on registers again by itself after the switch or its next sign-in. Why: the Opus review of the new-authenticator flow. Checks: `test/new-authenticator.test.ts` in the API, `test/new-authenticator-screen.test.ts` in the app, `account-security.cjs` in a browser. Not verified: nothing on a phone.
+
+## 2026-12-24 Sign-in count: a success could stay counted as a failure
+What: `Throttle.reserve` read the clock twice; when the millisecond changed in between, `release` did not find the hit. It now uses one reading. Regression test in `apps/api/test/throttle.test.ts`, seen failing first.
+Why: GitHub's checks on main `e545060` (the new authenticator app) failed on it by chance, which held that deploy; the same commit passed on its branch.
