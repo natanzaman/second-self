@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isoDate } from "./dates";
 import { ENTRY_KINDS, ENTRY_ORIGINS, INPUT_KINDS, PASSES } from "./domain";
 import type { Entry, PipelineRun, SearchResult, SessionState, Status, Transcript } from "./domain";
+import type { EntityRef } from "./phase2";
 
 // The API surface: every route, what it takes and what it returns.
 //
@@ -227,9 +228,18 @@ export type CorrectTranscriptRequest = z.input<typeof correctTranscriptRequest>;
 
 // --- search, export, status ---------------------------------------------------
 
-/** GET /api/search?q&from&to&kind -> SearchResponse */
+/** The most moments one search gives back. */
+export const SEARCH_LIMIT = 40;
+
+/**
+ * GET /api/search?q&from&to&kind&entity -> SearchResponse. `entity` is an id:
+ * only moments that mention it (the survivor, when it was merged away). With
+ * filters and no words: the newest matching moments, matched "words", no hits.
+ */
 export interface SearchResponse {
   query: string;
+  /** Who or what the results were narrowed to, as it is called now. Only when `entity` was asked for. */
+  entity?: EntityRef;
   results: SearchResult[];
 }
 
