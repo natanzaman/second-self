@@ -5,6 +5,7 @@ import { db, json } from "../src/db";
 import { currentRulebook } from "../src/domain/rulebooks";
 import { FakeEmbedding, FakeSpeech } from "./support/fake-ai";
 import { RoutedLlm, item, mention } from "./support/fake-extraction";
+import { recordRun } from "../src/pipeline/pass";
 import { createEntity } from "../src/domain/extraction";
 import { activeMoments, client, createOwner, firstAsset, mediaEntry, process as run, reload, runsOf, textEntry, today } from "./support/helpers";
 import { mediaFiles } from "./support/media-files";
@@ -82,6 +83,19 @@ describe("the monthly model budget", () => {
     expect(embedding.purposes.length).toBeGreaterThan(0);
     expect(retried.status).toBe("ready");
     expect(await db().selectFrom("suggestions").select("id").where("entry_id", "=", entry.id).execute()).toHaveLength(1);
+  });
+
+  test("a run's cost counts every paid call it made, also an embedding beside the model's answer", async () => {
+    const entry = await textEntry(LONG);
+    const embedding = Object.assign(new FakeEmbedding(), { embed: async () => ({ vectors: [], provider: "fake", model: "fake", usage: {}, cost_usd: 0.004 }) });
+    const recorded = await ai.with({ llm: extracting(), embedding }, () =>
+      recordRun({ trigger: "upload", versions: {} }, { pass: "resolve", entryId: entry.id, input: {} }, async () => {
+        await ai.for("embedding").embed(["Dana"]);
+        const answer = await ai.for("llm").json({ instructions: "", input: "", schema: {}, name: "extraction" });
+        return { output: {}, cost_usd: answer.cost_usd }; // the pass reports only the model's 0.003
+      }),
+    );
+    expect(Number(recorded.cost_usd)).toBe(0.007);
   });
 
   test("only this month's spending counts, in the owner's time zone", async () => {

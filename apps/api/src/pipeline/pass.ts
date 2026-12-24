@@ -72,9 +72,9 @@ export async function recordRun(
       provider: outcome.provider ?? null,
       model: outcome.model ?? null,
       usage: json(outcome.usage ?? {}),
-      // A pass that threw its paid answers away (moments split by the rules
-      // instead), or had one call with no known price, still spent the rest.
-      cost_usd: outcome.cost_usd ?? spent(),
+      // The meter saw every paid call, also those the outcome leaves out: answers
+      // thrown away for the rules, and embeddings made beside a model's answer.
+      cost_usd: spent() ?? outcome.cost_usd ?? null,
     });
   } catch (error) {
     // A run that fails still records what it paid for, so the budget sees it.
