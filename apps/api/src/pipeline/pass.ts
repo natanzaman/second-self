@@ -1,5 +1,5 @@
 import type { PassName, RunTrigger } from "@second-self/shared";
-import { withMeter, type Meter } from "../ai/metering";
+import { meterSpent, withMeter, type Meter } from "../ai/metering";
 import { db, json } from "../db";
 import type { PipelineRunRow, Rulebook } from "../db/schema";
 import { fetchRulebook, rulebookLabel } from "../domain/rulebooks";
@@ -69,16 +69,27 @@ export async function recordRun(
       output: json(outcome.output),
       provider: outcome.provider ?? null,
       model: outcome.model ?? null,
-      usage: json(outcome.usage ?? {}),
-      cost_usd: outcome.cost_usd ?? null,
+      usage: json({ ...outcome.usage, ...unpriced(meter) }),
+      // Every paid call the run made, whether or not the pass reported it.
+      cost_usd: meter.costs.length > 0 ? spentOn(meter) : (outcome.cost_usd ?? null),
     });
   } catch (error) {
     // A run that fails still records what it paid for, so the budget sees it.
-    const known = meter.costs.filter((cost): cost is number => cost !== null);
-    const spent = known.length > 0 ? Math.round(known.reduce((sum, cost) => sum + cost, 0) * 1e6) / 1e6 : null;
-    await finish({ status: "failed", cost_usd: spent, error: `${(error as Error).constructor.name}: ${(error as Error).message}` });
+    const unknown = unpriced(meter);
+    await finish({ status: "failed", cost_usd: spentOn(meter), ...(unknown ? { usage: json(unknown) } : {}), error: `${(error as Error).constructor.name}: ${(error as Error).message}` });
     throw error;
   }
+}
+
+/** What the run's calls cost where the price is known, or null when none is. */
+function spentOn(meter: Meter): number | null {
+  return meter.costs.some((cost) => cost !== null) ? Math.round(meterSpent(meter) * 1e6) / 1e6 : null;
+}
+
+/** Says in the run's usage how many calls its cost leaves out, their price being unknown. */
+function unpriced(meter: Meter): { unpriced_calls: number } | null {
+  const calls = meter.costs.filter((cost) => cost === null).length;
+  return calls > 0 && calls < meter.costs.length ? { unpriced_calls: calls } : null;
 }
 
 /** Adds up per-call costs, or null if any call's price is unknown. */

@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import { createReadStream, readFileSync } from "node:fs";
 import { cost } from "../prices";
-import { AiError, NotConfigured, Refused, TransientError, type Accounting, type Completion, type Embeddings, type Reading, type SpeechSegment, type Transcription } from "../types";
+import { AiError, NotConfigured, Refused, TransientError, errorCode, paidFor, type Accounting, type Completion, type Embeddings, type Reading, type SpeechSegment, type Transcription } from "../types";
 import { READING_SCHEMA } from "../schemas";
 import { envKeyFrom } from "./http";
 
@@ -127,13 +127,15 @@ export class OpenAiProvider {
       { type: "image_url", image_url: { url, detail: "high" } },
       { type: "text", text: "Transcribe this page." },
     ], READING_SCHEMA, "page_reading");
-    const data = this.parse(response) as { text?: string; uncertain?: { text: string; reason: string }[] };
-    return { text: data.text ?? "", uncertain: data.uncertain ?? [], ...this.accounting(response) };
+    const accounting = this.accounting(response);
+    const data = paidFor(accounting, () => this.parse(response)) as { text?: string; uncertain?: { text: string; reason: string }[] };
+    return { text: data.text ?? "", uncertain: data.uncertain ?? [], ...accounting };
   }
 
   async json(request: { instructions: string; input: string; schema: object; name?: string }): Promise<Completion> {
     const response = await this.chat(request.instructions, request.input, request.schema, request.name?.replace(/[^a-zA-Z0-9_-]/g, "_") || "result");
-    return { data: this.parse(response), ...this.accounting(response) };
+    const accounting = this.accounting(response);
+    return { data: paidFor(accounting, () => this.parse(response)), ...accounting };
   }
 
   async embed(texts: string[]): Promise<Embeddings> {
@@ -185,7 +187,7 @@ export class OpenAiProvider {
       if (error instanceof OpenAI.APIError) {
         const status = error.status ?? 0;
         if (status === 429 || status >= 500) throw new TransientError(`OpenAI is unavailable right now (${status})`);
-        throw new AiError(`OpenAI rejected the request (${status}): ${truncate(error.message, 300)}`);
+        throw new AiError(`OpenAI rejected the request (${status}${errorCode(error.code, error.type)})`);
       }
       throw error;
     }
@@ -195,8 +197,4 @@ export class OpenAiProvider {
 function round(value: number, places: number): number {
   const factor = 10 ** places;
   return Math.round(value * factor) / factor;
-}
-
-function truncate(text: string, length: number): string {
-  return text.length > length ? `${text.slice(0, length - 1)}…` : text;
 }

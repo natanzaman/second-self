@@ -48,26 +48,33 @@ export async function startChain(
         versions: { ...before?.versions, ...request.versions } as Record<string, number>,
       };
       await tx.updateTable("entries").set({ pipeline_chain: chain, pipeline_owed: json(owed), pipeline_step: 0 }).where("id", "=", entryId).execute();
-      // A job sent here waits for the entry's lock, and so for this commit, before it reads the chain.
+      // A job sent here may be picked up before this commit; it waits on this row for it (see chainState).
       await queueFirst(chain, owed);
       return owed;
     });
   return { chain, owed };
 }
 
-/** The entry's current chain: its id, what it owes, and how many of its steps are done. */
+/**
+ * The entry's current chain: its id, what it owes, and how many of its steps
+ * are done. Read with a row lock, so a job picked up while startChain is still
+ * open waits for its commit rather than reading the chain before it. The lock
+ * goes as the read ends, and startChain never waits for the entry's advisory
+ * lock, so the two cannot deadlock.
+ */
 export async function chainState(entryId: number): Promise<{ chain: string | null; owed: PipelineOwed | null; step: number } | null> {
-  const row = await db().selectFrom("entries").select(["pipeline_chain", "pipeline_owed", "pipeline_step"]).where("id", "=", entryId).executeTakeFirst();
+  const row = await db().selectFrom("entries").select(["pipeline_chain", "pipeline_owed", "pipeline_step"]).where("id", "=", entryId).forShare().executeTakeFirst();
   return row ? { chain: row.pipeline_chain, owed: row.pipeline_owed, step: row.pipeline_step } : null;
 }
 
 /**
  * Marks a step of the chain done, and drops from what it owes each forced
  * pass now finished, so a later retry does not pay for it again. Only while
- * the chain is still the entry's.
+ * the chain is still the entry's. `carried` is what the next job is told, kept
+ * here too in case that job never reaches the queue.
  */
-export async function advanceChain(entryId: number, chain: string, step: number, owed: PipelineOwed | null, finished: PassName[]): Promise<void> {
-  const left = owed ? { ...owed, force: owed.force.filter((pass) => !finished.includes(pass as PassName)) } : null;
+export async function advanceChain(entryId: number, chain: string, step: number, owed: PipelineOwed | null, finished: PassName[], carried: PipelineOwed["carried"]): Promise<void> {
+  const left: PipelineOwed | null = owed ? { ...owed, force: owed.force.filter((pass) => !finished.includes(pass as PassName)), carried } : null;
   await db()
     .updateTable("entries")
     .set({ pipeline_step: step + 1, pipeline_owed: left ? json(left) : null })

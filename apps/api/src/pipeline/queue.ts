@@ -1,4 +1,6 @@
+import { sql } from "kysely";
 import { PgBoss } from "pg-boss";
+import { db } from "../db";
 
 // The job queue. Jobs live in Postgres (pg-boss, in its own schema), so a job
 // survives a restart and a failed one is retried with a growing delay.
@@ -61,6 +63,8 @@ export type JobHandler = (payload: any, meta: JobMeta) => Promise<void>;
 
 export interface JobQueue {
   send(name: string, payload: object): Promise<void>;
+  /** Which of these entries have a pipeline job that is waiting, waiting to be retried, or running. */
+  liveEntries(ids: number[]): Promise<Set<number>>;
   /** Start running jobs for these queues in this process. */
   work(handlers: Record<string, JobHandler>): Promise<void>;
   stop(): Promise<void>;
@@ -110,6 +114,17 @@ export class PgBossQueue implements JobQueue {
   async send(name: string, payload: object): Promise<void> {
     await this.ready(name);
     await this.boss.send(name, payload);
+  }
+
+  async liveEntries(ids: number[]): Promise<Set<number>> {
+    this.started ??= this.boss.start();
+    await this.started;
+    // Anything not known to be over counts as live.
+    const { rows } = await sql<{ id: string }>`
+      SELECT DISTINCT data->>'entryId' AS id FROM pgboss.job
+      WHERE name LIKE 'pipeline.%' AND state NOT IN ('completed', 'cancelled', 'failed') AND data->>'entryId' = ANY(${ids.map(String)})
+    `.execute(db());
+    return new Set(rows.map((row) => Number(row.id)));
   }
 
   async work(handlers: Record<string, JobHandler>): Promise<void> {
@@ -168,6 +183,7 @@ export class MemoryQueue implements JobQueue {
   ready: MemoryJob[] = [];
   /** Jobs that failed and are waiting for their retry. */
   retrying: MemoryJob[] = [];
+  private running = new Set<MemoryJob>();
   /** Every job run so far, in order, by queue name. */
   ran: string[] = [];
   /** The errors thrown by jobs during the last drain. */
@@ -180,6 +196,11 @@ export class MemoryQueue implements JobQueue {
   async send(name: string, payload: object): Promise<void> {
     // Through JSON, as a real queue would carry it.
     this.ready.push({ name, payload: JSON.parse(JSON.stringify(payload)), attempt: 0 });
+  }
+
+  async liveEntries(ids: number[]): Promise<Set<number>> {
+    const jobs = [...this.ready, ...this.retrying, ...this.running];
+    return new Set(jobs.map((job) => (job.payload as { entryId: number }).entryId).filter((id) => ids.includes(id)));
   }
 
   async work(handlers: Record<string, JobHandler>): Promise<void> {
@@ -217,11 +238,14 @@ export class MemoryQueue implements JobQueue {
     const signal = stopper.signal;
     this.stoppers.push(stopper);
     this.signals.push(signal);
+    this.running.add(job);
     try {
       await handler(job.payload, { attempt: job.attempt, lastAttempt: job.attempt >= RETRY_LIMIT, signal });
     } catch (error) {
       this.errors.push(error as Error);
       if (job.attempt < RETRY_LIMIT) this.retrying.push({ ...job, attempt: job.attempt + 1 });
+    } finally {
+      this.running.delete(job);
     }
   }
 
