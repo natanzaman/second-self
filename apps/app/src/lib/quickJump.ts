@@ -39,6 +39,7 @@ export const PLACES: PlaceItem[] = [
   place("/decisions", "Decisions", "d"),
   place("/wall", "Wall", "w", { also: ["Pages and films", "Photos"] }),
   place("/book", "Book", "o"),
+  place("/listen", "Listen back", "r", { also: ["Recordings", "Voice"] }),
   place("/letters/new", "New letter", null, { hint: "Write" }),
   place("/decisions/new", "New decision", null, { hint: "Write" }),
   place("/tracks/new", "New track", null, { hint: "Make" }),

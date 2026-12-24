@@ -14,3 +14,8 @@ export function useMediaUrl(inputId: number, track?: "audio"): string | null {
 export async function openOriginal(inputId: number): Promise<void> {
   window.location.assign(`${path(inputId)}?download=1`);
 }
+
+/** A fresh address for this input: asking it again gets a new private link, so fetch one each time it is needed. */
+export async function mediaUrl(inputId: number, track?: "audio"): Promise<string> {
+  return path(inputId, track);
+}

@@ -8,6 +8,7 @@ const PLACES = [
   { href: "/decisions", name: "Decisions" },
   { href: "/wall", name: "Pages and films" },
   { href: "/book", name: "Make a book" },
+  { href: "/listen", name: "Listen back" },
 ] as const;
 
 /** The other ways to look back, each on its own screen. */
