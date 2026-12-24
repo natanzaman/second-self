@@ -60,17 +60,17 @@ export function Tile({ item, width, moves, onOpen }: Props) {
         {near && !failed && (
           <Appearing shown={drawn}>{film ? <FilmStill inputId={item.input_id} onReady={ready} onFail={fail} /> : <PageStill inputId={item.input_id} onReady={ready} onFail={fail} />}</Appearing>
         )}
-      </View>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", flexWrap: "wrap", columnGap: 6 }}>
-        <T variant="small" soft>
-          {fromISODate(item.entry.occurred_on).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
-        </T>
         {film && item.duration_ms != null && (
-          <T variant="small" soft testID="wall-length">
-            {duration(item.duration_ms)}
-          </T>
+          <View style={{ position: "absolute", right: 6, bottom: 6, paddingHorizontal: 6, paddingVertical: 1, borderRadius: Math.min(radius.card, 6), backgroundColor: colors.paper }}>
+            <T variant="small" weight="medium" testID="wall-length">
+              {duration(item.duration_ms)}
+            </T>
+          </View>
         )}
       </View>
+      <T variant="small" soft>
+        {fromISODate(item.entry.occurred_on).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+      </T>
     </Pressable>
   );
 }

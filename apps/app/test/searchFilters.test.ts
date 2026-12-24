@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_FILTERS, addressOf, anyFilter, filterSummary, filtersFrom, searchPath, statusText, type SearchFilters } from "../src/lib/searchFilters";
+import { NO_FILTERS, addressKey, addressMoved, addressOf, anyFilter, filterSummary, filtersFrom, searchPath, statusText, type SearchFilters } from "../src/lib/searchFilters";
 import { dayAndMonth } from "../src/lib/dates";
 
 const TODAY = "2026-12-24";
@@ -97,5 +97,25 @@ describe("the line under the field", () => {
     expect(statusText({ query: "", filtered: true, count: 3 })).toBe("3 moments, newest first");
     expect(statusText({ query: "", filtered: true, count: 1 })).toBe("1 moment");
     expect(statusText({ query: "", filtered: true, count: 40 })).toBe("The newest 40 moments");
+  });
+});
+
+describe("an address that changes while the search is open", () => {
+  it("reads the same however it was written", () => {
+    expect(addressKey({ kind: "voice", q: ["sea & sun", "x"] })).toBe(addressKey(addressOf(" sea & sun ", filters({ kind: "voice" }))));
+    expect(addressKey({ q: "", kind: undefined })).toBe("");
+  });
+
+  it("is left alone when the screen wrote it, even when a later one is already on its way", () => {
+    expect(addressMoved(["", "q=a", "q=ab"], "q=a")).toEqual({ ours: ["q=a", "q=ab"], does: "nothing" });
+    expect(addressMoved(["q=a", "q=ab"], "q=ab")).toEqual({ ours: ["q=ab"], does: "nothing" });
+  });
+
+  it("is followed when a link brought it", () => {
+    expect(addressMoved(["q=a"], "entity=2")).toEqual({ ours: ["entity=2"], does: "follow" });
+  });
+
+  it("is written back when the navigation came without one", () => {
+    expect(addressMoved(["q=a"], "")).toEqual({ ours: [""], does: "restore" });
   });
 });

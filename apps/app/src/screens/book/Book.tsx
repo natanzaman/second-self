@@ -50,19 +50,22 @@ export function Book() {
         Your entries in order, with their photographed pages, laid out for printing. Archived entries are left out.
       </T>
 
-      <Choices
-        label="Which days"
-        value={stretch}
-        onChange={(next) => {
-          setStretch(next);
-          setProblem(null);
-        }}
-        options={[
-          { value: "this", label: "This year" },
-          { value: "last", label: "Last year" },
-          { value: "days", label: "Two dates" },
-        ]}
-      />
+      {/* Its words line up with the rest of the page. */}
+      <View style={{ marginLeft: -12 }}>
+        <Choices
+          label="Which days"
+          value={stretch}
+          onChange={(next) => {
+            setStretch(next);
+            setProblem(null);
+          }}
+          options={[
+            { value: "this", label: "This year" },
+            { value: "last", label: "Last year" },
+            { value: "days", label: "Two dates" },
+          ]}
+        />
+      </View>
 
       {stretch === "days" && (
         <Row style={{ marginTop: 20, columnGap: 28 }}>
@@ -94,7 +97,7 @@ export function Book() {
 function Day({ title, value, onChange }: { title: string; value: string; onChange(date: string): void }) {
   const { colors } = useTheme();
   return (
-    <View style={{ gap: 2 }}>
+    <View style={{ gap: 8 }}>
       <T variant="small" soft>
         {title}
       </T>

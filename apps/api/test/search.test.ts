@@ -125,4 +125,19 @@ describe("search filters", () => {
       expect([id, response.status, response.json.message]).toEqual([id, 422, "That person or thing is not in your journal."]);
     }
   });
+
+  test("a short moment is shown whole, and a long one says where it was cut", async () => {
+    const shown = async (words: string) => (await find(`q=${words}`)).results[0]!.highlight.map((piece) => piece.text).join("");
+    const short = "A card from Tomas, a drawing of the pond … with everything labelled. And that is all there is.";
+    await passage(short, "2026-11-10");
+    expect(await shown("pond")).toBe(short);
+    expect((await find("q=pond")).results[0]!.highlight.filter((piece) => piece.hit)).toEqual([{ text: "pond", hit: true }]);
+
+    const filler = (n: number) => Array.from({ length: n }, (_, index) => `Sentence number ${index} went on about nothing much at all.`).join(" ");
+    const long = `${filler(12)} Then a heron landed on the roof. ${filler(12)}`;
+    await passage(long, "2026-11-11");
+    const cut = await shown("heron");
+    expect(cut).toMatch(/^… .*heron.* …$/);
+    expect(long).toContain(cut.slice(2, -2));
+  });
 });

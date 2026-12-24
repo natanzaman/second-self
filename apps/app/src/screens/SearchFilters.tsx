@@ -18,6 +18,9 @@ const WHENS: { value: When; label: string }[] = [
   { value: "dates", label: "Two dates" },
 ];
 
+/** The two dates share a line on a phone. */
+const DAY = { flexGrow: 1, flexBasis: 150, maxWidth: 220 } as const;
+
 /** How many names are offered at once. */
 const OFFERED = 8;
 
@@ -30,13 +33,12 @@ interface Props {
 
 /** The filters under the search field, folded behind one line that says what is on. */
 export function SearchFilterPanel({ filters, name, onChange }: Props) {
-  const { colors } = useTheme();
   const [open, setOpen] = useState(false);
   const summary = filterSummary(filters, name);
   const change = (changes: Partial<SearchFilters>) => onChange({ ...filters, ...changes }, name);
 
   return (
-    <View style={{ borderBottomWidth: open ? 1 : 0, borderColor: colors.line, paddingBottom: open ? 20 : 0, marginBottom: 8 }}>
+    <View style={{ paddingBottom: open ? 20 : 0, marginBottom: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", columnGap: 14 }}>
         <Pressable
           accessibilityRole="button"
@@ -71,8 +73,12 @@ export function SearchFilterPanel({ filters, name, onChange }: Props) {
           </View>
           {filters.when === "dates" && (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16 }}>
-              <DateInput optional label="From" value={filters.from} onChange={(from) => change({ from })} />
-              <DateInput optional label="To" value={filters.to} onChange={(to) => change({ to })} />
+              <View style={DAY}>
+                <DateInput optional label="From" value={filters.from} onChange={(from) => change({ from })} />
+              </View>
+              <View style={DAY}>
+                <DateInput optional label="To" value={filters.to} onChange={(to) => change({ to })} />
+              </View>
             </View>
           )}
           {filters.entity ? (

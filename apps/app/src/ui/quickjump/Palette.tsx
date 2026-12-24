@@ -74,7 +74,8 @@ export function Palette({ items, recent, onJump, onKeys, onClose }: Props) {
           <span style={{ ...face(theme, "small", "semibold"), display: "block" }}>
             {weekday(result.entry.occurred_on)}, {dayAndMonth(result.entry.occurred_on)}
           </span>
-          <span dir="auto" style={{ ...face(theme, "body"), fontFamily: theme.fonts.reading, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+          {/* The lines stand far enough apart that a mark on the hidden third one does not show under the second. */}
+          <span dir="auto" style={{ ...face(theme, "body"), fontFamily: theme.fonts.reading, lineHeight: 1.6, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
             {trimLead(result.highlight).map((piece, index) =>
               piece.hit ? (
                 <mark key={index} style={{ backgroundColor: colors.marker, color: colors.markerInk }}>

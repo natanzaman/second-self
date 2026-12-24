@@ -1,10 +1,10 @@
 import type { SearchResponse, SearchResult } from "@second-self/shared";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import { api, ApiError, OfflineError } from "../lib/api";
 import { dayAndMonth, duration, today, weekday } from "../lib/dates";
-import { addressOf, anyFilter, filtersFrom, oneOf, searchPath, statusText } from "../lib/searchFilters";
+import { addressKey, addressMoved, addressOf, anyFilter, filtersFrom, oneOf, searchPath, statusText, type SearchFilters } from "../lib/searchFilters";
 import { size, useTheme } from "../theme";
 import { Screen } from "../ui/Shell";
 import { Mark, T } from "../ui/Text";
@@ -12,6 +12,7 @@ import { SearchFilterPanel } from "./SearchFilters";
 
 export function Search() {
   const router = useRouter();
+  const navigation = useNavigation<{ setParams(params: object): void }>();
   const { colors, fonts } = useTheme();
   const params = useLocalSearchParams<Record<keyof ReturnType<typeof addressOf>, string>>();
   const [query, setQuery] = useState(oneOf(params.q));
@@ -22,22 +23,41 @@ export function Search() {
   /** What the results on the screen are for. */
   const [shown, setShown] = useState<{ query: string; filtered: boolean } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const address = useRef(params);
-  address.current = params;
+  const here = addressKey(params);
+  const ours = useRef([here]);
+
+  // Keeps the search in the address, so a reload or a shared link finds it again.
+  const keep = useCallback(
+    (query: string, filters: SearchFilters) => {
+      const next = addressOf(query, filters);
+      const key = addressKey(next);
+      if (ours.current.at(-1) === key) return;
+      ours.current.push(key);
+      // This screen's own address, even when another one has been opened meanwhile.
+      navigation.setParams(next);
+    },
+    [navigation],
+  );
+
+  // A link can bring another search while this one is open.
+  useEffect(() => {
+    const moved = addressMoved(ours.current, here);
+    ours.current = moved.ours;
+    if (moved.does === "restore") keep(query, filters);
+    if (moved.does !== "follow") return;
+    setQuery(oneOf(params.q));
+    setFilters(filtersFrom(params));
+    setName(null);
+    // Only a change of address counts here, not of what is typed.
+  }, [here]);
 
   useEffect(() => {
-    // Keeps the search in the address, so a reload or a shared link finds it again.
-    const keep = () => {
-      const next = addressOf(query, filters);
-      const parts = Object.keys(next) as (keyof typeof next)[];
-      if (parts.some((part) => (next[part] ?? "") !== oneOf(address.current[part]))) router.setParams(next);
-    };
     const path = searchPath(query, filters, today());
     if (!path) {
       setResults(null);
       setShown(null);
       setProblem(null);
-      keep();
+      keep(query, filters);
       return;
     }
     let cancelled = false;
@@ -50,7 +70,7 @@ export function Search() {
         // The address holds only its number; the journal says what it is called now.
         if (data.entity) setName(data.entity.name);
         setProblem(null);
-        keep();
+        keep(query, filters);
       } catch (error) {
         if (cancelled) return;
         const refused = error instanceof ApiError && error.status === 422;
@@ -61,7 +81,7 @@ export function Search() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, filters, router]);
+  }, [query, filters, keep]);
 
   const status = problem ?? statusText(results && shown ? { ...shown, count: results.length } : null);
 

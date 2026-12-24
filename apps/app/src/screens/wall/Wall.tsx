@@ -103,17 +103,20 @@ export function Wall() {
     <Screen onScroll={moved} scrollEventThrottle={100} contentContainerStyle={wide ? { maxWidth: 1096 } : undefined}>
       <LinkText variant="small" soft label="Back to look back" onPress={() => go("/look-back")} style={{ alignSelf: "flex-start", marginBottom: 24 }} />
       <ScreenTitle>Pages and films</ScreenTitle>
-      <Choices
-        small
-        label="What to show"
-        value={kind}
-        onChange={show}
-        options={[
-          { value: "all", label: "All" },
-          { value: "image", label: "Pages" },
-          { value: "video", label: "Films" },
-        ]}
-      />
+      {/* Its words line up with the rest of the page. */}
+      <View style={{ marginLeft: -10 }}>
+        <Choices
+          small
+          label="What to show"
+          value={kind}
+          onChange={show}
+          options={[
+            { value: "all", label: "All" },
+            { value: "image", label: "Pages" },
+            { value: "video", label: "Films" },
+          ]}
+        />
+      </View>
       {problem && (
         <Notice style={{ marginTop: 16 }}>
           <T variant="small">{problem}</T>
