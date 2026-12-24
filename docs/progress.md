@@ -14,6 +14,12 @@ What: apps/app/e2e/track-ticks-live.cjs, 8 test sentences (no journal text) agai
 Script bug found and fixed: check 5 read only open tasks, so a closed task looked missing; it now also reads status=done.
 Not verified: the pop-up on the iPhone (OI-19).
 
+## 2026-12-24 Speed: first load, job queue, queries, long entries
+Plan (L, by subchat-orchestrator, claude-opus-5-6 effort unknown): measure, then fix the largest costs, behaviour unchanged.
+What: (1) the app imports constants from `@second-self/shared/values`, free of zod; `apps/app/scripts/finish-web-export.mjs` writes Brotli and gzip siblings and preloads the two layout chunks; the API serves the siblings. (2) pg-boss LISTEN/NOTIFY with a 10 s backstop (a retry may start up to 10 s late; if the listener cannot start, workers poll every second as before). (3) Batched and narrower queries, migration 012 (two indexes). (4) Instructions are cached when a run makes several calls; cache tokens are recorded and priced; prices for the 5.6 models. (5) From the review: a run records every paid call it made, also answers it threw away and embeddings; the service worker copies the shell before the page reads it.
+Measured on a made-up 3,000-entry database: summary lookup 50 to 0.5 ms, inbox 11.5 to 4.9 ms (32 to 8 queries), people list 42 to 21 ms, entity counts 23 to 2 ms, month spend 5 to 0.5 ms. Idle queries 15.6 to 2.35 a second. Entry details, suggestions, entity sheets, lists and links compared identical, old code against new.
+Reviewed (by code-reviewer, claude-opus-5-6 high, L, risky): 5 findings (0 serious, 1 bug, 4 minor); 4 fixed, 1 open (no test for a listener that cannot start at boot). Fix re-check: 1 new finding (embedding cost), fixed, and tests added for the index and the service worker.
+Not verified: prompt caching against the live Claude API (OI-20); a real cron tick under NOTIFY; the service worker fix in a browser.
 ## 2026-12-23 Whole-app review by Fable 5.2: app-side fixes
 What: four Fable reviewers read the whole repository (42 findings, docs/reports/review-2026-12-23-fable.md). About 30 app-side fixes in apps/app (outbox and recorder data-loss paths, capture panels, Entry, Today, Track, Timeline, the entry-changes sheet, Inbox, touch targets, the service worker's offline page). Server findings went to the Opus review thread; apps/api is untouched here.
 Why: Natan asked for a Fable review and an Opus review of the whole app on 2026-12-23.

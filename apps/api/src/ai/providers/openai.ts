@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import { createReadStream, readFileSync } from "node:fs";
 import { cost } from "../prices";
-import { AiError, NotConfigured, Refused, TransientError, type Accounting, type Completion, type Embeddings, type Reading, type SpeechSegment, type Transcription } from "../types";
+import { AiError, NotConfigured, Refused, TransientError, type Accounting, type Completion, type Embeddings, type JsonRequest, type Reading, type SpeechSegment, type Transcription } from "../types";
 import { READING_SCHEMA } from "../schemas";
 import { envKeyFrom } from "./http";
 
@@ -131,7 +131,7 @@ export class OpenAiProvider {
     return { text: data.text ?? "", uncertain: data.uncertain ?? [], ...this.accounting(response) };
   }
 
-  async json(request: { instructions: string; input: string; schema: object; name?: string }): Promise<Completion> {
+  async json(request: JsonRequest): Promise<Completion> {
     const response = await this.chat(request.instructions, request.input, request.schema, request.name?.replace(/[^a-zA-Z0-9_-]/g, "_") || "result");
     return { data: this.parse(response), ...this.accounting(response) };
   }

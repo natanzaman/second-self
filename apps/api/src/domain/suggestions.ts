@@ -5,7 +5,7 @@ import type { EventRow, ReminderRow, SuggestionRow, TaskRow, TrackRow } from "..
 import { HttpError, invalid, notFound } from "../errors";
 import { closeFromJournal, createEvent, createReminder, createTask, presentEvent, presentReminder, presentTask, reopenFromJournal } from "./actions";
 import { findEntry } from "./entries";
-import { entityRef, mergeEntities, survivor } from "./entities";
+import { entityRef, mergeEntities, survivor, survivors } from "./entities";
 import { archiveGoal, rememberGoal } from "./memories";
 import { addDays, localDate, localParts, zonedToUtc } from "./time";
 import { acceptGoalTrack, acceptTrackOffer, archiveGoalTrack, entryMarkProblem, findTrack, markDayFromEntry, presentTrack, unmarkDayFromEntry } from "./tracks";
@@ -83,9 +83,8 @@ export async function presentSuggestions(rows: SuggestionRow[], conn: Db = db())
   const entries = entryIds.length ? await conn.selectFrom("entries").select(["id", "kind", "occurred_on"]).where("id", "in", entryIds).execute() : [];
 
   const entities = new Map<number, EntityRef>();
-  for (const id of new Set(rows.map((row) => row.entity_id).filter((id): id is number => id !== null))) {
-    entities.set(id, entityRef(await survivor(id, conn)));
-  }
+  const entityIds = [...new Set(rows.map((row) => row.entity_id).filter((id): id is number => id !== null))];
+  for (const [id, entity] of await survivors(entityIds, conn)) entities.set(id, entityRef(entity));
 
   // What accepting made: the newest of each, since an undone and re-accepted suggestion makes them again.
   const made = { tasks: new Map<number, number>(), events: new Map<number, number>(), reminders: new Map<number, number>() };

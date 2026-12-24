@@ -1,4 +1,5 @@
-import { trackShapeProblems, type Track } from "@second-self/shared";
+import type { Track } from "@second-self/shared";
+import { trackShapeProblems } from "@second-self/shared/values";
 import { describe, expect, it } from "vitest";
 import { offerChanges, offerHeadline, offerProblem, offerState, offerStateFromTrack, offerText, problemShown } from "../src/lib/trackOffer";
 

@@ -15,6 +15,9 @@ import { queue } from "./setup";
 
 // --- building a journal directly ------------------------------------------------
 
+/** Today, for tests about suggestions: an entry two weeks old proposes nothing. */
+export const today = () => new Date().toISOString().slice(0, 10);
+
 export async function textEntry(body: string, occurredOn = "2026-11-27"): Promise<EntryRow> {
   const entry = await db().insertInto("entries").values({ kind: "text", origin: "live", occurred_on: occurredOn }).returningAll().executeTakeFirstOrThrow();
   await db().insertInto("assets").values({ entry_id: entry.id, kind: "text", body }).execute();
