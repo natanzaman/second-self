@@ -21,6 +21,14 @@ Measured on a made-up 3,000-entry database: summary lookup 50 to 0.5 ms, inbox 1
 Reviewed (by code-reviewer, claude-opus-5-6 high, L, risky): 5 findings (0 serious, 1 bug, 4 minor); 4 fixed, 1 open (no test for a listener that cannot start at boot). Fix re-check: 1 new finding (embedding cost), fixed, and tests added for the index and the service worker.
 Not verified: prompt caching against the live Claude API (OI-20); a real cron tick under NOTIFY; the service worker fix in a browser.
 
+## 2026-12-24: Opus review of the whole server, and its fixes
+- Uploads: files with names outside Latin-1 open again; a file is synced to disk before it is confirmed; a slow duplicate cannot replace an attached original; one upload cannot go to two entries. Shutdown is bounded (`src/shutdown.ts`).
+- Pipeline: a job no longer outruns its own commit; entries that could not be queued are marked failed; `pipeline.sweep` (every 15 minutes) marks entries stuck over 1 hour with no live job, and runs left running over 4 hours, as failed. Refused, cut-off and fallback model calls count in the budget (`usage.unpriced_calls` counts those with no known price). ffmpeg stops after 30 minutes, ffprobe after 1. A whole-file AssemblyAI transcript is part -1 (0 before).
+- Journal logic: an undo is remembered (`undone_matches`, migration 013); correcting an entry moves or removes its automatic ticks and closes; concurrent edits, merges and additions no longer overwrite each other; withdrawn identity questions come back; clock-change times are right west of UTC.
+- Backups: a missing original makes the run partial, not succeeded.
+- Sign-in: after 10 wrong app codes sent with the right password in 15 minutes, app codes stop until the count falls; recovery codes still work.
+- Reviewed by four Opus reviewers, re-checked by two. Not verified: a real power loss, a real bucket, Render's proxy chain.
+
 ## 2026-12-24 Motion layer
 What: `apps/app/src/ui/Motion.tsx` with its numbers in `motionValues.ts` (React Native `Animated`, transform and opacity only, still under reduced motion): buttons give with a spring, the phone tab indicator slides, a screen eases in when you arrive at a place, a look change fades in, an opened section eases in, the native stack fades. Second set: `Tap.tsx` (rows, cards, look swatches), `Pop.tsx` (ticks in Tracks and Today), `Key.tsx` (the big key springs, a ring breathes while recording, the dot pops). `apps/app/e2e/motion-tour.cjs` films a tour. How it works: `docs/how-it-works/04-motion.md`.
 Why: Natan asked for smoother animations and interactions on 2026-12-24, in all twelve looks.

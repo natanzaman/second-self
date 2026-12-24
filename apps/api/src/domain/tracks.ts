@@ -25,7 +25,7 @@ import { sql } from "kysely";
 import { db, type Db } from "../db";
 import type { TaskRow, TrackDayRow, TrackGroupRow, TrackRow } from "../db/schema";
 import { invalid, notFound } from "../errors";
-import { createTask, presentTasks } from "./actions";
+import { createTask, inTransaction, presentTasks, rememberUndone } from "./actions";
 import { addDays, isDate, localDate } from "./time";
 
 // Tracks: things you keep track of over time (see packages/shared/src/tracks.ts
@@ -491,7 +491,13 @@ export async function trackDetail(id: number, range: { from: string | null; to: 
  * shape (see markTrackDayRequest in the shared contract).
  */
 export async function markDay(id: number, day: string, body: MarkTrackDayRequest, today: string, conn: Db = db()): Promise<TrackDay | null> {
-  const track = await findTrack(id, conn);
+  return inTransaction(conn, (tx) => markDayIn(tx, id, day, body, today));
+}
+
+async function markDayIn(conn: Db, id: number, day: string, body: MarkTrackDayRequest, today: string): Promise<TrackDay | null> {
+  // The track is locked, as a day not marked yet has no row to lock: two marks of one day take turns.
+  const found = await findTrack(id, conn);
+  const track = await conn.selectFrom("tracks").selectAll().where("id", "=", found.id).forNoKeyUpdate().executeTakeFirstOrThrow();
   if (!isDate(day)) throw invalid("Write the day like 2026-11-30.");
   if (day > today) throw invalid("That day has not come yet.");
   if (day < track.started_on) throw invalid("That day is before the track started.");
@@ -525,6 +531,7 @@ export async function markDay(id: number, day: string, body: MarkTrackDayRequest
   if (kind === "goal") state = null;
   const note = body.note !== undefined ? body.note?.trim() || null : (existing?.note ?? null);
 
+  if (state === null && amount === null && existing?.source === "entry") await rememberUndone("track", track.id, existing.moment_id, day, conn);
   if (state === null && amount === null && note === null) {
     await conn.deleteFrom("track_days").where("track_id", "=", track.id).where("day", "=", day).execute();
     return null;

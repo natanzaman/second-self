@@ -145,6 +145,16 @@ describe("remembering a passage", () => {
     expect((await api.post("/api/memories/999999/evidence", { moment_id: later.moment.id })).status).toBe(404);
   });
 
+  test("correcting an entry's date moves the first and last days of the memories resting on it", async () => {
+    const first = await passage("Mornings are when I write best.", "2026-11-12");
+    const later = await passage("Wrote well again this morning.", "2026-11-20");
+    const made = (await api.post("/api/memories", { moment_id: first.moment.id, statement: "Mornings are best", kind: "pattern" })).json.memory;
+    await api.post(`/api/memories/${made.id}/evidence`, { moment_id: later.moment.id, stance: "supports" });
+
+    expect((await api.patch(`/api/entries/${later.entry.id}`, { occurred_on: "2026-11-02" })).status).toBe(200);
+    expect((await api.get(`/api/memories/${made.id}`)).json.memory).toMatchObject({ first_seen_on: "2026-11-02", last_seen_on: "2026-11-12" });
+  });
+
   test("a passage that says the opposite stays visible beside the rest, and does not count as support", async () => {
     const yes = await passage("I'm a morning person, always have been.", "2026-09-01");
     const no = await passage("Slept till ten again. Maybe I'm not a morning person.", "2026-11-01");

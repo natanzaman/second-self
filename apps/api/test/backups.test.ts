@@ -186,10 +186,8 @@ describe("a backup run", () => {
     turnOn();
     const first = await storedFile(FILE_TEXT);
     const second = await storedFile("second file");
-    // A file row whose bytes never landed is left for a later night.
-    const entry = await textEntry("x");
-    const asset = await addAsset(entry, { kind: "audio" });
-    await db().insertInto("files").values({ asset_id: asset.id, key: "neverlanded01", filename: "a.m4a", content_type: "audio/mp4", byte_size: 10 }).execute();
+    // An upload no entry has yet, whose bytes never landed, is left for a later night.
+    await db().insertInto("files").values({ key: "neverlanded01", filename: "a.m4a", content_type: "audio/mp4", byte_size: 10 }).execute();
 
     const result = await runBackup();
     expect(result).toMatchObject({ status: "succeeded", files_added: 2 });
@@ -407,6 +405,24 @@ describe("a backup run", () => {
     standIn.log = [];
     expect(await runBackup()).toMatchObject({ files_added: 1 });
     expect(standIn.writes("files/")).toEqual([`files/${refused}.age`]);
+  });
+
+  test("an entry's file that is gone from the disk, or cut short, makes the run partial; it is not a bucket refusing", async () => {
+    turnOn();
+    const local = new LocalStorage(config().storage.root);
+    const short = await storedFile("cut short");
+    writeFileSync(local.pathFor(short), "cut");
+    const gone: string[] = [];
+    for (let i = 0; i < 11; i += 1) gone.push(await storedFile(`gone ${i}`));
+    for (const key of gone) rmSync(local.pathFor(key));
+    const good = await storedFile("good");
+    await db().insertInto("files").values({ key: "neverlanded04", filename: "a.m4a", content_type: "audio/mp4", byte_size: 10 }).execute();
+
+    expect(await runBackup()).toMatchObject({ status: "partial", files_added: 1, files_failed: 12, files_skipped: 1 });
+    expect(standIn.writes("files/")).toEqual([`files/${good}.age`]);
+    const run = await db().selectFrom("backup_runs").selectAll().executeTakeFirstOrThrow();
+    expect(run.error).toContain(`${short}: the wrong size on the server's disk`);
+    expect(run.error).toContain(`${gone[0]}: missing from the server's disk`);
   });
 
   test("a bucket that refuses file after file fails the run instead of trying every one", async () => {

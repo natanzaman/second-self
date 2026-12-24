@@ -114,6 +114,12 @@ describe("time zones", () => {
     expect(instantIn("Europe/London", "2026-10-25", "12:00").toISOString()).toBe("2026-10-25T12:00:00.000Z"); // back on GMT
   });
 
+  test("a time the clocks skip in spring moves forward past the gap, never back", () => {
+    expect(instantIn("America/New_York", "2026-03-08", "02:30").toISOString()).toBe("2026-03-08T07:30:00.000Z"); // 03:30 EDT
+    expect(instantIn("Europe/Berlin", "2026-03-29", "02:30").toISOString()).toBe("2026-03-29T01:30:00.000Z"); // 03:30 CEST
+    expect(dayIn("America/Santiago", instantIn("America/Santiago", "2026-09-06", "00:00"))).toBe("2026-09-06");
+  });
+
   test("the calendar day depends on where you are", () => {
     const instant = new Date("2026-11-28T23:30:00Z");
     expect(dayIn("UTC", instant)).toBe("2026-11-28");

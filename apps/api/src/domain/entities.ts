@@ -3,6 +3,7 @@ import { sql, type RawBuilder } from "kysely";
 import { db, json, type Db } from "../db";
 import { ENTITY_FIELDS, type EntityFields, type EntityRow } from "../db/schema";
 import { invalid, notFound } from "../errors";
+import { inTransaction } from "./actions";
 import { recomputeLinks } from "./extraction";
 import { isDate } from "./time";
 
@@ -15,6 +16,12 @@ import { isDate } from "./time";
 // what a sheet says without anything having to remember to update a number.
 
 const MENTION_PAGE = 30;
+
+/**
+ * Held to a transaction's end by whatever decides who is who: resolve, merges,
+ * and the recount when an entry is archived. No model call is made under it.
+ */
+export const RESOLVE_LOCK = 4242001;
 
 interface Stats {
   mentions: number | string | null;
@@ -214,7 +221,13 @@ function cleanAliases(aliases: string[], name: string): string[] {
 
 /** Your own name, kind, aliases and relation. From then on they outrank whatever the machine reads. */
 export async function updateEntity(id: number, changes: UpdateEntityRequest, conn: Db = db()): Promise<Entity> {
-  const row = await findEntityRow(id, conn);
+  return inTransaction(conn, (tx) => updateEntityIn(tx, id, changes));
+}
+
+async function updateEntityIn(conn: Db, id: number, changes: UpdateEntityRequest): Promise<Entity> {
+  // Locked, because every field is written back: an edit or merge made meanwhile is waited for, then kept.
+  const found = await findEntityRow(id, conn);
+  const row = await conn.selectFrom("entities").selectAll().where("id", "=", found.id).forUpdate().executeTakeFirstOrThrow();
   if (row.merged_into_id !== null) throw invalid("This one was merged into another. Edit that one instead.");
 
   const name = changes.name?.trim() ?? row.name;
@@ -254,15 +267,19 @@ export async function recountEntity(id: number, conn: Db = db()): Promise<void> 
  * would join the survivor to itself.
  */
 export async function mergeEntities(fromId: number, intoId: number, conn: Db = db()): Promise<EntityFields> {
-  const from = await findEntityRow(fromId, conn);
-  const into = await conn.selectFrom("entities").select(ENTITY_FIELDS).where("id", "=", intoId).executeTakeFirst();
-  if (!into) throw invalid("The one to merge into does not exist.");
-  if (from.id === into.id) throw invalid("An entity cannot be merged into itself.");
-  if (into.merged_into_id !== null) throw invalid("That one has itself been merged. Merge into the one it became.");
-  if (from.merged_into_id === into.id) return into; // already done
-  if (from.merged_into_id !== null) throw invalid("This one has already been merged into another.");
+  return inTransaction(conn, async (tx) => {
+    // One merge at a time, and not while resolve is deciding who a mention is. Checked
+    // only once both rows are held, so of two opposite merges the second sees the first.
+    await sql`SELECT pg_advisory_xact_lock(${RESOLVE_LOCK})`.execute(tx);
+    if (Number.isInteger(fromId)) await tx.selectFrom("entities").select("id").where("id", "in", [fromId, intoId]).orderBy("id").forUpdate().execute();
+    const from = await findEntityRow(fromId, tx);
+    const into = await tx.selectFrom("entities").select(ENTITY_FIELDS).where("id", "=", intoId).executeTakeFirst();
+    if (!into) throw invalid("The one to merge into does not exist.");
+    if (from.id === into.id) throw invalid("An entity cannot be merged into itself.");
+    if (into.merged_into_id !== null) throw invalid("That one has itself been merged. Merge into the one it became.");
+    if (from.merged_into_id === into.id) return into; // already done
+    if (from.merged_into_id !== null) throw invalid("This one has already been merged into another.");
 
-  const work = async (tx: Db) => {
     await tx.updateTable("mentions").set({ entity_id: into.id }).where("entity_id", "=", from.id).execute();
 
     await tx
@@ -319,11 +336,8 @@ export async function mergeEntities(fromId: number, intoId: number, conn: Db = d
 
     await recountEntity(into.id, tx);
     await recountEntity(from.id, tx);
-  };
-
-  if (conn.isTransaction) await work(conn);
-  else await db().transaction().execute(work);
-  return findEntityRow(into.id, conn);
+    return findEntityRow(into.id, tx);
+  });
 }
 
 /** A link is stored once per pair, lower end first (by type, then id). */

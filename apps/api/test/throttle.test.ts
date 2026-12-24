@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, test } from "vitest";
 import { Throttle, addressKey } from "../src/auth/throttle";
-import { currentOtp } from "../src/auth/users";
+import { currentOtp, generateRecoveryCodes } from "../src/auth/users";
 import { loadConfig, resetConfig } from "../src/config";
 import { db } from "../src/db";
 import { buildApp } from "../src/http/app";
@@ -163,6 +163,28 @@ describe("guessing from everywhere", () => {
     expect(new Set(replies.map((reply) => JSON.stringify(reply))).size).toBe(1);
     expect(replies[0]![0]).toBe(429);
     expect(replies[0]![1].error).toBe("guarded");
+  });
+
+  test("someone with the password cannot go on trying app codes, and a recovery code still signs the owner in", async () => {
+    const owner = await createOwner();
+    const [recovery] = await generateRecoveryCodes(owner.user);
+    const server = await app();
+    // Wrong passwords never use up the limit, whatever code comes with them.
+    for (let guess = 0; guess < 12; guess += 1) {
+      await signIn(server, { email: owner.user.email, ...WRONG, otp: "000000" }, { remote: `198.51.100.${guess}` });
+    }
+    expect((await signIn(server, { email: owner.user.email, password: PASSWORD, otp: await freshOtp(owner) }, { remote: "192.0.2.40" })).statusCode).toBe(200);
+
+    const right = await freshOtp(owner);
+    const wrong = right === "123456" ? "654321" : "123456";
+    await Promise.all(
+      Array.from({ length: 10 }, (_, guess) => signIn(server, { email: owner.user.email, password: PASSWORD, otp: wrong }, { remote: `2001:db8:0:${guess}::1` })),
+    );
+
+    const stopped = await signIn(server, { email: owner.user.email, password: PASSWORD, otp: await freshOtp(owner) }, { remote: "192.0.2.41" });
+    expect([stopped.statusCode, stopped.json().error]).toEqual([429, "guarded"]);
+    const recovered = await signIn(server, { email: owner.user.email, password: PASSWORD, recovery_code: recovery }, { remote: "192.0.2.41" });
+    expect(recovered.statusCode).toBe(200);
   });
 
   test("before that, a right password still asks for the code", async () => {

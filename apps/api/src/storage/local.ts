@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { copyFile, mkdir, rm, stat } from "node:fs/promises";
+import { copyFile, link, mkdir, open, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { signToken, verifyToken } from "../crypto";
@@ -90,18 +90,44 @@ export class LocalStorage implements Storage {
     await copyFile(source, target);
   }
 
+  /** Gives a finished partial file its real name, unless something already has it: then false, and nothing changes. */
+  async publish(partial: string, key: string): Promise<boolean> {
+    try {
+      await link(partial, this.pathFor(key));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    }
+  }
+
+  /** Makes a new name survive a power cut: syncs the key's folder and the two above it, which may be new as well. */
+  async syncFolders(key: string): Promise<void> {
+    const folder = path.dirname(this.pathFor(key));
+    for (const dir of [folder, path.dirname(folder), this.root]) {
+      const handle = await open(dir, "r");
+      try {
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    }
+  }
+
   async discardIncomplete(key: string): Promise<void> {
     await rm(this.pathFor(key), { force: true });
   }
 
   async link(key: string, options: LinkOptions): Promise<string> {
+    // Half of a surrogate pair cannot go in a URL.
+    const filename = options.filename.toWellFormed();
     const token = signToken(
       "file",
-      { key, filename: options.filename, type: options.contentType, disposition: options.disposition } satisfies FileToken,
+      { key, filename, type: options.contentType, disposition: options.disposition } satisfies FileToken,
       options.expiresIn ?? LINK_SECONDS,
     );
     // The filename rides along so players that go by extension know what they are getting.
-    return `${options.baseUrl}/api/files/${token}/${encodeURIComponent(options.filename)}`;
+    return `${options.baseUrl}/api/files/${token}/${encodeURIComponent(filename)}`;
   }
 }
 

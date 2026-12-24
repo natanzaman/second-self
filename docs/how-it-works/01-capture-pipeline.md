@@ -28,3 +28,6 @@ Between steps the next job starts at once: sending a job notifies the workers (P
 - A job whose worker died is retried within about two minutes (heartbeat); jobs may run an hour, normalize three.
 - Lost lock connection: the work stops and the job is retried under a fresh lock. On the last attempt the entry is marked failed, never left "processing".
 - Uploads that never became an entry are cleared hourly by `uploads.cleanup`; a fully landed upload is never removed.
+
+## Stuck entries
+`src/pipeline/sweep.ts` runs every 15 minutes. An entry saved or processing for over an hour with no unfinished job is marked failed, so "Try again" shows. It never queues or pays for anything.
