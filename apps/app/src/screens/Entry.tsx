@@ -2,7 +2,6 @@ import type {
   Entry,
   EntryInput,
   EntryResponse,
-  InputKind,
   ItemKind,
   Mention,
   Moment,
@@ -15,11 +14,12 @@ import type {
   TranscriptList,
   Uncertain,
 } from "@second-self/shared";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { Image, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 import { api, ApiError } from "../lib/api";
 import { clockTime, dayAndMonth, duration, fileSize, toISODate, weekday } from "../lib/dates";
+import { additionLine, cameFrom, importPath, inputWords } from "../lib/importedEntry";
 import { openOriginal, useMediaUrl } from "../lib/media";
 import { enqueue, newId, onEntrySaved } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
@@ -40,11 +40,11 @@ import { KIND_FOR_ITEM, RememberForm, type Passage } from "./Remember";
 import { entryStatus } from "./Timeline";
 import { Working } from "./Working";
 
-const INPUT_NAMES: Record<InputKind, string> = { text: "Written", audio: "Recording", image: "Page", video: "Film" };
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 export function EntryScreen() {
   const go = useGo();
+  const router = useRouter();
   const theme = useTheme();
   const { colors } = theme;
   const params = useLocalSearchParams<{ id: string; moment?: string }>();
@@ -150,6 +150,16 @@ export function EntryScreen() {
           </T>
         </DateField>
       </Row>
+      {entry.imported_from && (
+        <T variant="small" soft testID="came-from" style={{ marginTop: 8 }}>
+          {cameFrom(entry.imported_from)}
+        </T>
+      )}
+      {entry.ai === "off" && (
+        <T variant="small" soft testID="not-read" style={{ marginTop: 8 }}>
+          AI has not read what was imported. <LinkText variant="small" label="Open the import" onPress={() => router.push(importPath(entry.imported_from?.import_id) as Href)} />
+        </T>
+      )}
 
       {entry.archived && (
         <Notice style={{ marginTop: 16 }}>
@@ -181,6 +191,7 @@ export function EntryScreen() {
         {entry.inputs.map((input, index) => (
           <InputBlock
             key={input.id}
+            entry={entry}
             input={input}
             first={index === 0}
             target={target}
@@ -227,6 +238,7 @@ export function EntryScreen() {
 }
 
 interface InputBlockProps {
+  entry: Entry;
   input: EntryInput;
   first: boolean;
   target: number | null;
@@ -238,7 +250,7 @@ interface InputBlockProps {
   onRemembered(): void;
 }
 
-function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorrect, onConfirm, onRemembered }: InputBlockProps) {
+function InputBlock({ entry, input, first, target, scroll, registerPlayer, seek, onCorrect, onConfirm, onRemembered }: InputBlockProps) {
   const theme = useTheme();
   const { colors } = theme;
   const [editing, setEditing] = useState(false);
@@ -247,7 +259,7 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
   const transcript = input.transcript ?? null;
   const flagged = transcript?.uncertain ?? [];
   const playable = input.kind === "audio" || input.kind === "video";
-  const waiting = input.kind === "image" ? "Reading the page" : input.kind === "text" ? "Reading" : "Transcribing";
+  const { name, working, note } = inputWords(entry, input);
 
   async function save() {
     setSaving(true);
@@ -262,10 +274,10 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
   };
 
   return (
-    <View accessibilityLabel={INPUT_NAMES[input.kind]} testID="entry-input" style={{ paddingVertical: 24, borderTopWidth: first ? 0 : 1, borderColor: colors.line }}>
+    <View accessibilityLabel={name} testID="entry-input" style={{ paddingVertical: 24, borderTopWidth: first ? 0 : 1, borderColor: colors.line }}>
       <Row style={{ marginBottom: 12 }}>
         <T variant="small" weight="bold">
-          {input.role === "addition" ? `Added ${INPUT_NAMES[input.kind].toLowerCase()}` : INPUT_NAMES[input.kind]}
+          {input.role === "addition" ? `Added ${name.toLowerCase()}` : name}
         </T>
         {input.duration_ms ? (
           <T variant="small" soft>
@@ -280,7 +292,7 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
         {input.media_url && <LinkText variant="small" label={`Original file${input.byte_size ? `, ${fileSize(input.byte_size)}` : ""}`} onPress={() => void openOriginal(input.id).catch(() => undefined)} />}
       </Row>
 
-      {input.media_url && <InputMedia input={input} registerPlayer={registerPlayer} />}
+      {input.media_url && <InputMedia input={input} name={name} registerPlayer={registerPlayer} />}
 
       {input.status === "failed" && (
         <T variant="small" weight="semibold" color={colors.alert}>
@@ -336,7 +348,14 @@ function InputBlock({ input, first, target, scroll, registerPlayer, seek, onCorr
           {(transcript.versions ?? 1) > 1 && <Versions inputId={input.id} current={transcript} />}
         </>
       ) : (
-        input.status !== "failed" && <Working text={waiting} />
+        <>
+          {working && <Working text={working} />}
+          {note && (
+            <T variant="small" soft testID="input-note">
+              {note}
+            </T>
+          )}
+        </>
       )}
     </View>
   );
@@ -356,17 +375,17 @@ function textArea(theme: Theme) {
   } as const;
 }
 
-function InputMedia({ input, registerPlayer }: { input: EntryInput; registerPlayer(handle: PlayerHandle | null): void }) {
+function InputMedia({ input, name, registerPlayer }: { input: EntryInput; name: string; registerPlayer(handle: PlayerHandle | null): void }) {
   // Audio plays from the seekable copy when there is one.
   const url = useMediaUrl(input.id, input.kind === "audio" && input.playback_url ? "audio" : undefined);
   if (!url) return null;
   if (input.kind === "audio") return <AudioPlayer url={url} ref={registerPlayer} />;
   if (input.kind === "video") return <VideoPlayer url={url} ref={registerPlayer} />;
-  if (input.kind === "image") return <PageImage url={url} />;
+  if (input.kind === "image") return <PageImage url={url} label={name === "Photo" ? "The photo" : "The photographed page"} />;
   return null;
 }
 
-function PageImage({ url }: { url: string }) {
+function PageImage({ url, label }: { url: string; label: string }) {
   const { colors } = useTheme();
   const [ratio, setRatio] = useState(3 / 4);
 
@@ -386,7 +405,7 @@ function PageImage({ url }: { url: string }) {
     <Image
       testID="page-image"
       source={{ uri: url }}
-      accessibilityLabel="The photographed page"
+      accessibilityLabel={label}
       resizeMode="contain"
       style={{ width: "100%", aspectRatio: ratio, maxHeight: 520, marginBottom: 16, borderRadius: 8, backgroundColor: colors.paperRaised }}
     />
@@ -735,7 +754,7 @@ function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
   return (
     <Section title="Add to this session">
       <T variant="small" soft style={{ marginBottom: 14 }}>
-        Anything you add is read together with the original, as context.
+        {additionLine(entry)}
       </T>
       {mode === "note" ? (
         <View style={{ gap: 16 }}>

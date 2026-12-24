@@ -1,9 +1,10 @@
 import type { Entry } from "@second-self/shared";
-import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { followClock, importDate } from "../lib/captureDate";
 import { clockTime, dayAndMonth, duration, relativeDay, today, toISODate, weekday } from "../lib/dates";
+import { importPath } from "../lib/importedEntry";
 import { enqueue, flush, newId, onEntrySaved, remove, type OutboxItem } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { importSources, kindOf, pickImport, type PickedFile } from "../lib/pick";
@@ -166,6 +167,7 @@ export function Capture() {
           </Notice>
         )}
         {!busy && importSources.map((source) => <LinkText key={source.id} variant="small" label={source.label} onPress={() => void importFrom(source.id)} />)}
+        {!busy && <LinkText variant="small" soft label="Import a Day One or Apple Journal export" onPress={() => router.push(importPath() as Href)} />}
       </View>
 
       {(outbox.length > 0 || saved.length > 0) && (

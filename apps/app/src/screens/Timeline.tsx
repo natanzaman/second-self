@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { clockTime, duration, fromISODate, toISODate } from "../lib/dates";
+import { entryDoing, heldBack, isPhoto } from "../lib/importedEntry";
 import { answerOrder, reloadThrough } from "../lib/timelinePaging";
 import { displayType, size, useTheme } from "../theme";
 import { Button, LinkText, Notice } from "../ui/controls";
@@ -13,10 +14,9 @@ import { Mark, T } from "../ui/Text";
 import { KIND_NAMES } from "./Capture";
 import { Working } from "./Working";
 
-export function entryStatus(entry: Pick<Entry, "status" | "kind" | "uncertain_count">): { text: string; tone: "working" | "failed" | "check" } | null {
+export function entryStatus(entry: Pick<Entry, "status" | "kind" | "uncertain_count" | "ai" | "inputs">): { text: string; tone: "working" | "failed" | "check" } | null {
   if (entry.status === "saved" || entry.status === "processing") {
-    const doing = entry.kind === "photo" ? "Reading the page" : entry.kind === "text" ? "Reading" : "Transcribing";
-    return { text: doing, tone: "working" };
+    return { text: entryDoing(entry), tone: "working" };
   }
   if (entry.status === "failed") return { text: "Needs another try", tone: "failed" };
   if (entry.uncertain_count > 0) return { text: `${entry.uncertain_count} ${entry.uncertain_count === 1 ? "word" : "words"} to check`, tone: "check" };
@@ -186,7 +186,8 @@ export function EntryRow({ entry, onOpen }: { entry: Entry; onOpen(): void }) {
   const { colors } = useTheme();
   const status = entryStatus(entry);
   const length = entry.inputs.find((input) => input.duration_ms)?.duration_ms;
-  const pages = entry.inputs.filter((input) => input.kind === "image").length;
+  const photos = entry.inputs.filter((input) => isPhoto(entry, input)).length;
+  const pages = entry.inputs.filter((input) => input.kind === "image").length - photos;
   const extras = entry.inputs.filter((input) => input.role === "addition").length;
   // A page about last Tuesday, photographed today, has no meaningful time of day.
   const capturedThatDay = !!entry.occurred_at && toISODate(new Date(entry.occurred_at)) === entry.occurred_on;
@@ -195,7 +196,7 @@ export function EntryRow({ entry, onOpen }: { entry: Entry; onOpen(): void }) {
     <Tap accessibilityRole="link" testID="entry-row" onPress={onOpen}>
       <View testID="entry-meta" style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 10 }}>
         <T variant="small" weight="semibold">
-          {KIND_NAMES[entry.kind]}
+          {entry.kind === "photo" && heldBack(entry) ? "Photo" : KIND_NAMES[entry.kind]}
         </T>
         <T variant="small" soft>
           {capturedThatDay ? clockTime(entry.occurred_at) : `Added ${new Date(entry.uploaded_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`}
@@ -205,6 +206,11 @@ export function EntryRow({ entry, onOpen }: { entry: Entry; onOpen(): void }) {
             {duration(length)}
           </T>
         ) : null}
+        {photos > 1 && (
+          <T variant="small" soft>
+            {photos} photos
+          </T>
+        )}
         {pages > 1 && (
           <T variant="small" soft>
             {pages} pages
@@ -239,7 +245,7 @@ export function EntryRow({ entry, onOpen }: { entry: Entry; onOpen(): void }) {
       ) : (
         status?.tone !== "working" && (
           <T variant="readingSmall" soft testID="entry-preview" style={{ marginTop: 5 }}>
-            No words yet.
+            {heldBack(entry) ? "No words." : "No words yet."}
           </T>
         )
       )}

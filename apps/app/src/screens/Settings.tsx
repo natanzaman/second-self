@@ -1,10 +1,11 @@
 import type { Status } from "@second-self/shared";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Alert, Platform, Switch, View } from "react-native";
 import { api, signOut } from "../lib/api";
 import { backupLine } from "../lib/backup";
 import { duration } from "../lib/dates";
+import { importPath } from "../lib/importedEntry";
 import { cancelLocalReminders, syncLocalReminders } from "../lib/localReminders";
 import { clearThisDevice, disablePush, enablePush, exportEverything, pushAvailable, pushEnabled, pushLabel } from "../lib/thisDevice";
 import { flush, remove } from "../lib/outbox";
@@ -170,6 +171,10 @@ export function Settings() {
         <Button label={exporting ? "Exporting" : "Export everything"} disabled={exporting} onPress={() => void runExport()} style={{ marginTop: 20 }} />
         <T variant="small" soft style={{ marginTop: 10 }}>
           One zip with every original file, every version of every transcript, and the records built from them.
+        </T>
+        <Button quiet label="Import an old journal" onPress={() => router.push(importPath() as Href)} style={{ marginTop: 20 }} />
+        <T variant="small" soft style={{ marginTop: 10 }}>
+          Bring in an export from Day One or Apple Journal. It's free, and no AI reads it unless you ask.
         </T>
       </Section>
 
