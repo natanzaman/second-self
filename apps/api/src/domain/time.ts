@@ -53,6 +53,10 @@ export function zonedToUtc(date: string, time: string, zone: string): Date {
     const shown = localParts(new Date(guess), zone);
     guess -= Date.parse(`${shown.date}T${shown.time}:00Z`) - wanted;
   }
+  // A time the clocks skip in spring has no instant. West of UTC the rounds settle
+  // before the gap; move past it, as they already do east of UTC.
+  const settled = localParts(new Date(guess), zone);
+  guess += Math.max(0, wanted - Date.parse(`${settled.date}T${settled.time}:00Z`));
   return new Date(guess);
 }
 

@@ -24,6 +24,9 @@ import { isDate } from "./time";
 // Nothing here is deleted. A task is dropped, a schedule item is skipped, a
 // reminder is cancelled, and each keeps the suggestion it came from.
 
+/** Runs `work` in the caller's transaction, or in one of its own. */
+export const inTransaction = <T>(conn: Db, work: (tx: Db) => Promise<T>): Promise<T> => (conn.isTransaction ? work(conn) : conn.transaction().execute(work));
+
 const conflict = (message: string) => new HttpError(409, "conflict", message);
 
 // --- shared context: the words that triggered a thing, and where it was said done ---
@@ -66,8 +69,9 @@ export async function presentTasks(rows: TaskRow[], conn: Db = db()): Promise<Ta
 
 export const presentTask = async (row: TaskRow, conn: Db = db()): Promise<Task> => (await presentTasks([row], conn))[0]!;
 
-export async function findTask(id: number, conn: Db = db()): Promise<TaskRow> {
-  const row = Number.isInteger(id) ? await conn.selectFrom("tasks").selectAll().where("id", "=", id).executeTakeFirst() : undefined;
+export async function findTask(id: number, conn: Db = db(), lock = false): Promise<TaskRow> {
+  const query = conn.selectFrom("tasks").selectAll().where("id", "=", id);
+  const row = Number.isInteger(id) ? await (lock ? query.forUpdate() : query).executeTakeFirst() : undefined;
   if (!row) throw notFound();
   return row;
 }
@@ -119,7 +123,12 @@ export async function createTask(
  * is how a wrong evening match is undone.
  */
 export async function updateTask(id: number, changes: UpdateTaskRequest, conn: Db = db()): Promise<TaskRow> {
-  const row = await findTask(id, conn);
+  return inTransaction(conn, (tx) => updateTaskIn(tx, id, changes));
+}
+
+async function updateTaskIn(conn: Db, id: number, changes: UpdateTaskRequest): Promise<TaskRow> {
+  // Locked, because every field is written back: an edit made meanwhile is waited for, then kept.
+  const row = await findTask(id, conn, true);
   const title = changes.title === undefined ? row.title : changes.title.trim();
   if (!title) throw invalid("Give the task a title.");
   checkDate(changes.due_on, "The due date");
@@ -184,8 +193,9 @@ export async function presentEvents(rows: EventRow[], conn: Db = db()): Promise<
 
 export const presentEvent = async (row: EventRow, conn: Db = db()): Promise<ScheduleItem> => (await presentEvents([row], conn))[0]!;
 
-export async function findEvent(id: number, conn: Db = db()): Promise<EventRow> {
-  const row = Number.isInteger(id) ? await conn.selectFrom("events").selectAll().where("id", "=", id).executeTakeFirst() : undefined;
+export async function findEvent(id: number, conn: Db = db(), lock = false): Promise<EventRow> {
+  const query = conn.selectFrom("events").selectAll().where("id", "=", id);
+  const row = Number.isInteger(id) ? await (lock ? query.forUpdate() : query).executeTakeFirst() : undefined;
   if (!row) throw notFound();
   return row;
 }
@@ -224,7 +234,12 @@ export async function createEvent(values: CreateEventRequest & { suggestion_id?:
 }
 
 export async function updateEvent(id: number, changes: UpdateEventRequest, conn: Db = db()): Promise<EventRow> {
-  const row = await findEvent(id, conn);
+  return inTransaction(conn, (tx) => updateEventIn(tx, id, changes));
+}
+
+async function updateEventIn(conn: Db, id: number, changes: UpdateEventRequest): Promise<EventRow> {
+  // Locked, because every field is written back: an edit made meanwhile is waited for, then kept.
+  const row = await findEvent(id, conn, true);
   const title = changes.title === undefined ? row.title : changes.title.trim();
   if (!title) throw invalid("Give it a title.");
   const date = changes.date ?? row.date;
@@ -377,23 +392,28 @@ export async function settleReminders(about: { task_id?: number; event_id?: numb
  * Only from open or planned: anything else is left as it is, and false is returned.
  */
 export async function closeFromJournal(type: "task" | "event", id: number, momentId: number, conn: Db = db(), now = new Date()): Promise<boolean> {
-  const changed =
-    type === "task"
-      ? await conn
-          .updateTable("tasks")
-          .set({ status: "done", done_at: now, done_source: "journal", done_moment_id: momentId, updated_at: now })
-          .where("id", "=", id)
-          .where("status", "=", "open")
-          .returning("id")
-          .execute()
-      : await conn
-          .updateTable("events")
-          .set({ status: "done", done_source: "journal", done_moment_id: momentId, updated_at: now })
-          .where("id", "=", id)
-          .where("status", "=", "planned")
-          .returning("id")
-          .execute();
-  return changed.length > 0;
+  return inTransaction(conn, async (tx) => {
+    const changed =
+      type === "task"
+        ? await tx
+            .updateTable("tasks")
+            .set({ status: "done", done_at: now, done_source: "journal", done_moment_id: momentId, updated_at: now })
+            .where("id", "=", id)
+            .where("status", "=", "open")
+            .returning("id")
+            .execute()
+        : await tx
+            .updateTable("events")
+            .set({ status: "done", done_source: "journal", done_moment_id: momentId, updated_at: now })
+            .where("id", "=", id)
+            .where("status", "=", "planned")
+            .returning("id")
+            .execute();
+    if (changed.length === 0) return false;
+    // As when you mark it done yourself: a finished thing stops nudging.
+    await settleReminders(type === "task" ? { task_id: id } : { event_id: id }, "acknowledged", tx);
+    return true;
+  });
 }
 
 /**

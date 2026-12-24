@@ -263,6 +263,22 @@ async function refreshSeen(id: number, tx: Db): Promise<void> {
     .execute();
 }
 
+/** An entry's day changed: the core memories resting on it get their first and last days again. */
+export async function refreshSeenForEntry(entryId: number, tx: Db): Promise<void> {
+  const resting = await tx
+    .selectFrom("evidence as ev")
+    .innerJoin("moments as m", "m.id", "ev.moment_id")
+    .select("ev.core_memory_id as id")
+    .distinct()
+    .where("m.entry_id", "=", entryId)
+    .orderBy("id")
+    .execute();
+  for (const { id } of resting) {
+    await lock(id, tx);
+    await refreshSeen(id, tx);
+  }
+}
+
 const STANCE_WORDS: Record<string, string> = { supports: "supporting it", contradicts: "saying the opposite" };
 
 /**
