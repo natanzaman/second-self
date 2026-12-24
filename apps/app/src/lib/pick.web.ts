@@ -49,3 +49,8 @@ export function photographPages(): Promise<PickedFile[]> {
 export function pickAddition(): Promise<PickedFile[]> {
   return open({ accept: "audio/*,video/*,image/*" });
 }
+
+/** An exported journal: one zip. */
+export async function pickJournalZip(): Promise<PickedFile | null> {
+  return (await open({ accept: ".zip,application/zip,application/x-zip-compressed" }))[0] ?? null;
+}
