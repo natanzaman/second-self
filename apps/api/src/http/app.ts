@@ -9,6 +9,7 @@ import { accountRoutes, accountSecurityRoutes } from "./routes/account";
 import { actionRoutes } from "./routes/actions";
 import { entityRoutes } from "./routes/entities";
 import { entryRoutes } from "./routes/entries";
+import { importReadRoutes } from "./routes/imports-read";
 import { journalRoutes } from "./routes/journal";
 import { letterRoutes } from "./routes/letters";
 import { chapterRoutes } from "./routes/chapters";
@@ -114,6 +115,7 @@ export async function buildApp(options: { logStream?: NodeJS.WritableStream } = 
   accountSecurityRoutes(app);
   uploadRoutes(app);
   entryRoutes(app);
+  importReadRoutes(app);
   journalRoutes(app);
   lookBackRoutes(app);
   letterRoutes(app);

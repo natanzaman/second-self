@@ -19,7 +19,7 @@ export interface PassContext {
 }
 
 /** Asked before each paid call an entry's pass makes, beside the month's budget. Throws BudgetReached to stop it. */
-export type PaidCallGate = (entryId: number) => Promise<void>;
+export type PaidCallGate = (entryId: number, run: Pick<PipelineRunRow, "id" | "trigger">) => Promise<void>;
 
 let extraGate: PaidCallGate | null = null;
 
@@ -79,7 +79,7 @@ export async function recordRun(
     costs: [],
     gate: async () => {
       await checkBudget();
-      await extraGate?.(run.entryId);
+      await extraGate?.(run.entryId, row);
     },
   };
   try {

@@ -5,6 +5,7 @@ import { clearThrottles } from "../../src/auth/throttle";
 import { config } from "../../src/config";
 import { closeDb, getPool } from "../../src/db";
 import { syncRulebooks } from "../../src/domain/rulebooks";
+import { readingHandlers, watchReading } from "../../src/imports/reading";
 import { pipelineHandlers, setQueue } from "../../src/pipeline";
 import { MemoryQueue } from "../../src/pipeline/queue";
 
@@ -50,6 +51,8 @@ beforeEach(async () => {
   queue = new MemoryQueue();
   await queue.work(pipelineHandlers());
   setQueue(queue);
+  await queue.work(readingHandlers());
+  watchReading();
 });
 
 afterEach(() => {

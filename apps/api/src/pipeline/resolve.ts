@@ -91,7 +91,7 @@ export async function resolve(entryId: number, context: PassContext, options: { 
   const input = { extract_run_ids: [...new Set(todo.map((moment) => latest.get(moment.id)!.runId))], mentions: pending };
   return recordRun(context, { pass: "resolve", entryId, input }, async (run, rulebook) => {
     // First, outside any lock: which mentions merely resemble someone known, and what the model makes of them.
-    const asked = await askModel(pending, rulebook);
+    const asked = await askModel(pending, rulebook, options.quiet ?? false);
 
     const outcome = await db()
       .transaction()
@@ -310,13 +310,18 @@ function learned(mention: MentionCandidate, entity: EntityFields, how: string, r
  * For the mentions the rules could not settle, asks the language model whether
  * each is one of the entities it resembles. Nearby entities by embedding are
  * offered as candidates too, when an embedding model is configured.
+ *
+ * Out of budget, your own entry is settled by the rules, and what they cannot
+ * settle is asked of you. A `quiet` entry asks you nothing, so there the pass
+ * stops instead, and is done properly once it may go on.
  */
 async function askModel(
   pending: Pending[],
   rulebook: Rulebook,
+  quiet: boolean,
 ): Promise<{ decisions: Map<number, ModelDecision>; nearby: Map<number, number[]>; record: unknown; accounting: Partial<Outcome> | null }> {
   const decisions = new Map<number, ModelDecision>();
-  const nearby = await nearbyByMeaning(pending, rulebook);
+  const nearby = await nearbyByMeaning(pending, rulebook, quiet);
   const unclear: { index: number; mention: Pending; candidates: EntityFields[] }[] = [];
 
   for (const [index, mention] of pending.entries()) {
@@ -356,6 +361,7 @@ async function askModel(
       accounting: { provider: result.provider, model: result.model, usage: result.usage, cost_usd: result.cost_usd },
     };
   } catch (error) {
+    if (quiet && error instanceof BudgetReached) throw error;
     // Over the month's budget the model is not asked, as when it cannot answer.
     if (!(error instanceof BudgetReached) && (error instanceof TransientError || !(error instanceof AiError))) throw error;
     // The model could not answer. Nothing is guessed: each of these becomes a question for you.
@@ -368,7 +374,7 @@ async function askModel(
  * entity nearest in meaning, when it is near enough. "Learning to sail" and
  * "sailing" share no name, but they are close.
  */
-async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<Map<number, number[]>> {
+async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook, quiet: boolean): Promise<Map<number, number[]>> {
   const found = new Map<number, number[]>();
   const model = ai.configuration().embedding?.model;
   if (!model || !ai.available("embedding")) return found;
@@ -397,6 +403,7 @@ async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<
       if (close.length > 0) found.set(index, close);
     }
   } catch (error) {
+    if (quiet && error instanceof BudgetReached) throw error;
     // Over the month's budget, as without embeddings: the names alone decide.
     if (!(error instanceof BudgetReached) && (error instanceof TransientError || !(error instanceof AiError))) throw error;
     // Without embeddings the names alone decide.

@@ -1,4 +1,5 @@
 import { db } from "../db";
+import { feedAll } from "../imports/reading";
 import { STOPPED, getQueue } from "./index";
 import { expireInSeconds } from "./queue";
 
@@ -6,6 +7,8 @@ import { expireInSeconds } from "./queue";
 // saving an entry and queueing it, or a job the queue gave up on with nobody
 // there to say so. Such an entry is only marked failed, so "Try again" shows:
 // nothing is run again here, so the clean-up can neither loop nor spend.
+// Last, it feeds the imports being read with AI, which may start entries the
+// owner asked for, under his limit: a restart cannot strand them.
 
 export const STUCK_SWEEP_JOB = "pipeline.sweep";
 export const STUCK_SWEEP_CRON = "7,22,37,52 * * * *";
@@ -46,5 +49,6 @@ export async function sweepStuckEntries(now = new Date()): Promise<{ entries: nu
     .where("status", "=", "running")
     .where("started_at", "<", new Date(now.getTime() - STUCK_RUN_MS))
     .executeTakeFirst();
+  await feedAll();
   return { entries, runs: Number(runs.numUpdatedRows) };
 }
