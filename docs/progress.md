@@ -20,3 +20,11 @@ What: (1) the app imports constants from `@second-self/shared/values`, free of z
 Measured on a made-up 3,000-entry database: summary lookup 50 to 0.5 ms, inbox 11.5 to 4.9 ms (32 to 8 queries), people list 42 to 21 ms, entity counts 23 to 2 ms, month spend 5 to 0.5 ms. Idle queries 15.6 to 2.35 a second. Entry details, suggestions, entity sheets, lists and links compared identical, old code against new.
 Reviewed (by code-reviewer, claude-opus-5-6 high, L, risky): 5 findings (0 serious, 1 bug, 4 minor); 4 fixed, 1 open (no test for a listener that cannot start at boot).
 Not verified: prompt caching against the live Claude API (OI-20); a real cron tick under NOTIFY; the service worker fix in a browser.
+
+## 2026-12-24: Opus review of the whole server, and its fixes
+- Uploads: files with names outside Latin-1 open again; a file is synced to disk before it is confirmed; a slow duplicate cannot replace an attached original; one upload cannot go to two entries. Shutdown is bounded (`src/shutdown.ts`).
+- Pipeline: a job no longer outruns its own commit; entries that could not be queued are marked failed; `pipeline.sweep` (every 15 minutes) marks entries stuck over 1 hour with no live job, and runs left running over 4 hours, as failed. Refused, cut-off and fallback model calls count in the budget (`usage.unpriced_calls` counts those with no known price). ffmpeg stops after 30 minutes, ffprobe after 1. A whole-file AssemblyAI transcript is part -1 (0 before).
+- Journal logic: an undo is remembered (`undone_matches`, migration 013); correcting an entry moves or removes its automatic ticks and closes; concurrent edits, merges and additions no longer overwrite each other; withdrawn identity questions come back; clock-change times are right west of UTC.
+- Backups: a missing original makes the run partial, not succeeded.
+- Sign-in: after 10 wrong app codes sent with the right password in 15 minutes, app codes stop until the count falls; recovery codes still work.
+- Reviewed by four Opus reviewers, re-checked by two. Not verified: a real power loss, a real bucket, Render's proxy chain.
