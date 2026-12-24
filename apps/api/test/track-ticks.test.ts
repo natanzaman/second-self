@@ -1,4 +1,5 @@
 import type { EntryChanges, TrackDetail } from "@second-self/shared";
+import { sql } from "kysely";
 import { beforeEach, describe, expect, test } from "vitest";
 import { DONE_MATCH_SCHEMA, DONE_MATCH_SCHEMA_WITH_TRACKS } from "../src/ai/extraction-schemas";
 import { AiError, ai } from "../src/ai";
@@ -6,7 +7,7 @@ import { db } from "../src/db";
 import type { EntryRow, TrackRow } from "../src/db/schema";
 import { acceptSuggestion, dismissSuggestion, reopenSuggestion } from "../src/domain/suggestions";
 import { correctTranscript } from "../src/domain/transcripts";
-import { createTrack, markDayFromEntry, unmarkDayFromEntry } from "../src/domain/tracks";
+import { createTrack, markDay, markDayFromEntry, unmarkDayFromEntry } from "../src/domain/tracks";
 import { addDays, dayIn } from "../src/domain/when";
 import { doneOn } from "../src/pipeline/propose";
 import { RoutedLlm, extracting, item, when, type Found } from "./support/fake-extraction";
@@ -394,6 +395,30 @@ describe("an entry read again", () => {
     // Another entry may still say so.
     await read("Back again: I went to the gym.", {}, {}, { llm });
     expect(await days(gym)).toEqual([TODAY]);
+  });
+
+  test("a tick you cleared or a task you reopened by hand is not done again either", async () => {
+    const http = await signedIn();
+    const gym = await track({});
+    const task = await newTask();
+    const llm = model(gym, task);
+    const { entry } = await read("I went to the gym and sent the landlord the email.", {}, {}, { llm });
+    await markDay(gym.id, TODAY, { state: null }, TODAY);
+    expect((await http.patch(`/api/tasks/${task.id}`, { status: "open" })).status).toBe(200);
+
+    await ai.with({ llm }, () => process(entry, { force: ["extract", "propose"] }));
+    expect(await daysOf(gym)).toEqual([]);
+    expect((await reloadTask(task.id)).status).toBe("open");
+  });
+
+  test("a day two entries said, before that was recorded, is kept when one is put right", async () => {
+    const gym = await track({});
+    const llm = model(gym);
+    const { entry } = await read("I went to the gym.", {}, {}, { llm });
+    const other = await read("Good day. I went to the gym.", {}, {}, { llm });
+    await sql`UPDATE pipeline_runs SET output = output #- '{evening_match,also_said}' WHERE entry_id = ${other.entry.id} AND pass = 'propose'`.execute(db());
+    await moveTo(entry, YESTERDAY, llm);
+    expect([...(await days(gym))].sort()).toEqual([YESTERDAY, TODAY]);
   });
 
   test("a date put right moves the tick: one row, on the new day; that is not an undo of yours", async () => {

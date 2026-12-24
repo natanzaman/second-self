@@ -158,6 +158,7 @@ async function updateTaskIn(conn: Db, id: number, changes: UpdateTaskRequest): P
     .returningAll()
     .executeTakeFirstOrThrow();
 
+  if (changes.status === "open" && row.done_source === "journal") await rememberUndone("task", row.id, row.done_moment_id, null, conn);
   // A reminder about something finished or let go has nothing left to say.
   if (changes.status === "done" || changes.status === "dropped") await settleReminders({ task_id: row.id }, changes.status === "done" ? "acknowledged" : "cancelled", conn);
   return updated;
@@ -256,6 +257,8 @@ async function updateEventIn(conn: Db, id: number, changes: UpdateEventRequest):
         : changes.status === "planned"
           ? { done_source: null, done_moment_id: null }
           : {};
+  // Moved to another day by hand while closed by an entry: it is yours now, and no re-reading reopens it.
+  if (changes.status === undefined && date !== row.date && row.done_source === "journal") Object.assign(done, { done_source: "you", done_moment_id: null });
 
   const updated = await conn
     .updateTable("events")
@@ -273,6 +276,7 @@ async function updateEventIn(conn: Db, id: number, changes: UpdateEventRequest):
     .returningAll()
     .executeTakeFirstOrThrow();
 
+  if (changes.status === "planned" && row.done_source === "journal") await rememberUndone("event", row.id, row.done_moment_id, null, conn);
   if (changes.status === "done" || changes.status === "skipped") await settleReminders({ event_id: row.id }, changes.status === "done" ? "acknowledged" : "cancelled", conn);
   return updated;
 }
@@ -372,12 +376,20 @@ export async function acknowledgeReminder(id: number, conn: Db = db()): Promise<
     .executeTakeFirstOrThrow();
 }
 
+/** Records that you took back what an entry did by itself, so reading that entry again does not do it again. */
+export async function rememberUndone(target: "task" | "event" | "track", targetId: number, momentId: number | null, day: string | null, conn: Db): Promise<void> {
+  if (momentId === null) return;
+  const moment = await conn.selectFrom("moments").select("entry_id").where("id", "=", momentId).executeTakeFirst();
+  if (!moment) return;
+  await conn.insertInto("undone_matches").values({ entry_id: moment.entry_id, target, target_id: targetId, day }).onConflict((conflict) => conflict.doNothing()).execute();
+}
+
 /** Closes the live reminders about a task or schedule item that is finished or let go. */
-export async function settleReminders(about: { task_id?: number; event_id?: number }, status: "acknowledged" | "cancelled", conn: Db = db()): Promise<void> {
+export async function settleReminders(about: { task_id?: number; event_id?: number }, status: "acknowledged" | "cancelled", conn: Db = db(), from: ("scheduled" | "sent")[] = ["scheduled", "sent"]): Promise<void> {
   let query = conn
     .updateTable("reminders")
     .set({ status, next_nudge_at: null, acknowledged_at: status === "acknowledged" ? new Date() : null, updated_at: new Date() })
-    .where("status", "in", ["scheduled", "sent"]);
+    .where("status", "in", from);
   if (about.task_id !== undefined) query = query.where("task_id", "=", about.task_id);
   else if (about.event_id !== undefined) query = query.where("event_id", "=", about.event_id);
   else return;
@@ -410,8 +422,9 @@ export async function closeFromJournal(type: "task" | "event", id: number, momen
             .returning("id")
             .execute();
     if (changed.length === 0) return false;
-    // As when you mark it done yourself: a finished thing stops nudging.
-    await settleReminders(type === "task" ? { task_id: id } : { event_id: id }, "acknowledged", tx);
+    // A finished thing stops nudging. A reminder still to come is left as it is:
+    // this close may be wrong, and undoing it could not bring the reminder back.
+    await settleReminders(type === "task" ? { task_id: id } : { event_id: id }, "acknowledged", tx, ["sent"]);
     return true;
   });
 }

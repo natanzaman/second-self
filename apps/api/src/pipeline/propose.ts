@@ -612,7 +612,8 @@ async function eveningMatch(
   if (daysBetween(entry.occurred_on, clock.today) > maxAge) {
     // Nobody is asked, so only a day it no longer speaks of at all (its date was put right) is taken back.
     const spoken = new Set(done.map((item) => doneOn(item, entry.occurred_on)));
-    const dropped = standing.filter((mark) => mark.kind === "track_day" && !spoken.has(mark.day));
+    // Words that name no single day may still mean this one.
+    const dropped = spoken.has(null) ? [] : standing.filter((mark) => mark.kind === "track_day" && !spoken.has(mark.day));
     return { match: { ...match, dropped, reason: `the entry is more than ${maxAge} days old` }, accounting: null };
   }
 
@@ -925,11 +926,30 @@ async function handOver(entryId: number, takenBack: EntryMark[], today: ISODate,
       ORDER BY r.id
       LIMIT 1
     `.execute(conn);
-    const other = rows[0];
+    const other = rows[0] ?? (await saidBefore(entryId, mark, conn));
     if (!other) continue;
     const track = await conn.selectFrom("tracks").selectAll().where("id", "=", mark.track_id!).executeTakeFirstOrThrow();
     await markDayFromEntry(track, mark.day!, { state: "kept", amount: other.amount === null ? null : Number(other.amount) }, other.moment_id, today, conn);
   }
+}
+
+/** The same, for runs made before `also_said` was recorded: they kept only that the day was marked already, so the day is worked out again. */
+async function saidBefore(entryId: number, mark: EntryMark, conn: Db): Promise<{ moment_id: number; amount: null } | undefined> {
+  const { rows } = await sql<{ moment_id: number; details: ExtractedItemRow["details"]; occurred_on: ISODate }>`
+    SELECT i.moment_id, i.details, e.occurred_on
+    FROM pipeline_runs r
+    CROSS JOIN LATERAL jsonb_array_elements(r.output->'evening_match'->'not_matched') s
+    JOIN extracted_items i ON i.id = (s.value->>'item_id')::bigint AND i.active
+    JOIN moments m ON m.id = i.moment_id AND m.active
+    JOIN entries e ON e.id = r.entry_id AND e.archived_at IS NULL
+    WHERE r.pass = 'propose' AND r.status = 'succeeded' AND r.entry_id <> ${entryId}
+      AND r.output->'evening_match'->'also_said' IS NULL
+      AND s.value->>'target' = ${`track:${mark.track_id}`} AND s.value->>'why_not' = 'that day is already marked' AND s.value->>'certainty' = 'certain'
+      AND NOT EXISTS (SELECT 1 FROM undone_matches u WHERE u.entry_id = r.entry_id AND u.target = 'track' AND u.target_id = ${mark.track_id} AND u.day = ${mark.day}::date)
+    ORDER BY r.id
+  `.execute(conn);
+  const row = rows.find((candidate) => doneOn(candidate, candidate.occurred_on) === mark.day);
+  return row && { moment_id: row.moment_id, amount: null };
 }
 
 /** Marks done what the entry certainly says is done, pointing each at the passage that says so. */

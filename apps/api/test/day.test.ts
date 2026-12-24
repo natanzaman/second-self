@@ -199,17 +199,19 @@ describe("tasks, the schedule and reminders", () => {
     expect((await reloadReminder(unrelated.id)).status).toBe("scheduled");
   });
 
-  test("a task or schedule item an entry closes settles the reminders about it too", async () => {
+  test("a task or schedule item an entry closes stops its nudges, but a reminder still to come survives a wrong close", async () => {
     const at = await passage("Called the bank and went to the dentist.");
     const task = (await api.post("/api/tasks", { title: "Call the bank" })).json.task;
     const event = (await api.post("/api/events", { title: "Dentist", date: "2026-11-27" })).json.event;
     const first = (await api.post("/api/reminders", { title: "Call the bank", remind_at: FUTURE, task_id: task.id })).json.reminder;
     const second = (await api.post("/api/reminders", { title: "Dentist", remind_at: FUTURE, event_id: event.id })).json.reminder;
 
+    await db().updateTable("reminders").set({ status: "sent" }).where("id", "=", first.id).execute();
+
     expect(await closeFromJournal("task", task.id, at.moment.id)).toBe(true);
     expect(await closeFromJournal("event", event.id, at.moment.id)).toBe(true);
     expect((await reloadReminder(first.id)).status).toBe("acknowledged");
-    expect((await reloadReminder(second.id)).status).toBe("acknowledged");
+    expect((await reloadReminder(second.id)).status).toBe("scheduled");
   });
 });
 
