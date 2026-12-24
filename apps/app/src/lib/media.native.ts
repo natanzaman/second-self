@@ -33,3 +33,6 @@ export function useMediaUrl(inputId: number, track?: "audio"): string | null {
 export async function openOriginal(inputId: number): Promise<void> {
   await Linking.openURL(await link(inputId));
 }
+
+/** A fresh private link to this input. It lasts minutes, so fetch one each time it is needed. */
+export const mediaUrl = link;

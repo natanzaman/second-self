@@ -1,5 +1,6 @@
 import type { PushSettings, RegisterDeviceRequest, UnregisterDeviceRequest } from "@second-self/shared";
 import { api } from "./api";
+import { letterDraft } from "./letterDraft.web";
 
 // What only a particular device can do. In the browser: receiving reminders as
 // web push through the service worker, and downloading the export.
@@ -76,9 +77,10 @@ export async function exportEverything(): Promise<void> {
 }
 
 /**
- * On sign-out: the browser drops its push subscription. The journal is not told
+ * On sign-out: the unsent letter goes, and the browser drops its push subscription. The journal is not told
  * first, so that signing out never waits on it; the push service refuses its sends.
  */
 export async function clearThisDevice(): Promise<void> {
+  await letterDraft.remove();
   if (pushAvailable) await (await subscription())?.unsubscribe();
 }

@@ -432,6 +432,8 @@ export interface TracksTable {
   started_on: DateString;
   status: Generated<string>;
   nudge_time: string | null;
+  /** The owner's words for when they will do it, or (avoid) what they do instead. */
+  cue: Generated<string | null>;
   target_per_day: Numeric;
   unit: string | null;
   days_of_week: ColumnType<number[] | null, number[] | null | undefined, number[] | null>;
@@ -462,6 +464,46 @@ export interface TrackDaysTable {
   created_at: Timestamp;
   updated_at: Timestamp;
 }
+
+interface LettersTable {
+  id: Generated<number>;
+  body: string;
+  client_uid: string | null;
+  sealed_on: DateString;
+  open_on: DateString;
+  opened_at: NullableTimestamp;
+  created_at: Timestamp;
+}
+
+interface ChaptersTable {
+  id: Generated<number>;
+  title: string;
+  note: string | null;
+  client_uid: ColumnType<string | null, string | null | undefined, string | null>;
+  starts_on: DateString;
+  ends_on: ColumnType<string | null, string | null | undefined, string | null>;
+  archived_at: NullableTimestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+interface DecisionsTable {
+  id: Generated<number>;
+  title: string;
+  client_uid: ColumnType<string | null, string | null | undefined, string | null>;
+  why: string | null;
+  expected: string | null;
+  confidence: number | null;
+  decided_on: DateString;
+  review_on: ColumnType<string | null, string | null | undefined, string | null>;
+  outcome: string | null;
+  verdict: string | null;
+  reviewed_on: ColumnType<string | null, string | null | undefined, string | null>;
+  archived_at: NullableTimestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
 
 /** What the owner undid of what an entry ticked or closed by itself (migrations/012). */
 export interface UndoneMatchesTable {
@@ -501,6 +543,9 @@ export interface Database {
   track_groups: TrackGroupsTable;
   tracks: TracksTable;
   track_days: TrackDaysTable;
+  letters: LettersTable;
+  chapters: ChaptersTable;
+  decisions: DecisionsTable;
   undone_matches: UndoneMatchesTable;
 }
 
@@ -532,3 +577,6 @@ export type ReminderRow = Selectable<RemindersTable>;
 export type TrackGroupRow = Selectable<TrackGroupsTable>;
 export type TrackRow = Selectable<TracksTable>;
 export type TrackDayRow = Selectable<TrackDaysTable>;
+export type LetterRow = Selectable<LettersTable>;
+export type ChapterRow = Selectable<ChaptersTable>;
+export type DecisionRow = Selectable<DecisionsTable>;

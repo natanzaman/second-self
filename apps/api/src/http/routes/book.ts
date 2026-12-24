@@ -1,0 +1,25 @@
+import type { FastifyInstance } from "fastify";
+import { Readable } from "node:stream";
+import { BOOK_POLICY, bookEntries, bookPage } from "../../domain/book";
+import { isDate } from "../../domain/time";
+import { invalid } from "../../errors";
+
+export function bookRoutes(app: FastifyInstance): void {
+  // No HEAD: answering it would convert every picture only to throw the page away.
+  app.get<{ Querystring: { from?: string; to?: string } }>("/api/book", { exposeHeadRoute: false }, async (request, reply) => {
+    const { from, to } = request.query;
+    if (!isDate(from)) throw invalid("The first day is not a date. Write it like 2026-11-30.");
+    if (!isDate(to)) throw invalid("The last day is not a date. Write it like 2026-11-30.");
+    if (from > to) throw invalid("The first day comes after the last.");
+    const range = { from, to };
+    const entries = await bookEntries(range);
+
+    return reply
+      .header("Content-Type", "text/html; charset=utf-8")
+      .header("Content-Disposition", `inline; filename="journal-${from}-to-${to}.html"`)
+      .header("Content-Security-Policy", BOOK_POLICY)
+      .header("Referrer-Policy", "no-referrer")
+      .header("Cache-Control", "private, no-store")
+      .send(Readable.from(bookPage(range, entries), { objectMode: false }));
+  });
+}
