@@ -617,6 +617,9 @@ describe("the iPhone, against a stand-in for Apple's push service", () => {
   test("a track's nudge carries its id and page under body, where the app reads a tapped push's data", async () => {
     await notify({ track_id: 3, title: "Read 10 pages", url: "/tracks/3" });
     expect(JSON.parse(received[0]!.body)).toEqual({ aps: { alert: "Read 10 pages", sound: "default" }, body: { track_id: 3, url: "/tracks/3" } });
+    // With a cue, the phone shows it under the title.
+    await notify({ track_id: 3, title: "Read 10 pages", body: "after my morning coffee", url: "/tracks/3" });
+    expect(JSON.parse(received[1]!.body)).toEqual({ aps: { alert: { title: "Read 10 pages", body: "after my morning coffee" }, sound: "default" }, body: { track_id: 3, url: "/tracks/3" } });
   });
 
   test("a phone that removed the app is forgotten; other refusals are kept for another try", async () => {

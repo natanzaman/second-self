@@ -22,7 +22,10 @@ import { TRACK_KINDS, trackShapeProblems, type TrackKind } from "./values";
 // Days are days in your own time zone; weeks start on Monday. A track is never
 // deleted: it is archived. Groups are labels you make; deleting one ungroups
 // its tracks. A daily or weekly track with a nudge time is sent a notification
-// (its title only) at that time on a day it is due and not yet kept.
+// (its title, and its cue when it has one) at that time on a day it is due and
+// not yet kept. A cue is your own words for when you will do it ("after my
+// morning coffee"), or, for something you are stopping, what you do instead.
+// Nothing suggests one; a goal has none.
 
 const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM");
 
@@ -162,6 +165,8 @@ export interface Track {
   status: TrackStatus;
   /** "HH:MM" in your time zone. Daily and weekly tracks are nudged then on a due day not yet kept. */
   nudge_time: string | null;
+  /** When you will do it, or (avoid) what you do instead, in your own words. Never on a goal. */
+  cue: string | null;
   /** Daily count (daily, weekly): kept once a day's amount reaches it. */
   target_per_day: number | null;
   /** What the amounts count: "glasses", "pages", "km". */
@@ -186,9 +191,12 @@ const positive = z.number().positive().max(1_000_000);
 const title = z.string().trim().min(1).max(200);
 const notes = z.string().max(5000).nullable();
 const unit = z.string().trim().min(1).max(40).nullable();
+/** Blank clears it, as null does. */
+const cue = z.string().trim().max(200).transform((value) => value || null).nullable();
 const weekday = z.number().int().min(1).max(7);
 
 const shapeFields = {
+  cue: cue.optional(),
   target_per_day: positive.nullable().optional(),
   unit: unit.optional(),
   days_of_week: z.array(weekday).max(7).nullable().optional(),

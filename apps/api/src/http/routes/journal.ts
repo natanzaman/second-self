@@ -24,7 +24,7 @@ import { invalid } from "../../errors";
 export const exportPaging = { size: 200 };
 
 /** The tables exported whole, beyond the entries: each read a page at a time, in id order. */
-const TABLES = ["entities", "mentions", "extracted_items", "links", "suggestions", "tasks", "events", "reminders", "core_memories", "evidence", "level_changes", "track_groups", "tracks", "track_days", "undone_matches"] as const;
+const TABLES = ["entities", "mentions", "extracted_items", "links", "suggestions", "tasks", "events", "reminders", "core_memories", "evidence", "level_changes", "track_groups", "tracks", "track_days", "undone_matches", "letters", "chapters", "decisions"] as const;
 type ExportedTable = (typeof TABLES)[number];
 
 /**
@@ -116,11 +116,12 @@ async function entryDetails(conn: Db, entry: EntryRow, inputs: unknown[]): Promi
 }
 
 export function journalRoutes(app: FastifyInstance): void {
-  app.get<{ Querystring: { q?: string; from?: string; to?: string; kind?: string } }>("/api/search", async (request): Promise<SearchResponse> => {
-    const { q, from, to, kind } = request.query;
+  app.get<{ Querystring: { q?: string; from?: string; to?: string; kind?: string; entity?: string } }>("/api/search", async (request): Promise<SearchResponse> => {
+    const { q, from, to, kind, entity } = request.query;
     if (from && !isDate(from)) throw invalid("The first day is not a date. Write it like 2026-11-30.");
     if (to && !isDate(to)) throw invalid("The last day is not a date. Write it like 2026-11-30.");
-    return search(q, { from: from || null, to: to || null, kind: kind || null });
+    if (entity && !/^\d{1,15}$/.test(entity)) throw invalid("That person or thing is not in your journal.");
+    return search(q, { from: from || null, to: to || null, kind: kind || null, entity: entity ? Number(entity) : null });
   });
 
   // What the settings screen needs: which models answer for each capability,

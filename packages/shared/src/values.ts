@@ -6,7 +6,22 @@
 // Nothing here may import zod, or a file that does (apps/app/test/shared-imports.test.ts).
 // The files with the schemas re-export what is theirs, so the root has it all.
 
-export { BACKUP_OVERDUE_HOURS, ENTRY_KIND_FOR_INPUT } from "./domain";
+export { BACKUP_OVERDUE_HOURS, ENTRY_KIND_FOR_INPUT, ENTRY_KINDS } from "./domain";
+
+// --- calendar days (./dates) --------------------------------------------------------
+
+/** A real calendar day written "YYYY-MM-DD". */
+export function isCalendarDate(value: unknown): value is string {
+  // Year 0000 is not a day Postgres keeps (it has no year zero).
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return false;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  // Date.parse rolls 2026-02-31 over to March 3rd; a real day reads back the same.
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
+// --- search (./api) -----------------------------------------------------------------
+
+export const SEARCH_LIMIT = 40;
 
 // --- core memories (./memories) ---------------------------------------------------
 
@@ -53,6 +68,7 @@ export type TrackOfferKind = (typeof TRACK_OFFER_KINDS)[number];
 
 /** The fields whose meaning depends on the shape. */
 export interface TrackShapeFields {
+  cue?: string | null;
   target_per_day?: number | null;
   unit?: string | null;
   days_of_week?: number[] | null;
@@ -81,6 +97,7 @@ export function trackShapeProblems(kind: TrackKind, fields: TrackShapeFields): {
     notFor("target_value", "target value");
   }
   if (kind === "avoid" || kind === "goal") notFor("target_per_day", "daily count");
+  if (kind === "goal") notFor("cue", "cue");
 
   if (kind === "weekly") {
     const days = has(fields.days_of_week);

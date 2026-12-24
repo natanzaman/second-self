@@ -57,10 +57,10 @@ export async function syncLocalReminders(): Promise<void> {
         if (reminder.status !== "scheduled" || Date.parse(reminder.remind_at) <= Date.now()) continue;
         all.push([PREFIX + reminder.id, { title: reminder.title, body: "A reminder you set in Second Self.", at: reminder.remind_at, data: { reminder_id: reminder.id, remind_at: reminder.remind_at } }]);
       }
-      // The same as the journal's nudge: the track's title and nothing else.
+      // The same as the journal's nudge: the track's title, and its cue when it has one.
       for (const nudge of plannedNudges(tracks, new Date())) {
         const at = nudge.at.toISOString();
-        all.push([nudge.identifier, { title: nudge.title, body: null, at, data: { track_id: nudge.track_id, url: `/tracks/${nudge.track_id}`, at } }]);
+        all.push([nudge.identifier, { title: nudge.title, body: nudge.cue, at, data: { track_id: nudge.track_id, url: `/tracks/${nudge.track_id}`, at } }]);
       }
     }
     all.sort((a, b) => a[1].at.localeCompare(b[1].at));
@@ -70,7 +70,7 @@ export async function syncLocalReminders(): Promise<void> {
       if (!ours(request.identifier)) continue;
       const item = wanted.get(request.identifier);
       const data = request.content.data as Record<string, unknown> | undefined;
-      const unchanged = item && request.content.title === item.title && (data?.remind_at ?? data?.at) === item.at;
+      const unchanged = item && request.content.title === item.title && (request.content.body || null) === item.body && (data?.remind_at ?? data?.at) === item.at;
       if (unchanged) wanted.delete(request.identifier);
       else await Notifications.cancelScheduledNotificationAsync(request.identifier);
     }

@@ -387,3 +387,13 @@ describe("the journal over HTTP", () => {
     expect((await db().selectFrom("entries").selectAll().execute()).length).toBe(0);
   });
 });
+
+test("an id with a character the database cannot keep is refused in a sentence", async () => {
+  const api = await client();
+  await api.signIn(await createOwner());
+  const input = { kind: "text", text: "Hello" };
+  for (const body of [{ inputs: [input], client_uid: "a\u0000b" }, { inputs: [{ ...input, client_uid: "a\u0000b" }] }]) {
+    const response = await api.post("/api/entries", body);
+    expect([response.status, response.json]).toEqual([422, { error: "invalid", message: "The id of this save has to be plain text, at most 200 characters." }]);
+  }
+});

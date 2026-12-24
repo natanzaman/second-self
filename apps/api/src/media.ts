@@ -24,8 +24,8 @@ function run(command: string, args: string[], timeout: number, signal?: AbortSig
   });
 }
 
-async function ffmpeg(args: string[], failure: string, signal?: AbortSignal): Promise<void> {
-  const result = await run("ffmpeg", ["-nostdin", "-v", "error", "-y", ...args], mediaLimits.ffmpegMs, signal);
+async function ffmpeg(args: string[], failure: string, signal?: AbortSignal, timeoutMs = mediaLimits.ffmpegMs): Promise<void> {
+  const result = await run("ffmpeg", ["-nostdin", "-v", "error", "-y", ...args], timeoutMs, signal);
   if (signal?.aborted) throw new TransientError("Preparing the file stopped: the job was stopped");
   if (result.timedOut) throw new MediaError(`${failure}. It took too long to convert`);
   if (!result.ok) {
@@ -87,12 +87,12 @@ export function withAudioTrack<T>(file: string, work: (audio: string) => Promise
   });
 }
 
-/** A JPEG no larger than `maxSide` on its longest edge, for the vision model. */
-export function withModelImage<T>(file: string, work: (jpeg: string) => Promise<T>, signal?: AbortSignal, maxSide = 2200): Promise<T> {
+/** A JPEG no larger than `maxSide` on its longest edge, for the vision model. Past `timeoutMs`, when given, the conversion is stopped and fails. */
+export function withModelImage<T>(file: string, work: (jpeg: string) => Promise<T>, signal?: AbortSignal, maxSide = 2200, timeoutMs?: number): Promise<T> {
   return withTempDir("image", async (dir) => {
     const target = path.join(dir, "page.jpg");
     const scale = `scale='if(gt(iw,ih),min(${maxSide},iw),-2)':'if(gt(iw,ih),-2,min(${maxSide},ih))'`;
-    await ffmpeg(["-i", file, "-frames:v", "1", "-vf", scale, "-q:v", "3", target], "This image could not be read", signal);
+    await ffmpeg(["-i", file, "-frames:v", "1", "-vf", scale, "-q:v", "3", target], "This image could not be read", signal, timeoutMs);
     return work(target);
   });
 }

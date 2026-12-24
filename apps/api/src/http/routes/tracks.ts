@@ -49,6 +49,7 @@ const SENTENCES: Record<string, string> = {
   notes: "Notes are plain text.",
   started_on: "Write the start day like 2026-11-30.",
   nudge_time: "Write times like 09:30.",
+  cue: "Keep the cue to 200 characters of plain text.",
   status: "That status is not one of the choices.",
   target_per_day: "A daily count is a number above zero.",
   unit: "A unit is a short word, like glasses.",
