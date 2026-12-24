@@ -2,10 +2,11 @@ import type { ISODate, SuggestionKind, SuggestionProposal } from "@second-self/s
 import { sql } from "kysely";
 import { AiError, TransientError, ai } from "../ai";
 import { DONE_MATCH_SCHEMA, DONE_MATCH_SCHEMA_WITH_TRACKS } from "../ai/extraction-schemas";
-import { db, json } from "../db";
+import { db, json, type Db } from "../db";
 import type { EntryRow, ExtractedItemRow, PipelineRunRow, Rulebook, TrackRow } from "../db/schema";
-import { closeFromJournal } from "../domain/actions";
-import { entryMarkProblem, markDayFromEntry } from "../domain/tracks";
+import { closeFromJournal, reopenFromJournal } from "../domain/actions";
+import { standingMarks, type EntryMark } from "../domain/suggestions";
+import { entryMarkProblem, markDayFromEntry, unmarkDayFromEntry } from "../domain/tracks";
 import { findEntry } from "../domain/entries";
 import { ownerTimeZone, phraseSimilarity } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
@@ -71,7 +72,22 @@ interface DoneCheck {
   amount: number | null;
 }
 
-type MatchResult = EveningMatch & { certain: { item_id: number; target: DoneTarget; reason: string }[]; ticks: TrackTick[]; checks: DoneCheck[] };
+/** Said for certain on a day another entry, or you, had marked already: kept in case that mark is taken back. */
+interface AlsoSaid {
+  item_id: number;
+  track_id: number;
+  day: ISODate;
+  amount: number | null;
+}
+
+/** A mark an earlier reading of this entry left, still said by this item. */
+interface StillSaid {
+  item_id: number;
+  mark: EntryMark;
+  amount: number | null;
+}
+
+type MatchResult = EveningMatch & { still: StillSaid[]; dropped: EntryMark[]; also_said: AlsoSaid[]; certain: { item_id: number; target: DoneTarget; reason: string }[]; ticks: TrackTick[]; checks: DoneCheck[] };
 
 interface EveningMatch {
   checked: number;
@@ -83,11 +99,15 @@ interface EveningMatch {
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The ids listed under `key` by the succeeded runs of this pass for an entry, under these rules. */
-async function handled(entryId: number, label: string, key: "item_ids" | "done_item_ids"): Promise<Set<number>> {
+/**
+ * The ids listed under `key` by the succeeded runs of this pass for an entry,
+ * under these rules; given a day, only by runs that read the entry as that day's.
+ */
+async function handled(entryId: number, label: string, key: "item_ids" | "done_item_ids", occurredOn?: ISODate): Promise<Set<number>> {
   const runs = await db()
     .selectFrom("pipeline_runs")
     .select("output")
+    .$if(occurredOn !== undefined, (query) => query.where(sql<boolean>`input->>'occurred_on' = ${occurredOn}`))
     .where("entry_id", "=", entryId)
     .where("pass", "=", "propose")
     .where("status", "=", "succeeded")
@@ -115,12 +135,18 @@ export async function propose(entryId: number, context: PassContext, options: { 
   const items = await activeItems(entryId);
 
   const proposedBefore = options.force ? new Set<number>() : await handled(entryId, label, "item_ids");
-  const matchedBefore = options.force ? new Set<number>() : await handled(entryId, label, "done_item_ids");
-  const intentions = items.filter((item) => item.kind === "intention" && !proposedBefore.has(item.id));
-  const done = items.filter((item) => !matchedBefore.has(item.id) && (item.kind === "accomplishment" || (item.kind === "event" && item.details.tense === "past")));
-  if (intentions.length === 0 && done.length === 0) return null;
-
+  // A date put right while the budget was used up is matched on the retry, which forces nothing.
   const entry = await findEntry(entryId);
+  const matchedBefore = options.force ? new Set<number>() : await handled(entryId, label, "done_item_ids", entry.occurred_on);
+  const intentions = items.filter((item) => item.kind === "intention" && !proposedBefore.has(item.id));
+  const allDone = items.filter((item) => item.kind === "accomplishment" || (item.kind === "event" && item.details.tense === "past"));
+  let done = allDone.filter((item) => !matchedBefore.has(item.id));
+  // What an earlier reading of the entry ticked or closed by itself is judged again with what it says now.
+  // With nothing new said to be done, and something said that was judged before, there is nothing to judge.
+  const standing = (done.length > 0 || allDone.length === 0) && (await readInFull(entryId)) ? await marksToJudge(entryId, allDone, matchedBefore) : [];
+  if (standing.length > 0) done = allDone;
+  if (intentions.length === 0 && done.length === 0 && standing.length === 0) return null;
+
   const timeZone = await ownerTimeZone();
   const now = new Date();
   const today = dayIn(timeZone, now);
@@ -134,7 +160,7 @@ export async function propose(entryId: number, context: PassContext, options: { 
 
   return recordRun(context, { pass: "propose", entryId, input }, async (run, rulebook) => {
     // The model is asked first, so a provider outage leaves nothing half-written.
-    const evening = await eveningMatch(entry, done, { timeZone, today }, rulebook);
+    const evening = await eveningMatch(entry, done, standing, { timeZone, today }, rulebook);
     if (evening.paused) context.onBudgetReached?.(evening.paused);
 
     if (options.force) {
@@ -187,10 +213,20 @@ export async function propose(entryId: number, context: PassContext, options: { 
       proposed.push({ suggestion_id: row.id, item_id: plan.item.id, kind: plan.kind, title: plan.title, proposal: plan.proposal });
     }
 
-    const applied = await applyMatches(evening.match, done);
-    const { certain: _certain, ticks, checks, ...matchRecord } = evening.match;
-    const record: Record<string, unknown> = { ...matchRecord, matched: applied };
-    if (tracksMatched(rulebook)) record.track_ticks = await applyTicks(ticks, done, today);
+    const { certain, ticks, checks, still, dropped, also_said, ...matchRecord } = evening.match;
+    const record: Record<string, unknown> = { ...matchRecord };
+    if (also_said.length > 0) record.also_said = also_said;
+    // Together, so a run that stops half way leaves neither two days ticked nor none.
+    await db()
+      .transaction()
+      .execute(async (tx) => {
+        const takenBack = await takeBack(entryId, dropped, tx);
+        const kept = await keepMarks(entryId, still, done, tx);
+        record.matched = [...kept.matched, ...(await applyMatches(certain, done, tx))];
+        if (tracksMatched(rulebook)) record.track_ticks = [...kept.track_ticks, ...(await applyTicks(ticks, done, today, tx))];
+        await handOver(entryId, takenBack, today, tx);
+        if (takenBack.length > 0) record.taken_back = takenBack.map(({ kind, id, track_id, day, title }) => ({ kind, id, track_id, day, title }));
+      });
     if (doneChecksOn(rulebook)) record.done_checks = await askChecks(checks, done, entry, run.id, label);
     const outcome: Outcome = {
       output: {
@@ -445,8 +481,10 @@ async function duplicateOf(plan: Planned, proposedNow: Record<string, unknown>[]
   const threshold = param(rulebook, "duplicate_similarity", 0.7);
   const alike = (title: string) => phraseSimilarity(plan.title, title) >= threshold;
   if (plan.kind === "track") return trackDuplicateOf(plan, proposedNow, rulebook, entryId);
+  // A reminder's day is the owner's: nine in the evening in New York is already tomorrow in UTC.
+  const timeZone = await ownerTimeZone();
   const dayOf = (proposal: SuggestionProposal | Record<string, unknown>): string | null =>
-    (proposal.date as string | null | undefined) ?? (typeof proposal.remind_at === "string" ? proposal.remind_at.slice(0, 10) : null) ?? null;
+    (proposal.date as string | null | undefined) ?? (typeof proposal.remind_at === "string" ? dayIn(timeZone, new Date(proposal.remind_at)) : null) ?? null;
   const dated = plan.kind === "reminder" || plan.kind === "schedule_block";
   const sameDay = (other: Record<string, unknown>) => !dated || dayOf(other) === null || dayOf(other) === dayOf(plan.proposal);
 
@@ -561,15 +599,23 @@ function trackDetail(track: TrackRow): string {
 async function eveningMatch(
   entry: EntryRow,
   done: ExtractedItemRow[],
+  standing: EntryMark[],
   clock: { timeZone: string; today: ISODate },
   rulebook: Rulebook,
 ): Promise<{ match: MatchResult; accounting: Partial<Outcome> | null; paused?: string }> {
-  const match: MatchResult = { checked: done.length, matched: [], not_matched: [], certain: [], ticks: [], checks: [] };
-  if (done.length === 0) return { match, accounting: null };
+  const match: MatchResult = { checked: done.length, matched: [], not_matched: [], certain: [], ticks: [], checks: [], still: [], dropped: [], also_said: [] };
+  // The entry was read in full and says nothing was done: nothing it ticked before is supported.
+  if (done.length === 0) return { match: { ...match, dropped: standing }, accounting: null };
 
   // An old entry, read now, says nothing about today's list.
   const maxAge = param(rulebook, "max_entry_age_days", 14);
-  if (daysBetween(entry.occurred_on, clock.today) > maxAge) return { match: { ...match, reason: `the entry is more than ${maxAge} days old` }, accounting: null };
+  if (daysBetween(entry.occurred_on, clock.today) > maxAge) {
+    // Nobody is asked, so only a day it no longer speaks of at all (its date was put right) is taken back.
+    const spoken = new Set(done.map((item) => doneOn(item, entry.occurred_on)));
+    // Words that name no single day may still mean this one.
+    const dropped = spoken.has(null) ? [] : standing.filter((mark) => mark.kind === "track_day" && !spoken.has(mark.day));
+    return { match: { ...match, dropped, reason: `the entry is more than ${maxAge} days old` }, accounting: null };
+  }
 
   // Tasks this very entry proposed are not candidates: saying you need to do something is not doing it.
   const open = await db()
@@ -582,11 +628,15 @@ async function eveningMatch(
     .limit(param(rulebook, "match_max_tasks", 80))
     .execute();
   // Nor is a task that did not exist yet on the day the entry is about.
-  const tasks = open.filter((task) => dayIn(clock.timeZone, task.created_at) <= entry.occurred_on);
+  const existed = (task: { created_at: Date }) => dayIn(clock.timeZone, task.created_at) <= entry.occurred_on;
+  // What this entry closed itself is asked about again, beside what is still open.
+  const closedIds = (kind: EntryMark["kind"]) => standing.filter((mark) => mark.kind === kind).map((mark) => mark.id);
+  const closedTasks = closedIds("task").length ? await db().selectFrom("tasks").select(["id", "title", "due_on", "created_at"]).where("id", "in", closedIds("task")).execute() : [];
+  const tasks = [...closedTasks, ...open].filter(existed);
   const events = await db()
     .selectFrom("events")
     .select(["id", "title", "date", "start_time", "part_of_day"])
-    .where("status", "=", "planned")
+    .where((eb) => (closedIds("event").length ? eb.or([eb("status", "=", "planned"), eb("id", "in", closedIds("event"))]) : eb("status", "=", "planned")))
     .where("date", ">=", addDays(entry.occurred_on, -param(rulebook, "match_days_back", 1)))
     .where("date", "<=", entry.occurred_on)
     .orderBy("date")
@@ -601,7 +651,10 @@ async function eveningMatch(
     ...events.map((event) => ({ key: `event:${event.id}`, title: event.title, detail: [event.date, event.start_time ?? event.part_of_day ?? ""].filter(Boolean).join(" ") })),
     ...tracks.map((track) => ({ key: `track:${track.id}`, title: track.title, detail: trackDetail(track), track })),
   ];
-  if (targets.length === 0) return { match: { ...match, reason: "nothing open to match against" }, accounting: null };
+  // A task made after the day the entry is about now, or an item no longer near it, cannot be what it says was done.
+  const offered = new Set(targets.map((target) => target.key));
+  const impossible = standing.filter((mark) => mark.kind !== "track_day" && !offered.has(keyOf(mark)));
+  if (targets.length === 0) return { match: { ...match, dropped: impossible, reason: "nothing open to match against" }, accounting: null };
   if (!ai.available("llm", { use: "propose" })) return { match: { ...match, reason: "No language model is configured" }, accounting: null };
 
   const days = new Map(done.map((item) => [item.id, withTracks ? doneOn(item, entry.occurred_on) : null]));
@@ -647,7 +700,8 @@ async function eveningMatch(
   }
   const minShared = param(rulebook, "match_min_similarity", 0.2);
   const asking = doneChecksOn(rulebook);
-  const raw = Array.isArray(result.data.matches) ? (result.data.matches as Record<string, unknown>[]) : [];
+  const answered = Array.isArray(result.data.matches);
+  const raw = answered ? (result.data.matches as Record<string, unknown>[]) : [];
   const byItem = new Map<number, Answer[]>();
   for (const answer of raw) {
     const item = done[Math.trunc(Number(answer.done)) - 1];
@@ -682,6 +736,15 @@ async function eveningMatch(
   }
   const backDays = param(rulebook, "track_match_days_back", 7);
 
+  // What an earlier reading of this entry marked itself, and what you undid of it (never done again).
+  const own = new Map(standing.map((mark) => [mark.kind === "track_day" ? `${keyOf(mark)}@${mark.day}` : keyOf(mark), mark]));
+  const undoneRows = await db().selectFrom("undone_matches").select(["target", "target_id", "day"]).where("entry_id", "=", entry.id).execute();
+  const undone = new Set(undoneRows.map((row) => (row.target === "track" ? `track:${row.target_id}@${row.day}` : `${row.target}:${row.target_id}`)));
+  const stillSaid = (item: ExtractedItemRow, key: string, amount: number | null) => {
+    if (!claimed.has(key)) match.still.push({ item_id: item.id, mark: own.get(key)!, amount });
+    claimed.add(key);
+  };
+
   for (const item of done) {
     const answers = (byItem.get(item.id) ?? []).filter((answer) => answer.certainty === "certain" || answer.certainty === "probable");
     const listed = answers.filter((answer) => !answer.target.track);
@@ -689,17 +752,22 @@ async function eveningMatch(
 
     // Open tasks and planned items, as before propose@4; a probable one is asked about from propose@4.
     const certain = listed.filter((answer) => answer.certainty === "certain");
-    for (const answer of listed.filter((other) => other.certainty !== "certain")) {
+    for (const answer of listed) if (own.has(answer.target.key)) stillSaid(item, answer.target.key, null);
+    for (const answer of listed.filter((other) => other.certainty !== "certain" && !own.has(other.target.key))) {
       match.not_matched.push({ item_id: item.id, target: answer.target.key, certainty: answer.certainty, why_not: "not certain" });
-      ask(item, answer, null);
+      if (!undone.has(answer.target.key)) ask(item, answer, null);
     }
     if (certain.length > 1) {
       // It could be either. An ambiguous match changes nothing.
-      for (const answer of certain) match.not_matched.push({ item_id: item.id, target: answer.target.key, certainty: "certain", why_not: "matched more than one item" });
+      for (const answer of certain) if (!own.has(answer.target.key)) match.not_matched.push({ item_id: item.id, target: answer.target.key, certainty: "certain", why_not: "matched more than one item" });
     } else if (certain.length === 1) {
       const [only] = certain as [Answer];
       // The model's word alone is not enough: the two must share some of their words.
-      if (phraseSimilarity(`${item.text} ${item.quote}`, only.target.title) < minShared) {
+      if (own.has(only.target.key)) {
+        // Done already, by an earlier reading of this entry.
+      } else if (undone.has(only.target.key)) {
+        match.not_matched.push({ item_id: item.id, target: only.target.key, certainty: "certain", why_not: "you undid it" });
+      } else if (phraseSimilarity(`${item.text} ${item.quote}`, only.target.title) < minShared) {
         match.not_matched.push({ item_id: item.id, target: only.target.key, certainty: "certain", why_not: "shares too few words with it" });
       } else if (!claimed.has(only.target.key)) {
         // Said twice in one entry: once.
@@ -724,8 +792,23 @@ async function eveningMatch(
         continue;
       }
       const key = `${answer.target.key}@${day}`;
+      const counted = track.target_per_day !== null;
+      const sure =
+        answer.certainty === "certain" &&
+        certainTracks.length === 1 &&
+        phraseSimilarity(`${item.text} ${item.quote}`, track.title) >= minShared &&
+        (!counted || answer.amount !== null);
+      if (own.has(key)) {
+        stillSaid(item, key, counted ? answer.amount : null);
+        continue;
+      }
+      if (undone.has(key)) {
+        notMatched("you undid it");
+        continue;
+      }
       if (marked.has(key)) {
         notMatched("that day is already marked");
+        if (sure && track.kind !== "avoid") match.also_said.push({ item_id: item.id, track_id: track.id, day, amount: counted ? answer.amount : null });
         continue;
       }
       if (track.kind === "avoid") {
@@ -739,12 +822,6 @@ async function eveningMatch(
         }
         continue;
       }
-      const counted = track.target_per_day !== null;
-      const sure =
-        answer.certainty === "certain" &&
-        certainTracks.length === 1 &&
-        phraseSimilarity(`${item.text} ${item.quote}`, track.title) >= minShared &&
-        (!counted || answer.amount !== null);
       if (!sure) {
         notMatched(answer.certainty !== "certain" ? "not certain" : certainTracks.length > 1 ? "matched more than one track" : counted && answer.amount === null ? "no amount said" : "shares too few words with it");
         ask(item, { ...answer, state: null, amount: counted ? answer.amount : null }, day);
@@ -755,29 +832,144 @@ async function eveningMatch(
       match.ticks.push({ item_id: item.id, track, day, amount: counted ? answer.amount : null, reason: answer.reason });
     }
   }
+  // An answer that is no answer takes nothing back, nor does a track that was not asked about (paused since).
+  if (answered) {
+    const held = new Set(match.still.map((said) => said.mark));
+    match.dropped = [...impossible, ...standing.filter((mark) => offered.has(keyOf(mark)) && !held.has(mark))];
+  }
   // A check is not asked about what this entry ticked for certain.
   match.checks = match.checks.filter((check) => !claimed.has(`${check.target.key}@${check.day ?? ""}`) && !(check.target.track === undefined && claimed.has(check.target.key)));
   return { match, accounting: { provider: result.provider, model: result.model, usage: result.usage, cost_usd: result.cost_usd } };
 }
 
+// --- read again: what an earlier reading of the entry did ------------------------------
+
+const keyOf = (mark: EntryMark): string => (mark.kind === "track_day" ? `track:${mark.track_id}` : `${mark.kind}:${mark.id}`);
+
+/**
+ * Whether every passage of the entry as it stands has been read. After a
+ * failed, paused or skipped reading, nothing said to be done means nothing.
+ */
+async function readInFull(entryId: number): Promise<boolean> {
+  const moments = await db().selectFrom("moments").select("id").where("entry_id", "=", entryId).where("active", "=", true).execute();
+  if (moments.length === 0) return false;
+  const runs = await db().selectFrom("pipeline_runs").select("output").where("entry_id", "=", entryId).where("pass", "=", "extract").where("status", "=", "succeeded").execute();
+  const read = new Set(runs.flatMap((run) => (run.output as { moment_ids?: number[] }).moment_ids ?? []));
+  return moments.every((moment) => read.has(moment.id));
+}
+
+/** The marks this entry left by itself, but for those on a passage whose reading was judged before and stands. */
+async function marksToJudge(entryId: number, allDone: ExtractedItemRow[], matchedBefore: Set<number>): Promise<EntryMark[]> {
+  const settled = new Set(allDone.filter((item) => matchedBefore.has(item.id)).map((item) => item.moment_id));
+  return (await standingMarks(entryId)).filter((mark) => !settled.has(mark.moment_id));
+}
+
+const momentIdsOf = async (entryId: number, conn: Db): Promise<number[]> => (await conn.selectFrom("moments").select("id").where("entry_id", "=", entryId).execute()).map((row) => row.id);
+
+/** Takes back what the entry did by itself and no longer says. Not an undo of yours, so nothing is remembered. */
+async function takeBack(entryId: number, dropped: EntryMark[], conn: Db): Promise<EntryMark[]> {
+  if (dropped.length === 0) return [];
+  const moments = await momentIdsOf(entryId, conn);
+  const gone: EntryMark[] = [];
+  for (const mark of dropped) {
+    // Refused when you changed it while the model was thinking: then it is yours.
+    const undone = mark.kind === "track_day" ? await unmarkDayFromEntry(mark.id, moments, conn) : await reopenFromJournal(mark.kind, mark.id, moments, conn);
+    if (undone) gone.push(mark);
+  }
+  return gone;
+}
+
+/** What the entry did and still says stays as it is, pointing at the passage that says so now, with the amount said now. */
+async function keepMarks(entryId: number, still: StillSaid[], done: ExtractedItemRow[], conn: Db): Promise<{ matched: EveningMatch["matched"]; track_ticks: Record<string, unknown>[] }> {
+  const kept: { matched: EveningMatch["matched"]; track_ticks: Record<string, unknown>[] } = { matched: [], track_ticks: [] };
+  if (still.length === 0) return kept;
+  const moments = await momentIdsOf(entryId, conn);
+  const now = new Date();
+  for (const { item_id, mark, amount: said } of still) {
+    const moment_id = done.find((candidate) => candidate.id === item_id)!.moment_id;
+    if (mark.kind === "track_day") {
+      const amount = mark.amount !== null && said !== null ? said : mark.amount;
+      const row = await conn.updateTable("track_days").set({ moment_id, amount, updated_at: now }).where("id", "=", mark.id).where("source", "=", "entry").where("moment_id", "in", moments).returning("id").executeTakeFirst();
+      if (row) kept.track_ticks.push({ item_id, track_id: mark.track_id, track_day_id: mark.id, day: mark.day, title: mark.title, state: mark.state, amount, reason: "still says so" });
+    } else {
+      const row = await conn
+        .updateTable(mark.kind === "task" ? "tasks" : "events")
+        .set({ done_moment_id: moment_id, updated_at: now })
+        .where("id", "=", mark.id)
+        .where("done_source", "=", "journal")
+        .where("done_moment_id", "in", moments)
+        .returning("id")
+        .executeTakeFirst();
+      if (row) kept.matched.push({ item_id, target: keyOf(mark), title: mark.title, reason: "still says so" });
+    }
+  }
+  return kept;
+}
+
+/**
+ * A day taken back may be one another entry said too, and found marked: that
+ * entry's word marks it then, so putting one entry right never loses the other's.
+ */
+async function handOver(entryId: number, takenBack: EntryMark[], today: ISODate, conn: Db): Promise<void> {
+  for (const mark of takenBack) {
+    if (mark.kind !== "track_day") continue;
+    const { rows } = await sql<{ moment_id: number; amount: string | null }>`
+      SELECT i.moment_id, s.value->>'amount' AS amount
+      FROM pipeline_runs r
+      CROSS JOIN LATERAL jsonb_array_elements(r.output->'evening_match'->'also_said') s
+      JOIN extracted_items i ON i.id = (s.value->>'item_id')::bigint AND i.active
+      JOIN moments m ON m.id = i.moment_id AND m.active
+      JOIN entries e ON e.id = r.entry_id AND e.archived_at IS NULL
+      WHERE r.pass = 'propose' AND r.status = 'succeeded' AND r.entry_id <> ${entryId}
+        AND (s.value->>'track_id')::bigint = ${mark.track_id} AND s.value->>'day' = ${mark.day}
+        AND NOT EXISTS (SELECT 1 FROM undone_matches u WHERE u.entry_id = r.entry_id AND u.target = 'track' AND u.target_id = ${mark.track_id} AND u.day = ${mark.day}::date)
+      ORDER BY r.id
+      LIMIT 1
+    `.execute(conn);
+    const other = rows[0] ?? (await saidBefore(entryId, mark, conn));
+    if (!other) continue;
+    const track = await conn.selectFrom("tracks").selectAll().where("id", "=", mark.track_id!).executeTakeFirstOrThrow();
+    await markDayFromEntry(track, mark.day!, { state: "kept", amount: other.amount === null ? null : Number(other.amount) }, other.moment_id, today, conn);
+  }
+}
+
+/** The same, for runs made before `also_said` was recorded: they kept only that the day was marked already, so the day is worked out again. */
+async function saidBefore(entryId: number, mark: EntryMark, conn: Db): Promise<{ moment_id: number; amount: null } | undefined> {
+  const { rows } = await sql<{ moment_id: number; details: ExtractedItemRow["details"]; occurred_on: ISODate }>`
+    SELECT i.moment_id, i.details, e.occurred_on
+    FROM pipeline_runs r
+    CROSS JOIN LATERAL jsonb_array_elements(r.output->'evening_match'->'not_matched') s
+    JOIN extracted_items i ON i.id = (s.value->>'item_id')::bigint AND i.active
+    JOIN moments m ON m.id = i.moment_id AND m.active
+    JOIN entries e ON e.id = r.entry_id AND e.archived_at IS NULL
+    WHERE r.pass = 'propose' AND r.status = 'succeeded' AND r.entry_id <> ${entryId}
+      AND r.output->'evening_match'->'also_said' IS NULL
+      AND s.value->>'target' = ${`track:${mark.track_id}`} AND s.value->>'why_not' = 'that day is already marked' AND s.value->>'certainty' = 'certain'
+      AND NOT EXISTS (SELECT 1 FROM undone_matches u WHERE u.entry_id = r.entry_id AND u.target = 'track' AND u.target_id = ${mark.track_id} AND u.day = ${mark.day}::date)
+    ORDER BY r.id
+  `.execute(conn);
+  const row = rows.find((candidate) => doneOn(candidate, candidate.occurred_on) === mark.day);
+  return row && { moment_id: row.moment_id, amount: null };
+}
+
 /** Marks done what the entry certainly says is done, pointing each at the passage that says so. */
-async function applyMatches(match: { certain: { item_id: number; target: DoneTarget; reason: string }[] }, done: ExtractedItemRow[]): Promise<EveningMatch["matched"]> {
+async function applyMatches(certain: { item_id: number; target: DoneTarget; reason: string }[], done: ExtractedItemRow[], conn: Db): Promise<EveningMatch["matched"]> {
   const applied: EveningMatch["matched"] = [];
   const now = new Date();
-  for (const { item_id, target, reason } of match.certain) {
+  for (const { item_id, target, reason } of certain) {
     const item = done.find((candidate) => candidate.id === item_id)!;
     const [type, id] = target.key.split(":") as ["task" | "event", string];
-    if (await closeFromJournal(type, Number(id), item.moment_id, db(), now)) applied.push({ item_id, target: target.key, title: target.title, reason });
+    if (await closeFromJournal(type, Number(id), item.moment_id, conn, now)) applied.push({ item_id, target: target.key, title: target.title, reason });
   }
   return applied;
 }
 
 /** Ticks the days the entry certainly says a track was kept (propose@4). Never over a marked day. */
-async function applyTicks(ticks: TrackTick[], done: ExtractedItemRow[], today: ISODate): Promise<Record<string, unknown>[]> {
+async function applyTicks(ticks: TrackTick[], done: ExtractedItemRow[], today: ISODate, conn: Db): Promise<Record<string, unknown>[]> {
   const applied: Record<string, unknown>[] = [];
   for (const tick of ticks) {
     const item = done.find((candidate) => candidate.id === tick.item_id)!;
-    const row = await markDayFromEntry(tick.track, tick.day, { state: "kept", amount: tick.amount }, item.moment_id, today);
+    const row = await markDayFromEntry(tick.track, tick.day, { state: "kept", amount: tick.amount }, item.moment_id, today, conn);
     if (!row) continue;
     applied.push({ item_id: tick.item_id, track_id: tick.track.id, track_day_id: row.id, day: tick.day, title: tick.track.title, state: row.state, amount: tick.amount, reason: tick.reason });
   }

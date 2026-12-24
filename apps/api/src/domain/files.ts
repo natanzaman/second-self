@@ -39,16 +39,18 @@ export function signedId(file: Pick<FileRow, "id">): string {
   return signToken("upload-id", { id: file.id });
 }
 
+export const unrecognisedUpload = () => invalid("That upload is not recognised.");
+
 /**
  * Resolves a signed id to its file, confirming the upload is whole: the object
  * exists in storage and is exactly the size that was announced.
  */
 export async function confirmUpload(signed: string, conn: Db = db()): Promise<FileRow> {
   const payload = verifyToken<{ id: number }>("upload-id", signed);
-  if (!payload) throw invalid("That upload is not recognised.");
+  if (!payload) throw unrecognisedUpload();
 
   const file = await conn.selectFrom("files").selectAll().where("id", "=", payload.id).executeTakeFirst();
-  if (!file || file.asset_id !== null) throw invalid("That upload is not recognised.");
+  if (!file || file.asset_id !== null) throw unrecognisedUpload();
 
   const stored = await storage().stat(file.key);
   if (!stored) throw invalid("That upload did not arrive. Send the file again.");

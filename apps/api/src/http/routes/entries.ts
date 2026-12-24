@@ -6,6 +6,7 @@ import { db } from "../../db";
 import { isDate } from "../../domain/time";
 import { addInput, createEntry, findAsset, findEntry, setArchived, setStatus, timeline } from "../../domain/entries";
 import { findFile } from "../../domain/files";
+import { refreshSeenForEntry } from "../../domain/memories";
 import { entryDetail, entrySummaries, pipelineRun, transcript } from "../../domain/present";
 import { fetchRulebook } from "../../domain/rulebooks";
 import { entryChanges, undoEntryChange } from "../../domain/suggestions";
@@ -13,6 +14,7 @@ import { confirmUncertain, correctTranscript, currentTranscript } from "../../do
 import { HttpError, invalid, missing, notFound } from "../../errors";
 import { enqueueProcessing } from "../../pipeline";
 import { LINK_SECONDS, storage } from "../../storage";
+import { idParam } from "../validate";
 import { baseUrl } from "./uploads";
 
 const PAGE = 30;
@@ -34,30 +36,36 @@ export function entryRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: { limit?: string; cursor?: string; archived?: string; on?: string } }>("/api/entries", async (request): Promise<EntryList> => {
     const { limit, cursor, archived, on } = request.query;
     if (on && !isDate(on)) throw invalid("That is not a date. Write it like 2026-11-30.");
-    const page = await timeline({ archived: !!archived, on, cursor, limit: Math.min(100, Math.max(1, Number.parseInt(limit ?? "", 10) || PAGE)) });
+    const page = await timeline({ archived: !!archived && archived !== "0" && archived !== "false", on, cursor, limit: Math.min(100, Math.max(1, Number.parseInt(limit ?? "", 10) || PAGE)) });
     return { entries: await entrySummaries(page.entries), next_cursor: page.nextCursor };
   });
 
-  app.get<WithId>("/api/entries/:id", async (request) => respond(Number(request.params.id)));
+  app.get<WithId>("/api/entries/:id", async (request) => respond(idParam(request.params.id)));
 
   app.post("/api/entries", async (request, reply) => {
     const body = (request.body ?? {}) as { inputs?: unknown };
     const params = parse(createEntryRequest, { ...body, inputs: Array.isArray(body.inputs) ? body.inputs : [] });
     const { entry, created } = await createEntry(params);
-    if (created) await enqueueProcessing(entry.id, { trigger: "upload" });
+    // A repeat of a save whose processing was never queued (the process died in between) queues it now.
+    if (created || (entry.status === "saved" && !entry.pipeline_chain)) await enqueueProcessing(entry.id, { trigger: "upload" });
     return reply.code(created ? 201 : 200).send(await respond(entry.id));
   });
 
   // The entry date is separate from the upload date and can be put right.
   app.patch<WithId>("/api/entries/:id", async (request) => {
-    const entry = await findEntry(Number(request.params.id));
+    const entry = await findEntry(idParam(request.params.id));
     const body = (request.body ?? {}) as { occurred_on?: unknown };
     if (body.occurred_on === undefined || body.occurred_on === null) throw missing("occurred_on");
     const parsed = updateEntryRequest.safeParse(body);
     if (!parsed.success) throw invalid("That is not a date. Write it like 2026-11-30.");
 
     if (parsed.data.occurred_on === entry.occurred_on) return respond(entry.id);
-    await db().updateTable("entries").set({ occurred_on: parsed.data.occurred_on, updated_at: new Date() }).where("id", "=", entry.id).execute();
+    await db()
+      .transaction()
+      .execute(async (tx) => {
+        await tx.updateTable("entries").set({ occurred_on: parsed.data.occurred_on, updated_at: new Date() }).where("id", "=", entry.id).execute();
+        await refreshSeenForEntry(entry.id, tx);
+      });
     // Dates in the entry ("tomorrow", "on Friday") are counted from the day it is about, so they
     // are read again: extraction and suggestions run afresh. What was still waiting is withdrawn
     // and proposed for the new day; what you accepted or dismissed stands.
@@ -67,19 +75,19 @@ export function entryRoutes(app: FastifyInstance): void {
   });
 
   app.post<WithId>("/api/entries/:id/archive", async (request) => {
-    await setArchived(await findEntry(Number(request.params.id)), true);
-    return respond(Number(request.params.id));
+    await setArchived(await findEntry(idParam(request.params.id)), true);
+    return respond(idParam(request.params.id));
   });
 
   app.post<WithId>("/api/entries/:id/unarchive", async (request) => {
-    await setArchived(await findEntry(Number(request.params.id)), false);
-    return respond(Number(request.params.id));
+    await setArchived(await findEntry(idParam(request.params.id)), false);
+    return respond(idParam(request.params.id));
   });
 
   // Retry what failed, or force passes to run again (optionally with an older
   // or newer rulebook version) to compare results.
   app.post<WithId>("/api/entries/:id/reprocess", async (request, reply) => {
-    const entry = await findEntry(Number(request.params.id));
+    const entry = await findEntry(idParam(request.params.id));
     const body = (request.body ?? {}) as { passes?: unknown; versions?: unknown };
     const force = (Array.isArray(body.passes) ? body.passes : []).filter((pass): pass is PassName => PASSES.includes(pass as PassName));
     const versions: Partial<Record<PassName, number>> = {};
@@ -98,23 +106,23 @@ export function entryRoutes(app: FastifyInstance): void {
 
   // Every pass that has run on this entry, with its full input and output.
   app.get<WithId>("/api/entries/:id/runs", async (request): Promise<RunList> => {
-    const entry = await findEntry(Number(request.params.id));
+    const entry = await findEntry(idParam(request.params.id));
     const runs = await db().selectFrom("pipeline_runs").selectAll().where("entry_id", "=", entry.id).orderBy("created_at", "desc").orderBy("id", "desc").execute();
     return { runs: runs.map(pipelineRun) };
   });
 
   // What processing the entry ticked or closed by itself, and the done checks it left to confirm.
-  app.get<WithId>("/api/entries/:id/changes", async (request): Promise<EntryChanges> => entryChanges(Number(request.params.id)));
+  app.get<WithId>("/api/entries/:id/changes", async (request): Promise<EntryChanges> => entryChanges(idParam(request.params.id)));
 
   // Takes back one of those ticks (409 once it has been changed by hand).
   app.post<WithId>("/api/entries/:id/changes/undo", async (request): Promise<EntryChanges> =>
-    undoEntryChange(Number(request.params.id), parse(undoEntryChangeRequest, request.body)),
+    undoEntryChange(idParam(request.params.id), parse(undoEntryChangeRequest, request.body)),
   );
 
   // Any session can take extra notes afterwards for context.
   app.post<WithId>("/api/entries/:id/inputs", async (request, reply) => {
     const params = parse(inputRequest, request.body);
-    const { entry, added } = await addInput(Number(request.params.id), params);
+    const { entry, added } = await addInput(idParam(request.params.id), params);
     if (added) await enqueueProcessing(entry.id, { trigger: "addition" });
     return reply.code(added ? 201 : 200).send(await respond(entry.id));
   });
@@ -122,7 +130,7 @@ export function entryRoutes(app: FastifyInstance): void {
   // --- the raw inputs of an entry ---------------------------------------------
 
   const mediaLink = async (request: FastifyRequest<WithId & { Querystring: { track?: string; download?: string } }>, base: string): Promise<string> => {
-    const asset = await findAsset(Number(request.params.id));
+    const asset = await findAsset(idParam(request.params.id));
     const track = request.query.track === "audio" ? await findFile(asset.id, "audio_track") : null;
     const file = track ?? (await findFile(asset.id, "original"));
     if (!file) throw notFound();
@@ -150,14 +158,14 @@ export function entryRoutes(app: FastifyInstance): void {
 
   // Every version of the transcript, oldest first: the machine original and each correction.
   app.get<WithId>("/api/inputs/:id/transcripts", async (request): Promise<TranscriptList> => {
-    const asset = await findAsset(Number(request.params.id));
+    const asset = await findAsset(idParam(request.params.id));
     const rows = await db().selectFrom("transcripts").selectAll().where("asset_id", "=", asset.id).orderBy("version").execute();
     return { transcripts: rows.map((row) => transcript(row)) };
   });
 
   // Your correction becomes a new version and the entry is read again from it.
   app.patch<WithId>("/api/inputs/:id/transcript", async (request) => {
-    const asset = await findAsset(Number(request.params.id));
+    const asset = await findAsset(idParam(request.params.id));
     const current = await currentTranscript(asset.id);
     if (!current) throw new HttpError(409, "not_ready", "There is no transcript to correct yet.");
 
@@ -173,7 +181,7 @@ export function entryRoutes(app: FastifyInstance): void {
 
   // The flagged words are right as they stand.
   app.post<WithId>("/api/inputs/:id/transcript/confirm", async (request) => {
-    const asset = await findAsset(Number(request.params.id));
+    const asset = await findAsset(idParam(request.params.id));
     const current = await currentTranscript(asset.id);
     if (current) await confirmUncertain(current);
     return respond(asset.entry_id);

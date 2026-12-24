@@ -28,7 +28,14 @@ import { isIPv4, isIPv6 } from "node:net";
 //    one. Before the guard trips, a botnet gets at most 30 such answers per 15
 //    minutes, from every address together.
 //
-// The same two limits cover the account's own secret checks (changing the
+// 3. Everywhere together, wrong app codes sent with the right password: after 10
+//    in 15 minutes, app codes are not accepted until the count falls. Someone
+//    who has the password could otherwise take a new address per guess and try
+//    six-digit codes without end. Only a caller with the password can set this
+//    off, and a recovery code (far too long to guess) still signs in, so it
+//    does not keep the owner out. Failures get the guarded reply meanwhile.
+//
+// The first two limits cover the account's own secret checks (changing the
 // password, new recovery codes, signing other devices out), which also stop
 // outright after 10 failures in 15 minutes per session and from all sessions
 // together (startAccountCheck).
@@ -188,6 +195,7 @@ function expandIPv6(address: string): number[] {
 
 export const signInThrottle = new Throttle(8, 5 * 60 * 1000);
 export const signInFailures = new Throttle(30, 15 * 60 * 1000);
+export const wrongAppCodes = new Throttle(10, 15 * 60 * 1000);
 export const accountFailures = new Throttle(10, 15 * 60 * 1000);
 export const setupThrottle = new Throttle(10, 5 * 60 * 1000);
 export const setupAccountThrottle = new Throttle(30, 15 * 60 * 1000);
@@ -228,6 +236,30 @@ export function startSecretCheck(): { guarded: boolean; succeeded(): void } {
   return { guarded: hit.full, succeeded: hit.release };
 }
 
+/**
+ * The limit on app codes sent with the right password. `allow` is asked once
+ * the password has proved right: it counts the code as wrong at once, so codes
+ * sent together cannot all slip in, and `succeeded` takes it off again.
+ */
+export function startAppCodeCheck(): { allow(): boolean; succeeded(): void } {
+  let hit: { release(): void } | null = null;
+  return {
+    allow() {
+      if (wrongAppCodes.full(EVERYONE)) return false;
+      hit = wrongAppCodes.reserve(EVERYONE);
+      return true;
+    },
+    succeeded() {
+      hit?.release();
+    },
+  };
+}
+
+/** True while app codes are not accepted at sign-in. */
+export function appCodesStopped(): boolean {
+  return wrongAppCodes.full(EVERYONE);
+}
+
 export function allowSetup(ip: string): boolean {
   return setupThrottle.allow(addressKey(ip)) && setupAccountThrottle.allow(EVERYONE);
 }
@@ -235,6 +267,7 @@ export function allowSetup(ip: string): boolean {
 export function clearThrottles(): void {
   signInThrottle.clear();
   signInFailures.clear();
+  wrongAppCodes.clear();
   accountFailures.clear();
   setupThrottle.clear();
   setupAccountThrottle.clear();

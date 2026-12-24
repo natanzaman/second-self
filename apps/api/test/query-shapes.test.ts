@@ -194,7 +194,7 @@ describe("indexes on pipeline_runs", () => {
 
   test("the newest run that wrote an entity's summary is found by index, and so is there being none", async () => {
     const sheet = (id: number) => ({ id, summary: "Someone.", summary_rule_version: "connect@1" });
-    expect(await summaryBasis(sheet(7), "connect@1")).toBe(4507);
+    expect(await summaryBasis(sheet(7), "connect@1")).toMatchObject({ mention_count: 4507 });
     expect(await summaryBasis(sheet(9999), "connect@1")).toBeNull();
     const { rows } = await sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE indexname = 'index_pipeline_runs_on_connect_output'`.execute(db());
     expect(rows[0]!.indexdef).toContain("? 'summaries'"); // not the other connect runs, whose every link would be indexed
