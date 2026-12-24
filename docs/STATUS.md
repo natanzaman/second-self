@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-04
+Last updated: 2026-12-23
 
 Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
 
@@ -11,7 +11,7 @@ Last recorded checks (Tracks piece 4, on its branch before main): npm test 581 A
 Every open check was closed as PASS or WAIVED on 2026-12-03 (table in `docs/archive/HANDOFF.md`, "Check closure").
 
 ## In progress
-- Nothing.
+- 2026-12-23 whole-app review (Fable 5.2 and Opus 5.6). The app-side fixes (outbox, capture, Entry, Today, Track, the entry-changes sheet, the offline page) are on `claude/project-thread-xbl8h3`, not yet on main. Server findings are with the Opus thread: `docs/reports/review-2026-12-23-fable.md`.
 
 ## Next step
 Natan picks the next piece.

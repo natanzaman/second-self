@@ -58,8 +58,13 @@ interface LinkProps extends Omit<TProps, "children"> {
 /** An underlined text action. Sits inline inside a sentence or on its own. */
 export function LinkText({ label, onPress, variant, style, ...rest }: LinkProps) {
   const { colors } = useTheme();
+  // A 44pt target where the platform allows: iOS takes hitSlop on text (its types leave it out), but not
+  // on text inside a sentence, nor past the edge of a row that fits it exactly. The web ignores it.
+  const tall = variant === "small" ? 13 : 11;
+  const slop = { hitSlop: { top: tall, bottom: tall, left: 4, right: 4 } };
   return (
     <T
+      {...slop}
       accessibilityRole="link"
       variant={variant}
       weight="medium"
@@ -144,6 +149,8 @@ export function Choices<V extends string>({ label, options, value, onChange, sma
             accessibilityState={{ checked: selected }}
             // The browser reads the chosen one from aria-checked; accessibilityState alone does not reach it.
             aria-checked={selected}
+            // 44 high, and half the gap to the next choice on each side.
+            hitSlop={{ top: 3, bottom: 3, left: 2, right: 2 }}
             onPress={() => onChange(option.value)}
             style={{ paddingTop: 7, paddingBottom: 6, paddingHorizontal: small ? 10 : 12, borderBottomWidth: 3, borderColor: selected ? colors.ink : "transparent" }}
           >
@@ -197,6 +204,7 @@ export function Disclosure({ title, children, onOpen, small }: { title: string; 
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
+        hitSlop={small ? { top: 13, bottom: 13 } : { top: 11, bottom: 11 }}
         onPress={() => {
           if (!open) onOpen?.();
           setOpen(!open);

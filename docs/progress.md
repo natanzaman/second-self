@@ -13,3 +13,12 @@ Brief: docs/briefs/tracks-piece4.md.
 What: apps/app/e2e/track-ticks-live.cjs, 8 test sentences (no journal text) against 8 seeded tracks and one task, on the Mac with claude-opus-5-5 and a throwaway database (second_self_trackticks, port 5433; dropped after). Result: Gym ticked today; Run ticked yesterday; Read ticked today with amount 20; the coffee slip became a check on the avoid track (no day written); the landlord email closed the task (done, from the journal); "never got round to it" and "some point last week" changed nothing; the bike sentence became a check, not a tick; the goal track was untouched. Cost $0.271.
 Script bug found and fixed: check 5 read only open tasks, so a closed task looked missing; it now also reads status=done.
 Not verified: the pop-up on the iPhone (OI-19).
+
+## 2026-12-23 Whole-app review by Fable 5.2: app-side fixes
+What: four Fable reviewers read the whole repository (42 findings, docs/reports/review-2026-12-23-fable.md). About 30 app-side fixes in apps/app (outbox and recorder data-loss paths, capture panels, Entry, Today, Track, Timeline, the entry-changes sheet, Inbox, touch targets, the service worker's offline page). Server findings went to the Opus review thread; apps/api is untouched here.
+Why: Natan asked for a Fable review and an Opus review of the whole app on 2026-12-23.
+Checks: app unit tests 102 passing (43 new), typecheck clean for all three packages, build clean.
+Not verified: API tests and every e2e browser check (the cloud container had no pgvector); nothing on a phone; component fixes have no rendering test. No fix re-check ran (time limit of the session).
+Plan (M, by subchat-orchestrator, claude-fable-5-2 effort unknown): review by area in parallel, fix app-side findings in disjoint files, server findings to the Opus thread.
+Built (by implementer, claude-opus-5-6 medium; implementer, claude-opus-5-6 high; subchat-orchestrator, claude-fable-5-2 effort unknown):
+Reviewed (by code-reviewer, claude-fable-5-2 unknown, L, final): 42 findings (5 serious, 20 bug, 17 minor); about 30 fixed, 0 rejected; proof none; re-check none

@@ -15,6 +15,10 @@ export function WritePanel({ date, ways }: PanelProps) {
   const { colors } = useTheme();
   const [text, setText] = useState("");
   const loaded = useRef(false);
+  // The draft write still waiting on its timer, if any.
+  const pendingDraft = useRef<(() => void) | null>(null);
+  // State changes only after a render; the ref stops a second tap at once.
+  const sending = useRef(false);
 
   // What you were writing is still here after the app is closed and reopened.
   useEffect(() => {
@@ -25,16 +29,29 @@ export function WritePanel({ date, ways }: PanelProps) {
   }, []);
   useEffect(() => {
     if (!loaded.current) return;
-    const timer = setTimeout(() => void (text ? setItem(DRAFT, text) : removeItem(DRAFT)), 400);
+    const write = () => {
+      pendingDraft.current = null;
+      void (text ? setItem(DRAFT, text) : removeItem(DRAFT));
+    };
+    pendingDraft.current = write;
+    const timer = setTimeout(write, 400);
     return () => clearTimeout(timer);
   }, [text]);
+  // Leaving within those 400 ms keeps the last words typed.
+  useEffect(() => () => pendingDraft.current?.(), []);
 
   async function save() {
     const body = text.trim();
-    if (!body) return;
-    await enqueue({ id: newId(), kind: "text", origin: "live", occurredOn: date, occurredAt: new Date().toISOString() }, [{ kind: "text", text: body }]);
-    setText("");
-    await removeItem(DRAFT);
+    if (!body || sending.current) return;
+    sending.current = true;
+    try {
+      await enqueue({ id: newId(), kind: "text", origin: "live", occurredOn: date, occurredAt: new Date().toISOString() }, [{ kind: "text", text: body }]);
+      pendingDraft.current = null;
+      setText("");
+      await removeItem(DRAFT);
+    } finally {
+      sending.current = false;
+    }
   }
 
   return (

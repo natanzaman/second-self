@@ -1,4 +1,4 @@
-import type { EntryChanges, EntryTick, SuggestionProposal } from "@second-self/shared";
+import type { EntryChanges, EntryTick, Suggestion, SuggestionProposal } from "@second-self/shared";
 import { dayAndMonth, relativeDay, weekday } from "./dates";
 
 // What an entry ticked or closed by itself, and the done checks it left to
@@ -32,6 +32,11 @@ export function checkQuestion(proposal: SuggestionProposal): string {
   if (proposal.state === "slipped") return `Mark a slip on ${title}${day}?`;
   if (proposal.state === "kept") return `Count ${title} as kept${day}?`;
   return `Mark ${title}${day}${amountText(proposal.amount)}?`;
+}
+
+/** The changes with one done check as it now stands, every other line left as it is. */
+export function replaceCheck(changes: EntryChanges, next: Suggestion): EntryChanges {
+  return { ...changes, checks: changes.checks.map((check) => (check.id === next.id ? next : check)) };
 }
 
 /** Whether the sheet has anything to show: something still ticked, or a check to answer. */

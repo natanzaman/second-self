@@ -54,9 +54,14 @@ export interface OutboxDevice {
   keep(itemId: string, index: number, input: NewInput): Promise<Partial<OutboxInput>>;
   /**
    * Puts one input's bytes into storage and returns the upload's signed id,
-   * or null when nothing was ever captured for it.
+   * or null when nothing was ever captured for it: an item with nothing else
+   * is then removed, so bytes that merely cannot be read now must throw.
+   * Throws OfflineError when the connection failed, and an ApiError with the
+   * status (code "upload") when storage refused the bytes.
    */
   upload(item: OutboxItem, index: number, onProgress: (fraction: number) => void): Promise<string | null>;
+  /** Browser only: true while another tab is still making this recording. */
+  recordingElsewhere?(id: string): Promise<boolean>;
   /** Calls `retry` whenever there is a fresh chance of reaching the server. */
   watch(retry: () => void): () => void;
   newId(): string;

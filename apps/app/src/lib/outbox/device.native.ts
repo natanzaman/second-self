@@ -3,8 +3,9 @@ import * as Crypto from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
-import { absoluteUrl, api, ApiError } from "../api";
+import { absoluteUrl, api, ApiError, OfflineError } from "../api";
 import {
+  captureFile,
   EXTENSIONS,
   FOLDER,
   INDEX,
@@ -13,6 +14,7 @@ import {
   pickIndex,
   RECORDING_FOLDERS,
   recoverOrphans,
+  samePath,
   serializeIndex,
   stillToDelete,
   UNREADABLE,
@@ -193,6 +195,15 @@ function change<T>(action: (current: IndexState) => T): Promise<T> {
   return run;
 }
 
+/** Whether a file's folder lists it. Throws when the folder itself cannot be read. */
+function isListed(file: File): boolean {
+  try {
+    return file.parentDirectory.list().some((entry) => samePath(entry.name) === samePath(file.name));
+  } catch {
+    throw new NotReadable();
+  }
+}
+
 function extensionFor(input: NewInput): string {
   const fromName = input.name?.match(/\.[A-Za-z0-9]{1,5}$/)?.[0];
   return (fromName ?? EXTENSIONS[(input.mime ?? "").split(";")[0]] ?? "").toLowerCase();
@@ -248,7 +259,11 @@ export const device: OutboxDevice = {
   async upload(item, index, onProgress) {
     const input = item.inputs[index];
     const file = inputFile(input);
-    if (!file || !file.exists || file.size === 0) return null;
+    if (!file) return null;
+    const exists = file.exists;
+    const found = captureFile({ listed: exists || isListed(file), exists, size: file.size });
+    if (found === "unreadable") throw new NotReadable();
+    if (found === "empty") return null;
 
     const request: UploadRequest = {
       blob: {
@@ -260,14 +275,19 @@ export const device: OutboxDevice = {
     const upload = await api<UploadResponse>("/api/uploads", { method: "POST", body: request });
 
     // The native upload keeps going if the app is put in the background part-way.
-    const result = await file.upload(absoluteUrl(upload.direct_upload.url), {
-      httpMethod: "PUT",
-      headers: upload.direct_upload.headers,
-      sessionType: "background",
-      onProgress: ({ bytesSent, totalBytes }) => totalBytes > 0 && onProgress(bytesSent / totalBytes),
-    });
+    const result = await file
+      .upload(absoluteUrl(upload.direct_upload.url), {
+        httpMethod: "PUT",
+        headers: upload.direct_upload.headers,
+        sessionType: "background",
+        onProgress: ({ bytesSent, totalBytes }) => totalBytes > 0 && onProgress(bytesSent / totalBytes),
+      })
+      .catch(() => {
+        // It fails the same way for a lost connection and for a file it could not open.
+        throw file.exists ? new OfflineError() : new NotReadable();
+      });
     if (result.status === 401) throw new ApiError(401, "signed_out", "Sign in to continue.");
-    if (result.status < 200 || result.status >= 300) throw new Error("The upload did not finish.");
+    if (result.status < 200 || result.status >= 300) throw new ApiError(result.status, "upload", "The upload did not finish.");
     return upload.signed_id;
   },
 

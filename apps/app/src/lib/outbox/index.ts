@@ -1,5 +1,5 @@
 import type { CreateEntryRequest, Entry, EntryResponse, InputRequest } from "@second-self/shared";
-import { api, ApiError, canSend, loadSession } from "../api";
+import { api, ApiError, canSend, loadSession, OfflineError } from "../api";
 import { device } from "./device";
 import type { NewInput, OutboxInput, OutboxItem } from "./types";
 
@@ -40,17 +40,30 @@ export async function put(item: OutboxItem): Promise<void> {
   changed();
 }
 
+// A patch reads an item and writes it back, so patches and removals take turns:
+// otherwise a late progress report could put back an item just thrown away.
+let turn: Promise<unknown> = Promise.resolve();
+
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const run = turn.then(work);
+  turn = run.catch(() => undefined);
+  return run;
+}
+
 async function patch(id: string, changes: Partial<OutboxItem>): Promise<OutboxItem | undefined> {
-  const current = await device.get(id);
-  if (!current) return undefined;
-  const next = { ...current, ...changes };
-  await device.put(next);
-  changed();
+  const next = await inTurn(async () => {
+    const current = await device.get(id);
+    if (!current) return undefined;
+    const updated = { ...current, ...changes };
+    await device.put(updated);
+    return updated;
+  });
+  if (next) changed();
   return next;
 }
 
 export async function remove(id: string): Promise<void> {
-  await device.remove(id);
+  await inTurn(() => device.remove(id));
   changed();
 }
 
@@ -68,9 +81,16 @@ export async function enqueue(item: Omit<OutboxItem, "state" | "createdAt" | "in
   return record;
 }
 
-/** A recording has finished: mark it complete and send it. */
+/**
+ * A recording has finished: mark it complete and send it. One that lost part
+ * of itself passes state "failed" and an error, so it is kept and shown first.
+ */
 export async function finishRecording(id: string, changes: Partial<OutboxItem>): Promise<void> {
-  await patch(id, { ...changes, state: "waiting" });
+  try {
+    await patch(id, { state: "waiting", ...changes });
+  } finally {
+    markRecording(id, false);
+  }
   void flush();
 }
 
@@ -103,7 +123,7 @@ export async function flush(options: { includeFailed?: boolean } = {}): Promise<
       // A recording still marked as running when the app starts was interrupted:
       // what was captured before the interruption is intact, so send it.
       if (item.state === "recording") {
-        if (activeRecordings.has(item.id)) continue;
+        if (activeRecordings.has(item.id) || (await device.recordingElsewhere?.(item.id))) continue;
         await patch(item.id, { state: "waiting" });
       }
       if (item.state === "failed" && !options.includeFailed) continue;
@@ -112,7 +132,8 @@ export async function flush(options: { includeFailed?: boolean } = {}): Promise<
       // The session went stale under us: it has been refreshed, so try once more.
       if (result === "stale") result = await send(item.id);
       // If the server cannot be reached there is no point trying the rest now.
-      if (result === "unreachable" || result === "stale") break;
+      // An item that only has trouble of its own must not hold up the others.
+      if (result === "unreachable") break;
     }
   } catch {
     // The device's own storage misbehaved; the next attempt starts clean.
@@ -130,7 +151,7 @@ async function refreshSession(): Promise<boolean> {
   }
 }
 
-async function send(id: string): Promise<"sent" | "refused" | "unreachable" | "stale"> {
+async function send(id: string): Promise<"sent" | "refused" | "unreachable" | "stale" | "later"> {
   let item = await patch(id, { state: "sending", error: undefined, progress: 0 });
   if (!item) return "sent";
 
@@ -149,7 +170,8 @@ async function send(id: string): Promise<"sent" | "refused" | "unreachable" | "s
         if (!uploaded) continue; // nothing was captured for this input
         signedId = uploaded;
         const updated: OutboxInput[] = item.inputs.map((existing, i) => (i === index ? { ...existing, signedId } : existing));
-        item = (await patch(id, { inputs: updated })) ?? item;
+        item = await patch(id, { inputs: updated });
+        if (!item) return "sent"; // thrown away while it was uploading
       }
       inputs.push({
         kind: input.kind,
@@ -163,6 +185,9 @@ async function send(id: string): Promise<"sent" | "refused" | "unreachable" | "s
       await remove(id);
       return "sent";
     }
+
+    // Thrown away since: what the owner discarded is never posted.
+    if (!(await inTurn(() => device.get(id)))) return "sent";
 
     const response = item.entryId
       ? await api<EntryResponse>(`/api/entries/${item.entryId}/inputs`, {
@@ -181,6 +206,10 @@ async function send(id: string): Promise<"sent" | "refused" | "unreachable" | "s
           } satisfies CreateEntryRequest,
         });
 
+    // Something else answered in the journal's place (a Wi-Fi sign-in page, a
+    // proxy): nothing says the entry was saved, so the item stays.
+    if (typeof response.entry?.id !== "number") throw new OfflineError();
+
     const sent = item;
     await remove(id);
     saved.forEach((listener) => listener(response.entry, sent));
@@ -191,15 +220,17 @@ async function send(id: string): Promise<"sent" | "refused" | "unreachable" | "s
       await patch(id, { state: "waiting", error: undefined, progress: undefined });
       return (await refreshSession()) ? "stale" : "unreachable";
     }
-    // Unreachable or signed out: keep waiting and try again later. Anything
-    // else is a real refusal, shown so you can decide what to do with it.
-    const temporary = !(error instanceof ApiError) || error.status === 401 || error.status >= 500;
+    // Unreachable or signed out: keep waiting and try again later. So does a
+    // file storage would not take ("upload"): the next try gets a fresh link.
+    // Anything else is a real refusal, shown so you can decide what to do with it.
+    const temporary = !(error instanceof ApiError) || error.status === 401 || error.status >= 500 || error.code === "upload";
     await patch(id, {
       state: temporary ? "waiting" : "failed",
       error: error instanceof Error ? error.message : "Could not be sent.",
       progress: undefined,
     });
-    return temporary ? "unreachable" : "refused";
+    if (error instanceof OfflineError || (error instanceof ApiError && error.status === 401)) return "unreachable";
+    return temporary ? "later" : "refused";
   }
 }
 

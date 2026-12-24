@@ -1,6 +1,7 @@
+import type { EntryChanges, Suggestion } from "@second-self/shared";
 import { describe, expect, it } from "vitest";
 import { today, toISODate } from "../src/lib/dates";
-import { checkQuestion, dayWords, tickLine, worthShowing } from "../src/lib/entryChanges";
+import { checkQuestion, dayWords, replaceCheck, tickLine, worthShowing } from "../src/lib/entryChanges";
 
 const yesterday = toISODate(new Date(Date.now() - 86_400_000));
 
@@ -29,5 +30,17 @@ describe("what an entry changed, in words", () => {
     expect(worthShowing({ ticks: [], checks: [] })).toBe(false);
     expect(worthShowing({ ticks: [{ ...tick, undone: true }], checks: [] })).toBe(false);
     expect(worthShowing({ ticks: [tick], checks: [] })).toBe(true);
+  });
+
+  it("keeps the first answer when a second done check is answered right after", () => {
+    const check = (id: number, status: Suggestion["status"]) => ({ id, status }) as Suggestion;
+    const updates = [check(1, "accepted"), check(2, "dismissed")].map((next) => (current: EntryChanges) => replaceCheck(current, next));
+    const after = updates.reduce<EntryChanges>((current, update) => update(current), { ticks: [], checks: [check(1, "pending"), check(2, "pending"), check(3, "pending")] });
+    expect(after.checks.map((row) => row.status)).toEqual(["accepted", "dismissed", "pending"]);
+  });
+
+  it("leaves another entry's checks alone when a late answer comes back", () => {
+    const other = { ticks: [], checks: [{ id: 9, status: "pending" } as Suggestion] };
+    expect(replaceCheck(other, { id: 1, status: "accepted" } as Suggestion)).toEqual(other);
   });
 });

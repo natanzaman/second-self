@@ -1,11 +1,13 @@
 import type { Entry } from "@second-self/shared";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
+import { followClock, importDate } from "../lib/captureDate";
 import { clockTime, dayAndMonth, duration, relativeDay, today, toISODate, weekday } from "../lib/dates";
 import { enqueue, flush, newId, onEntrySaved, remove, type OutboxItem } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { importSources, kindOf, pickImport, type PickedFile } from "../lib/pick";
+import { useForeground } from "../lib/useForeground";
 import { useSession } from "../session";
 import { displayType, size, useTheme } from "../theme";
 import { confirm } from "../ui/confirm";
@@ -41,6 +43,8 @@ export function Capture() {
 
   const [way, setWay] = useState<Way>(() => WAYS.find((option) => option.id === params.way)?.id ?? "talk");
   const [date, setDate] = useState(today());
+  // True while the date is one the owner chose. Today is not a choice: it follows the clock.
+  const datePicked = useRef(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState<Entry[]>([]);
@@ -50,6 +54,20 @@ export function Capture() {
 
   useEffect(() => onEntrySaved((entry, item) => void (!item.entryId && setSaved((list) => [entry, ...list].slice(0, 5)))), []);
 
+  // This tab stays open overnight: coming back to it shows the new day. A capture in progress keeps its date.
+  const syncDate = useCallback(() => {
+    if (!busy) setDate((current) => followClock(current, datePicked.current, today()));
+  }, [busy]);
+  useForeground(syncDate);
+  useEffect(() => {
+    if (focused) syncDate();
+  }, [focused, syncDate]);
+
+  function pickDate(next: string) {
+    datePicked.current = next !== today();
+    setDate(next);
+  }
+
   const onBusy = useCallback((next: boolean) => setBusy(next), []);
   const onProblem = useCallback((text: string | null) => setProblem(text), []);
 
@@ -58,7 +76,7 @@ export function Capture() {
     setProblem(null);
     for (const file of files) {
       const modified = new Date(file.lastModified ?? Date.now());
-      const base = { id: newId(), origin: "imported" as const, occurredOn: date === today() ? toISODate(modified) : date, occurredAt: modified.toISOString() };
+      const base = { id: newId(), origin: "imported" as const, occurredOn: importDate(date, datePicked.current, toISODate(modified)), occurredAt: modified.toISOString() };
       const kind = kindOf(file);
 
       if (kind === "text") {
@@ -70,6 +88,14 @@ export function Capture() {
       } else {
         setProblem(`"${file.name}" isn't a recording, video, photo or text file, so it wasn't imported.`);
       }
+    }
+  }
+
+  async function importFrom(source: "files" | "photos") {
+    try {
+      await importFiles(await pickImport(source));
+    } catch {
+      setProblem("Couldn't import everything you chose. Check what was saved below, then try the rest again.");
     }
   }
 
@@ -110,7 +136,7 @@ export function Capture() {
           <LinkText variant="small" label="Settings" onPress={() => router.navigate("/settings")} />
         </View>
       )}
-      <DateField value={date} onChange={setDate} disabled={busy} label="Change the date this entry is about">
+      <DateField value={date} onChange={pickDate} disabled={busy} label="Change the date this entry is about">
         <T variant="lead" weight="medium" soft>
           {relativeDay(date) ? `${relativeDay(date)}, ${weekday(date)}` : weekday(date)}
         </T>
@@ -118,7 +144,7 @@ export function Capture() {
       </DateField>
       {date !== today() && (
         <T variant="small" soft style={{ marginTop: 8 }}>
-          This entry will be filed under this date. <LinkText variant="small" label="Back to today" onPress={() => setDate(today())} />
+          This entry will be filed under this date. <LinkText variant="small" label="Back to today" onPress={() => pickDate(today())} />
         </T>
       )}
 
@@ -139,7 +165,7 @@ export function Capture() {
             <T variant="small">{problem}</T>
           </Notice>
         )}
-        {!busy && importSources.map((source) => <LinkText key={source.id} variant="small" label={source.label} onPress={() => void pickImport(source.id).then(importFiles)} />)}
+        {!busy && importSources.map((source) => <LinkText key={source.id} variant="small" label={source.label} onPress={() => void importFrom(source.id)} />)}
       </View>
 
       {(outbox.length > 0 || saved.length > 0) && (

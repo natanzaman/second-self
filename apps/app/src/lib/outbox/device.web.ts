@@ -1,5 +1,5 @@
 import type { UploadRequest, UploadResponse } from "@second-self/shared";
-import { api, ApiError } from "../api";
+import { api, ApiError, OfflineError } from "../api";
 import type { NewInput, OutboxDevice, OutboxInput, OutboxItem } from "./types";
 
 // The browser's side of the outbox: items and their bytes live in IndexedDB.
@@ -34,6 +34,15 @@ function done<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+/** Settles with the transaction: a request can succeed and its commit still fail (a full disk). */
+function committed(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
 async function store(name: string, mode: IDBTransactionMode): Promise<IDBObjectStore> {
   return (await db()).transaction(name, mode).objectStore(name);
 }
@@ -42,7 +51,9 @@ async function store(name: string, mode: IDBTransactionMode): Promise<IDBObjectS
 export async function appendChunk(itemId: string, input: number, seq: number, blob: Blob): Promise<void> {
   // Stored as bytes: every browser keeps an ArrayBuffer in IndexedDB reliably.
   const bytes = await blob.arrayBuffer();
-  await done((await store(CHUNKS, "readwrite")).put({ itemId, input, seq, bytes }));
+  const chunks = await store(CHUNKS, "readwrite");
+  chunks.put({ itemId, input, seq, bytes });
+  await committed(chunks.transaction);
 }
 
 async function readFile(item: OutboxItem, input: number): Promise<File | null> {
@@ -60,22 +71,40 @@ async function readFile(item: OutboxItem, input: number): Promise<File | null> {
   );
 }
 
+/** The Web Lock a tab holds while it makes a recording (see recorder.web.ts). */
+export const recordingLock = (id: string) => `second-self-recording-${id}`;
+
+const STALL_MS = 60_000;
+
 function putBytes(url: string, headers: Record<string, string>, file: File, onProgress: (fraction: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
     Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
+    // A connection can hang without ever failing: give up once nothing has moved for a while.
+    let stalled: ReturnType<typeof setTimeout>;
+    const moving = () => {
+      clearTimeout(stalled);
+      stalled = setTimeout(() => xhr.abort(), STALL_MS);
+    };
+    const lost = () => {
+      clearTimeout(stalled);
+      reject(new OfflineError());
+    };
     xhr.upload.addEventListener("progress", (event) => {
+      moving();
       if (event.lengthComputable) onProgress(event.loaded / event.total);
     });
     xhr.onload = () => {
+      clearTimeout(stalled);
       if (xhr.status >= 200 && xhr.status < 300) resolve();
       // 403 from the journal's own storage endpoint means the session went stale.
       else if (xhr.status === 403) reject(new ApiError(403, "csrf", "Your session has gone stale."));
-      else reject(new Error("The upload did not finish."));
+      else reject(new ApiError(xhr.status, "upload", "The upload did not finish."));
     };
-    xhr.onerror = () => reject(new Error("The upload did not finish."));
-    xhr.onabort = () => reject(new Error("The upload did not finish."));
+    xhr.onerror = lost;
+    xhr.onabort = lost;
+    moving();
     xhr.send(file);
   });
 }
@@ -90,7 +119,9 @@ export const device: OutboxDevice = {
   },
 
   async put(item) {
-    await done((await store(ITEMS, "readwrite")).put(item));
+    const items = await store(ITEMS, "readwrite");
+    items.put(item);
+    await committed(items.transaction);
   },
 
   async remove(id) {
@@ -99,10 +130,7 @@ export const device: OutboxDevice = {
     tx.objectStore(ITEMS).delete(id);
     const keys = await done(tx.objectStore(CHUNKS).index("item").getAllKeys(id));
     keys.forEach((key) => tx.objectStore(CHUNKS).delete(key));
-    await new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    await committed(tx);
   },
 
   async keep(itemId: string, index: number, input: NewInput): Promise<Partial<OutboxInput>> {
@@ -118,6 +146,16 @@ export const device: OutboxDevice = {
     const upload = await api<UploadResponse>("/api/uploads", { method: "POST", body: request });
     await putBytes(upload.direct_upload.url, upload.direct_upload.headers, file, onProgress);
     return upload.signed_id;
+  },
+
+  async recordingElsewhere(id) {
+    if (!navigator.locks) return false;
+    try {
+      const { held } = await navigator.locks.query();
+      return !!held?.some((lock) => lock.name === recordingLock(id));
+    } catch {
+      return true; // unknown this time: leave it for the next attempt
+    }
   },
 
   watch(retry) {

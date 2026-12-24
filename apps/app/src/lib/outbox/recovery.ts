@@ -176,8 +176,18 @@ export function recoverOrphans(items: OutboxItem[], files: StoredFile[], newId: 
   });
 }
 
+/**
+ * What an item's file is good for when it is time to send it. Only "empty" may
+ * be treated as nothing captured. A file its folder lists but that does not
+ * read as existing is one iOS will not let us read yet: it is waited for.
+ */
+export function captureFile(file: { listed: boolean; exists: boolean; size: number }): "ready" | "empty" | "unreadable" {
+  if (!file.exists) return file.listed ? "unreadable" : "empty";
+  return file.size > 0 ? "ready" : "empty";
+}
+
 /** A path as compared: no leading slashes, no URL escapes. */
-function samePath(path: string): string {
+export function samePath(path: string): string {
   let plain = path.replace(/^\/+/, "");
   try {
     plain = decodeURIComponent(plain);
