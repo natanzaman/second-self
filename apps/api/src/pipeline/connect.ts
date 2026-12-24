@@ -137,7 +137,7 @@ interface SummaryRecord {
 }
 
 /** What the last summary of an entity was written from, if it has one under these rules. */
-async function summaryBasis(entity: EntityRow, label: string): Promise<number | null> {
+export async function summaryBasis(entity: Pick<EntityRow, "id" | "summary" | "summary_rule_version">, label: string): Promise<number | null> {
   if (!entity.summary || entity.summary_rule_version !== label) return null;
   const run = await db()
     .selectFrom("pipeline_runs")
@@ -145,7 +145,8 @@ async function summaryBasis(entity: EntityRow, label: string): Promise<number | 
     .where("pass", "=", "connect")
     .where("status", "=", "succeeded")
     .where(sql<boolean>`output @> ${JSON.stringify({ summaries: [{ entity_id: entity.id }] })}::jsonb`)
-    .orderBy("id", "desc")
+    // "+ 0" so the index on the output is used: ordered by the id itself, Postgres may walk every run, newest first, looking for one that is not there.
+    .orderBy(sql`id + 0`, "desc")
     .limit(1)
     .executeTakeFirst();
   const record = ((run?.output as { summaries?: SummaryRecord[] } | undefined)?.summaries ?? []).find((summary) => summary.entity_id === entity.id);

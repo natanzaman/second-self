@@ -69,7 +69,10 @@ export function transcript(row: TranscriptRow, versions?: number): Transcript {
   return result;
 }
 
-export function moment(row: MomentRow): Moment {
+/** The columns a moment is shown from: not its embedding or its search words, which are bigger than its text. */
+const MOMENT_FIELDS = ["id", "asset_id", "position", "start_char", "end_char", "start_ms", "end_ms", "text", "label"] as const satisfies readonly (keyof MomentRow)[];
+
+export function moment(row: Pick<MomentRow, Exclude<(typeof MOMENT_FIELDS)[number], "asset_id">>): Moment {
   return {
     id: row.id,
     position: row.position,
@@ -157,9 +160,15 @@ export async function entrySummaries(entries: EntryRow[], conn: Db = db()): Prom
 /** One entry in full: each input with its current transcript and its moments. */
 export async function entryDetail(entry: EntryRow, conn: Db = db()): Promise<Entry> {
   const { assets, files } = await assetsAndFiles([entry.id], conn);
-  const transcripts = await conn.selectFrom("transcripts").selectAll().where("entry_id", "=", entry.id).execute();
-  const moments = await conn.selectFrom("moments").selectAll().where("entry_id", "=", entry.id).where("active", "=", true).orderBy("position").execute();
-  const current = transcripts.filter((row) => row.current);
+  // Only the current version's text is read; the earlier ones are counted.
+  const current = await conn.selectFrom("transcripts").selectAll().where("entry_id", "=", entry.id).where("current", "=", true).execute();
+  const versions = await conn
+    .selectFrom("transcripts")
+    .select(["asset_id", (eb) => eb.fn.countAll<string>().as("count")])
+    .where("entry_id", "=", entry.id)
+    .groupBy("asset_id")
+    .execute();
+  const moments = await conn.selectFrom("moments").select(MOMENT_FIELDS).where("entry_id", "=", entry.id).where("active", "=", true).orderBy("position").execute();
 
   // What extraction found in each moment: who and what is mentioned, and what else it holds.
   const momentIds = moments.map((row) => row.id);
@@ -178,7 +187,7 @@ export async function entryDetail(entry: EntryRow, conn: Db = db()): Promise<Ent
       const own = current.find((row) => row.asset_id === asset.id);
       return {
         ...inputSummary(asset, files),
-        transcript: own ? transcript(own, transcripts.filter((row) => row.asset_id === asset.id).length) : null,
+        transcript: own ? transcript(own, Number(versions.find((row) => row.asset_id === asset.id)?.count ?? 0)) : null,
         moments: moments
           .filter((row) => row.asset_id === asset.id)
           .map((row) => ({ ...moment(row), mentions: mentions.get(row.id) ?? [], items: items.get(row.id) ?? [], memories: memories.get(row.id) ?? [] })),

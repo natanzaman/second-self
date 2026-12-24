@@ -1,4 +1,4 @@
-import { PgBoss } from "pg-boss";
+import { PgBoss, type Job } from "pg-boss";
 
 // The job queue. Jobs live in Postgres (pg-boss, in its own schema), so a job
 // survives a restart and a failed one is retried with a growing delay.
@@ -57,6 +57,24 @@ export function expireInSeconds(queue: string): number {
   return LONGER[queue] ?? EXPIRE_SECONDS;
 }
 
+/**
+ * How a worker hears of a job. Every queue is made with pg-boss's `notify`: a
+ * job that can run now is announced (Postgres LISTEN/NOTIFY, in the insert's
+ * own transaction), and an idle worker takes it at once. So an entry's chain of
+ * passes runs without a wait between steps, and idle workers rarely ask.
+ *
+ * The slower poll is for what nothing announces: a retry whose delay (15 s or
+ * more) has passed starts up to 10 s late, and so does any job whose
+ * announcement was lost. The minute's schedules are announced like any job.
+ *
+ * The listener is a connection of its own, outside the pool. If it cannot be
+ * made at boot, pg-boss warns and workers keep the one-second poll. If it drops
+ * later, pg-boss reconnects (after a second, then backing off to 30) and has
+ * every worker look once; until then the slower poll carries the jobs.
+ */
+const POLL_SECONDS = 1;
+const NOTIFIED_POLL_SECONDS = 10;
+
 export type JobHandler = (payload: any, meta: JobMeta) => Promise<void>;
 
 export interface JobQueue {
@@ -64,6 +82,12 @@ export interface JobQueue {
   /** Start running jobs for these queues in this process. */
   work(handlers: Record<string, JobHandler>): Promise<void>;
   stop(): Promise<void>;
+}
+
+/** What kind of warning pg-boss gave, and nothing else about it. */
+function warningType(warning: { data?: unknown }): string {
+  const type = (warning.data as { type?: unknown } | null | undefined)?.type;
+  return typeof type === "string" ? type : "unspecified";
 }
 
 export class PgBossQueue implements JobQueue {
@@ -75,6 +99,7 @@ export class PgBossQueue implements JobQueue {
     connectionString: string,
     private options: {
       concurrency: number;
+      /** Tests only: poll exactly this often, whether or not jobs are announced. */
       pollingIntervalSeconds?: number;
       /** Tests only: a shorter heartbeat (at least 10) and a faster supervisor. */
       heartbeatSeconds?: number;
@@ -82,9 +107,11 @@ export class PgBossQueue implements JobQueue {
     } = { concurrency: 2 },
   ) {
     const supervise = options.superviseIntervalSeconds;
-    this.boss = new PgBoss({ connectionString, max: 4, ...(supervise ? { superviseIntervalSeconds: supervise, monitorIntervalSeconds: supervise } : {}) });
+    this.boss = new PgBoss({ connectionString, max: 4, useListenNotify: true, ...(supervise ? { superviseIntervalSeconds: supervise, monitorIntervalSeconds: supervise } : {}) });
     // Journal content can sit in job payloads; never print the error objects whole.
     this.boss.on("error", (error) => console.error(`job queue error: ${(error as Error).name}`));
+    // A warning's message and data can quote a query and its values: its type only.
+    this.boss.on("warning", (warning) => console.warn(`job queue warning: ${warningType(warning)}`));
   }
 
   private async ready(name: string): Promise<void> {
@@ -100,6 +127,7 @@ export class PgBossQueue implements JobQueue {
       expireInSeconds: expireInSeconds(name),
       // But a job whose worker died is retried within minutes.
       heartbeatSeconds: this.options.heartbeatSeconds ?? HEARTBEAT_SECONDS,
+      notify: true,
     };
     await this.boss.createQueue(name, options);
     // A queue made by an earlier version keeps its old settings unless they are updated.
@@ -115,14 +143,28 @@ export class PgBossQueue implements JobQueue {
   async work(handlers: Record<string, JobHandler>): Promise<void> {
     for (const [name, handler] of Object.entries(handlers)) {
       await this.ready(name);
-      await this.boss.work(
-        name,
-        { localConcurrency: this.options.concurrency, pollingIntervalSeconds: this.options.pollingIntervalSeconds ?? 1 },
-        async (jobs) => {
-          for (const job of jobs) await handler(job.data, { attempt: job.retryCount, lastAttempt: job.retryCount >= RETRY_LIMIT, signal: job.signal });
-        },
-      );
+      for (let worker = 0; worker < this.options.concurrency; worker++) {
+        await this.startWorker(name, (job) => handler(job.data, { attempt: job.retryCount, lastAttempt: job.retryCount >= RETRY_LIMIT, signal: job.signal }));
+      }
     }
+  }
+
+  /** One worker, which takes one job at a time. */
+  private async startWorker(name: string, run: (job: Job<any>) => Promise<unknown>): Promise<void> {
+    const fixed = this.options.pollingIntervalSeconds;
+    let id: string | undefined;
+    id = await this.boss.work(
+      name,
+      { pollingIntervalSeconds: fixed ?? POLL_SECONDS, notifyPollingIntervalSeconds: fixed ?? NOTIFIED_POLL_SECONDS },
+      async (jobs) => {
+        try {
+          for (const job of jobs) await run(job);
+        } finally {
+          // Look again straight away: jobs announced while every worker was busy are still waiting.
+          if (id) this.boss.notifyWorker(id);
+        }
+      },
+    );
   }
 
   /**
@@ -132,10 +174,8 @@ export class PgBossQueue implements JobQueue {
   async schedule(name: string, cron: string, handler: (meta: { signal?: AbortSignal }) => Promise<unknown>): Promise<void> {
     await this.ready(name);
     await this.boss.schedule(name, cron);
-    await this.boss.work(name, { pollingIntervalSeconds: this.options.pollingIntervalSeconds ?? 1 }, async (jobs) => {
-      // The job's signal aborts when pg-boss gives up on it, so long work stops.
-      for (const job of jobs) await handler({ signal: job.signal });
-    });
+    // The job's signal aborts when pg-boss gives up on it, so long work stops.
+    await this.startWorker(name, (job) => handler({ signal: job.signal }));
   }
 
   /** Removes a schedule an earlier boot made, so a job that is turned off stops being sent. */
