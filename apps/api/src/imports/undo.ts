@@ -3,7 +3,7 @@ import { db, type Db } from "../db";
 import { RESOLVE_LOCK } from "../domain/entities";
 import { recomputeEntities, recomputeLinks } from "../domain/extraction";
 import { HttpError } from "../errors";
-import { pauseReading } from "./reading";
+import { UNDONE, pauseReading } from "./reading";
 import { countItems, findImport, type ImportRow } from "./store";
 
 // Undo archives everything an import made, with one time that is kept on the
@@ -13,7 +13,7 @@ import { countItems, findImport, type ImportRow } from "./store";
 export async function undoImport(id: number): Promise<ImportRow> {
   await undoable(await findImport(id));
   // Paused first, so no entry is started while they are being archived.
-  await pauseReading(id, "This import was undone.");
+  await pauseReading(id, UNDONE);
   return change(id, async (tx, row) => {
     if (row.undone_at) return;
     // Later than any time these entries were archived at by hand, so that it is this undo's alone.
@@ -27,8 +27,9 @@ export async function undoImport(id: number): Promise<ImportRow> {
 export async function redoImport(id: number): Promise<ImportRow> {
   return change(id, async (tx, row) => {
     if (!row.undone_at) return;
+    const read_detail = row.read_detail === UNDONE ? "It stopped when this import was undone." : row.read_detail;
     await sql`UPDATE entries SET archived_at = NULL, updated_at = now() WHERE archived_at = ${row.undone_at} AND id IN (${entriesOf(id)})`.execute(tx);
-    await tx.updateTable("imports").set({ undone_at: null, updated_at: new Date() }).where("id", "=", id).execute();
+    await tx.updateTable("imports").set({ undone_at: null, read_detail, updated_at: new Date() }).where("id", "=", id).execute();
   });
 }
 

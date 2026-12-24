@@ -16,12 +16,18 @@ export function stepOf(one: Pick<JournalImport, "status" | "found" | "undone_at"
   return one.status;
 }
 
+/** Whether the page shows the reading with AI: once all are saved, and while it goes on beside another save. */
+export function showsReading(one: JournalImport): boolean {
+  const step = stepOf(one);
+  return step === "saved" || (step !== "undone" && one.reading?.state === "reading");
+}
+
 /** How long to wait before asking again, or null when nothing moves by itself. */
 export function pollEvery(one: JournalImport): number | null {
   const step = stepOf(one);
   if (step === "scanning") return 1500;
   if (step === "saving") return 2000;
-  if (step !== "saved") return null;
+  if (!showsReading(one)) return null;
   if (one.reading?.state === "reading") return 4000;
   // Entries already under way when it was paused still finish.
   if (one.reading?.state === "paused") return 15_000;
@@ -33,6 +39,20 @@ export function firstToShow(imports: JournalImport[]): number | null {
   const running = imports.find((one) => ["scanning", "saving"].includes(stepOf(one)) || (stepOf(one) === "saved" && one.reading?.state === "reading"));
   const waiting = imports.find((one) => ["found", "scan_failed", "save_failed"].includes(stepOf(one)) || (stepOf(one) === "saved" && one.reading?.state === "paused"));
   return (running ?? waiting)?.id ?? null;
+}
+
+/** The import the address asks for (/import?id=12), or null. */
+export function idAsked(id: string | string[] | undefined): number | null {
+  const text = Array.isArray(id) ? id[0] : id;
+  return text && /^\d+$/.test(text) ? Number(text) : null;
+}
+
+/** What to have open once the list is here: the import asked for, else the one open now, else the one to show on arriving. */
+export function toOpen(imports: JournalImport[], now: number | "new" | null, asked: number | null): number | "new" {
+  const here = (id: number) => imports.some((one) => one.id === id);
+  if (asked !== null && here(asked)) return asked;
+  if (now === null) return firstToShow(imports) ?? "new";
+  return now === "new" || here(now) ? now : "new";
 }
 
 /** Only before anything was saved, and not while a job runs. */
@@ -92,9 +112,9 @@ export function fractionOf(done: number, of: number): number {
 }
 
 /** Why it cannot be saved here, or null. */
-export function roomProblem(found: Pick<ImportFound, "file_bytes" | "room_bytes">): string | null {
-  if (found.room_bytes === null || found.file_bytes <= found.room_bytes) return null;
-  return `Its files need ${sizeText(found.file_bytes)} and the journal has room for ${sizeText(found.room_bytes)}. Export a shorter range and bring that in.`;
+export function roomProblem(found: Pick<ImportFound, "needed_bytes" | "room_bytes">): string | null {
+  if (found.room_bytes === null || found.needed_bytes <= found.room_bytes) return null;
+  return `Its files need ${sizeText(found.needed_bytes)} and the journal has room for ${sizeText(found.room_bytes)}. Export a shorter range and bring that in.`;
 }
 
 /** One line for an import in the list at the bottom. */

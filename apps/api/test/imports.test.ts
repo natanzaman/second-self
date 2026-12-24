@@ -453,6 +453,28 @@ describe("room on the disk", () => {
     expect(await run(id, "save")).toMatchObject({ status: "saved", saved: 2 });
   });
 
+  test("the JPEG made beside each HEIC photo needs room too", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined); // they are no real pictures
+    const [small, large] = ["x".repeat(5000), "y".repeat(800_000)];
+    const photos = [{ md5: "small", type: "heic" }, { md5: "large", type: "heic" }];
+    const id = await upload(dayOneZip({ Journal: [dayOneEntry({ uuid: uuid(1), text: "Two pictures.", photos })] }, { "photos/small.heic": small, "photos/large.heic": large }));
+    const scanned = await run(id, "scan");
+    const free = vi.spyOn(local(), "freeBytes").mockResolvedValue(GB + 805_000);
+    expect(await run(id, "save")).toMatchObject({ status: "failed", saved: 0, status_detail: expect.stringMatching(/^The files with these entries need 2\.1 MB, /) });
+    // As large again, and at least half a megabyte. The page is told the same sum, and the files' own size.
+    expect(scanned.found).toMatchObject({ file_bytes: 805_000, needed_bytes: 805_000 + 500_000 + 800_000 });
+    free.mockResolvedValue(GB + 2_105_000);
+    expect(await run(id, "save")).toMatchObject({ status: "saved", saved: 1 });
+  });
+
+  test("room made after the zip was looked through is seen", async () => {
+    const id = await upload(diary(1, { 1: "x".repeat(5000) }));
+    const free = vi.spyOn(local(), "freeBytes").mockResolvedValue(GB + 100);
+    expect((await run(id, "scan")).found!.room_bytes).toBe(100);
+    free.mockResolvedValue(GB + 9000);
+    expect((await look(id)).found!.room_bytes).toBe(9000);
+  });
+
   test("a disk that fills up part way stops with a sentence; no entry is given up", async () => {
     const id = await upload(diary(3, { 1: "one", 2: "two", 3: "three" }));
     await run(id, "scan");
@@ -619,6 +641,18 @@ describe("undo and redo", () => {
     expect((await ask(done.id, "redo")).json.import.undone_at).toBeNull();
     expect(await archived()).toEqual([[1, true], [2, false], [3, false], [mine.id, false]]);
     expect((await ask(done.id, "redo")).status).toBe(200);
+  });
+
+  test("after an undo while they were being read, the pause says what is true", async () => {
+    const done = await bring(diary(2));
+    await db().updateTable("imports").set({ read_state: "reading", read_limit_usd: 1, read_started_at: new Date() }).where("id", "=", done.id).execute();
+    await db().updateTable("import_items").set({ read_status: "waiting" }).where("import_id", "=", done.id).execute();
+    expect((await ask(done.id, "undo")).json.import.reading).toMatchObject({ state: "paused", detail: "This import was undone." });
+    expect((await ask(done.id, "redo")).json.import.reading).toMatchObject({ state: "paused", detail: "It stopped when this import was undone." });
+    // Any other reason stands.
+    await db().updateTable("imports").set({ read_detail: "You paused it." }).where("id", "=", done.id).execute();
+    await ask(done.id, "undo");
+    expect((await ask(done.id, "redo")).json.import.reading!.detail).toBe("You paused it.");
   });
 
   test("a person mentioned in them stops counting, and counts again", async () => {

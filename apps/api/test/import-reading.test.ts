@@ -507,6 +507,54 @@ describe("asking for it over the API", () => {
     expect((await api.get(`/api/imports/${id}/estimate`)).json).toMatchObject({ years: [], available: true });
   });
 
+  const tryAgain = async (entry: EntryRow) => {
+    expect((await api.post(`/api/entries/${entry.id}/reprocess`)).status).toBe(202);
+    await performJobs();
+  };
+
+  test("trying an entry again that the limit stopped spends nothing: it stops again and says so", async () => {
+    const { id, entries } = await saved([{ body: LONG }]);
+    llm.usd = 0.2;
+    await read(id, { years: [2019], limit_usd: 0.15 });
+    await performJobs();
+    expect(await items(id)).toEqual(["waiting"]);
+    await tryAgain(entries[0]!);
+    expect(llm.calls.map((call) => call.name)).toEqual(["segment"]);
+    expect((await readingOf(id))!.spent_usd).toBeCloseTo(0.2, 6);
+    expect(await reload(entries[0]!)).toMatchObject({ status: "failed", status_detail: "Paused: the limit of $0.15 for reading these entries is reached." });
+  });
+
+  test("nor does trying again one that could not be read, once the limit is reached", async () => {
+    const { id, entries } = await saved([{ body: LONG }]);
+    llm.usd = 0.2;
+    llm.handlers.extraction = () => { throw new AiError("The model refused"); };
+    await read(id, { years: [2019], limit_usd: 1 });
+    await performJobs();
+    expect(await items(id)).toEqual(["failed"]);
+    await db().updateTable("imports").set({ read_limit_usd: 0.15 }).where("id", "=", id).execute();
+    const calls = llm.calls.length;
+    await tryAgain(entries[0]!);
+    expect(llm.calls).toHaveLength(calls);
+    expect((await reload(entries[0]!)).status_detail).toBe("Paused: the limit of $0.15 for reading these entries is reached.");
+  });
+
+  test("one read by trying it again is not paid for a second time by a later request", async () => {
+    const { id, entries } = await saved([{ body: LONG }]);
+    llm.handlers.extraction = () => { throw new AiError("The model refused"); };
+    await read(id);
+    await performJobs();
+    expect(await items(id)).toEqual(["failed"]);
+    delete llm.handlers.extraction;
+    await tryAgain(entries[0]!);
+    expect((await reload(entries[0]!)).status).toBe("ready");
+    const calls = llm.calls.length;
+    const usd = await paid();
+    await read(id);
+    await performJobs();
+    expect([llm.calls.length, await paid()]).toEqual([calls, usd]);
+    expect(await items(id)).toEqual(["read"]);
+  });
+
   test("refuses with a sentence what it cannot do", async () => {
     const { id } = await saved([{ body: "One." }]);
     process.env.AI_MONTHLY_LIMIT_USD = "2";

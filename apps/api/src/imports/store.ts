@@ -35,6 +35,7 @@ export const IMPORT_JOBS = { scan: "imports.scan", save: "imports.save" } as con
 
 /** Notes listed in `found`; the rest are only counted. */
 export const MAX_NOTES = 100;
+export const HEIC = ["image/heic", "image/heif"];
 /** Kept free on the server's disk, for the database and for new entries. */
 const RESERVE_BYTES = 1024 ** 3;
 /** A scan or save touches its import at least this often while it works. */
@@ -63,6 +64,14 @@ export function errorName(error: unknown): string {
 export async function roomBytes(): Promise<number | null> {
   const free = await storage().freeBytes();
   return free === null ? null : Math.max(0, free - RESERVE_BYTES);
+}
+
+/** The least counted for the JPEG made beside a HEIC photo: a small HEIC can make a larger JPEG. */
+const JPEG_BYTES = 500_000;
+
+/** Bytes these files take up once saved, with an estimate for the JPEG made beside each HEIC photo (see display.ts): as large again. */
+export function bytesNeeded(media: Pick<ParsedMedia, "contentType" | "byteSize">[]): number {
+  return media.reduce((sum, one) => sum + one.byteSize + (HEIC.includes(one.contentType) ? Math.max(one.byteSize, JPEG_BYTES) : 0), 0);
 }
 
 export function sizeInWords(bytes: number): string {
@@ -94,7 +103,8 @@ export async function presentImport(row: ImportRow): Promise<JournalImport> {
     status: row.status,
     status_detail: row.status_detail,
     created_at: row.created_at.toISOString(),
-    found: row.found,
+    // Until they are saved the room is what counts, and it changes: he may have made some.
+    found: row.found && row.status === "scanned" ? { ...row.found, room_bytes: await roomBytes() } : row.found,
     saved: count("saved"),
     failed: count("failed"),
     undone_at: row.undone_at?.toISOString() ?? null,

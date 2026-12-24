@@ -12,6 +12,7 @@ import {
   filesText,
   firstToShow,
   fractionOf,
+  idAsked,
   limitProblem,
   offeredMost,
   pastText,
@@ -19,9 +20,11 @@ import {
   readLimit,
   roomProblem,
   selection,
+  showsReading,
   sizeText,
   spanText,
   stepOf,
+  toOpen,
   withImport,
 } from "../src/lib/imports";
 import { sendZip, StoppedError } from "../src/lib/importUpload.web";
@@ -48,6 +51,7 @@ const found = (more: Partial<ImportFound> = {}): ImportFound => ({
   recordings: 1,
   films: 0,
   file_bytes: 1000,
+  needed_bytes: 1000,
   already_here: 0,
   left_out: 0,
   notes: [],
@@ -103,6 +107,38 @@ describe("what the page shows", () => {
     expect(firstToShow([])).toBeNull();
   });
 
+  it("opens the import a link asks for, also one saved and never read", () => {
+    const saved = one({ id: 9 });
+    const running = one({ id: 7, status: "saving" });
+    expect(toOpen([running, saved], null, 9)).toBe(9);
+    // The address changed while the page was open.
+    expect(toOpen([running, saved], 7, 9)).toBe(9);
+    expect(toOpen([running, saved], "new", 9)).toBe(9);
+    // One that is not there, or none asked for: as before.
+    expect(toOpen([running, saved], null, 4)).toBe(7);
+    expect(toOpen([saved], null, null)).toBe("new");
+    expect(toOpen([running, saved], 9, null)).toBe(9);
+    expect(toOpen([running, saved], "new", null)).toBe("new");
+    expect(toOpen([running], 9, null)).toBe("new");
+  });
+
+  it("reads the import's id from the address", () => {
+    expect(["12", undefined, "", "abc", "-1", "1.5", ["3", "4"]].map((id) => idAsked(id))).toEqual([12, null, null, null, null, null, 3]);
+  });
+
+  it("shows how far reading has got also while entries are saved again, and keeps asking", () => {
+    const now = reading("reading");
+    expect(pollEvery(one({ status: "failed", reading: now }))).toBe(4000);
+    expect(showsReading(one())).toBe(true);
+    for (const status of ["saving", "failed"] as const) {
+      expect(showsReading(one({ status, reading: now }))).toBe(true);
+      expect(showsReading(one({ status, reading: reading("paused") }))).toBe(false);
+      expect(showsReading(one({ status }))).toBe(false);
+    }
+    expect(showsReading(one({ undone_at: "2026-12-24T11:00:00Z", reading: now }))).toBe(false);
+    expect(showsReading(one({ status: "scanned" }))).toBe(false);
+  });
+
   it("offers to forget a zip only before anything was saved and while no job runs", () => {
     expect(canForget(one({ status: "scanned", saved: 0 }))).toBe(true);
     expect(canForget(one({ status: "failed", found: null, saved: 0 }))).toBe(true);
@@ -146,9 +182,9 @@ describe("counts and sizes", () => {
   });
 
   it("say when the files do not fit, and nothing when room is not counted", () => {
-    expect(roomProblem(found({ file_bytes: 5000, room_bytes: null }))).toBeNull();
-    expect(roomProblem(found({ file_bytes: 5000, room_bytes: 5000 }))).toBeNull();
-    expect(roomProblem(found({ file_bytes: 5000, room_bytes: 2048 }))).toContain("need 5 KB and the journal has room for 2 KB");
+    expect(roomProblem(found({ needed_bytes: 5000, room_bytes: null }))).toBeNull();
+    expect(roomProblem(found({ needed_bytes: 5000, room_bytes: 5000 }))).toBeNull();
+    expect(roomProblem(found({ needed_bytes: 5000, room_bytes: 2048 }))).toContain("need 5 KB and the journal has room for 2 KB");
   });
 });
 

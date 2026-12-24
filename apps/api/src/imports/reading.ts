@@ -36,7 +36,9 @@ import { estimateEntries, monthLeftUsd, unreadEntries } from "./estimate";
 // What is spent is what the runs this module started cost since the latest
 // request. Those carry the trigger "upload"; an edit of yours has another
 // (correction, addition, rerun), so it is not held against the limit. "Try
-// again" on one entry also says "upload", so that one is.
+// again" on one entry also says "upload": one that was stopped or could not
+// be read is held to the same limit when tried again. What a retry finished is
+// not done over by a later request: each pass skips work that exists.
 //
 // When all are read, `imports.sheets` writes the summary sheet of each person
 // and thing they mention, once, under the same limit.
@@ -54,6 +56,8 @@ type ImportRow = Selectable<Database["imports"]>;
 const cents = (usd: number, round: (value: number) => number = Math.round) => `$${Number.isInteger(usd) ? usd : (round(usd * 100 + (round === Math.floor ? 1e-6 : 0)) / 100).toFixed(2)}`;
 const limitReached = (limit: number) => `Paused: the limit of ${cents(limit)} for reading these entries is reached.`;
 const UNPRICED = "Paused: a model answered without a known price, so the limit can't be kept.";
+/** Why a reading is paused when its import was undone. Bringing the entries back replaces it. */
+export const UNDONE = "This import was undone.";
 /** As the import says it: its state already says "paused". */
 const asDetail = (reason: string) => {
   const said = reason.replace(/^Paused: /, "");
@@ -93,7 +97,7 @@ async function spending(row: Pick<ImportRow, "id" | "read_started_at">, conn: Db
   return { usd: Math.round(usd * 1e6) / 1e6, unpriced: found.unpriced || unpricedHere.has(row.id) };
 }
 
-/** Asked before each paid call. Only an entry being read, or one whose sheets are being written, answers to a limit. */
+/** Asked before each paid call. Only an entry being read, one of the request that is tried again, or one whose sheets are being written, answers to a limit. */
 async function gate(entryId: number, run: { id: number; trigger: string }): Promise<void> {
   const row = await db()
     .selectFrom("import_items")
@@ -102,7 +106,12 @@ async function gate(entryId: number, run: { id: number; trigger: string }): Prom
     .where("import_items.entry_id", "=", entryId)
     .where("import_items.status", "=", "saved")
     .where("imports.read_limit_usd", "is not", null)
-    .where((eb) => eb.or([eb("import_items.read_status", "=", "reading"), eb.and([eb("import_items.read_status", "=", "read"), eb("imports.read_state", "=", "reading"), eb.val(run.trigger === "upload")])]))
+    .where((eb) =>
+      eb.or([
+        eb("import_items.read_status", "=", "reading"),
+        eb.and([eb.val(run.trigger === "upload"), eb.or([eb("import_items.read_status", "in", ["waiting", "failed"]), eb.and([eb("import_items.read_status", "=", "read"), eb("imports.read_state", "=", "reading")])])]),
+      ]),
+    )
     .executeTakeFirst();
   if (!row) return;
   const meter = currentMeter();
@@ -181,7 +190,7 @@ export async function feed(importId: number): Promise<void> {
           await tx.updateTable("import_items").set({ read_status: "waiting" }).where("import_id", "=", importId).where("entry_id", "in", restart).execute();
           await tx.updateTable("entries").set({ status: "ready", updated_at: new Date() }).where("id", "in", restart).where("status", "=", "saved").execute();
         }
-        if (row.read_state === "reading") await setState(importId, "paused", row.read_detail ?? "It was undone.", tx);
+        if (row.read_state === "reading") await setState(importId, "paused", row.read_detail ?? UNDONE, tx);
         return { start: [] };
       }
       if (row.read_state !== "reading") {

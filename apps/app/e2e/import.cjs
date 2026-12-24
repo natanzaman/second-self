@@ -117,6 +117,10 @@ function check(what, ok, detail = "") {
     await page.waitForFunction(() => [...document.images].some((image) => image.naturalWidth > 100)).catch(() => undefined);
     check("its photo shows", await page.evaluate(() => [...document.images].some((image) => image.naturalWidth > 100)));
     await shot("4-entry");
+    await live('[role="link"]').filter({ hasText: /^Open the import$/ }).click();
+    await tid("import-saved-count").waitFor();
+    await tid("import-estimate").waitFor();
+    check("its link opens the import it came with", /42/.test(await text("import-saved-count")) && /\$/.test(await text("import-estimate")), await text("import-saved-count"));
 
     // --- Apple Journal, then the same zip again ---
     await page.goto(`${BASE}/import`);

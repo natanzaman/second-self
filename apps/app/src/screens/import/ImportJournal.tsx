@@ -1,9 +1,9 @@
 import type { ImportList, ImportResponse, JournalImport, ReadImportRequest } from "@second-self/shared";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { api, ApiError, OfflineError } from "../../lib/api";
-import { canForget, counted, entriesText, firstToShow, pastText, pollEvery, roomProblem, sizeText, SOURCE_NAMES, stepOf, withImport } from "../../lib/imports";
+import { canForget, counted, entriesText, idAsked, pastText, pollEvery, roomProblem, showsReading, sizeText, SOURCE_NAMES, stepOf, toOpen, withImport } from "../../lib/imports";
 import { pickJournalZip } from "../../lib/pick";
 import { useForeground } from "../../lib/useForeground";
 import { confirm } from "../../ui/confirm";
@@ -23,6 +23,7 @@ type Action = "scan" | "save" | "undo" | "redo" | "read" | "read/pause";
 /** Bringing in an old journal, one step at a time on one page. */
 export function ImportJournal() {
   const go = useGo();
+  const asked = idAsked(useLocalSearchParams<{ id?: string }>().id);
   const scroll = useRef<ScrollHandle>(null);
   const [imports, setImports] = useState<JournalImport[] | null>(null);
   /** The import on show, or "new" for a fresh start. Null until the list has said which is running. */
@@ -39,6 +40,8 @@ export function ImportJournal() {
   const checking = useRef(false);
   // An answer asked for before a change was made must not undo what the change showed.
   const ticket = useRef(0);
+  /** The import a link asked for, until it has been shown or he has chosen another. */
+  const wanted = useRef(asked);
 
   const load = useCallback(async () => {
     const mine = ++ticket.current;
@@ -46,7 +49,9 @@ export function ImportJournal() {
       const { imports: all } = await api<ImportList>("/api/imports");
       if (mine !== ticket.current) return;
       setImports(all);
-      setOpen((now) => (now === null ? (firstToShow(all) ?? "new") : now === "new" || all.some((one) => one.id === now) ? now : "new"));
+      const link = wanted.current;
+      wanted.current = null;
+      setOpen((now) => toOpen(all, now, link));
       setOffline(null);
     } catch (error) {
       if (mine === ticket.current) setOffline(error instanceof OfflineError ? "No connection. This page will load when you're back online." : "Your imports couldn't be loaded.");
@@ -61,6 +66,17 @@ export function ImportJournal() {
     }, [load]),
   );
   useForeground(() => void (focused && !acting.current && load()));
+
+  // The address can change while this page stays open.
+  const followed = useRef(asked);
+  useEffect(() => {
+    if (asked === followed.current) return;
+    followed.current = asked;
+    if (asked === null) return;
+    if (imports?.some((one) => one.id === asked)) return show(asked);
+    wanted.current = asked;
+    if (imports && !acting.current) void load();
+  }, [asked, imports, load]);
 
   const shown = typeof open === "number" ? (imports?.find((one) => one.id === open) ?? null) : null;
   const shownId = shown?.id ?? null;
@@ -122,6 +138,7 @@ export function ImportJournal() {
     );
 
   function show(next: number | "new") {
+    wanted.current = null;
     setProblem(null);
     setOpen(next);
     scroll.current?.scrollTo({ y: 0, animated: false });
@@ -204,7 +221,7 @@ export function ImportJournal() {
         )}
       </View>
 
-      {!zip.upload && shown && stepOf(shown) === "saved" && <ReadWithAi key={shown.id} one={shown} busy={busy} post={(what, body) => post(shown.id, what, body)} />}
+      {!zip.upload && shown && showsReading(shown) && <ReadWithAi key={shown.id} one={shown} busy={busy} post={(what, body) => post(shown.id, what, body)} />}
 
       {!zip.upload && past.length > 0 && (
         <Section title={shown ? "Other imports" : "Past imports"}>

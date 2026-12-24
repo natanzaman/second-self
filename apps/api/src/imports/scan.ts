@@ -5,7 +5,7 @@ import type { FileRow } from "../db/schema";
 import { ownerTimeZone } from "../domain/extraction";
 import { truncateWords } from "../domain/text";
 import { storage } from "../storage";
-import { MAX_NOTES, labelOf, roomBytes, type ImportExtras, type ImportRow } from "./store";
+import { MAX_NOTES, bytesNeeded, labelOf, roomBytes, type ImportExtras, type ImportRow } from "./store";
 import { ImportError, type Parsed, type ParsedEntry, type ParsedMedia } from "./types";
 import { openExport } from "./zip";
 
@@ -69,7 +69,7 @@ class Tally {
   private seen = new Set<string>();
   private waiting: Waiting[] = [];
   private waitingBytes = 0;
-  private counts = { entries: 0, photos: 0, recordings: 0, films: 0, file_bytes: 0, already_here: 0, left_out: 0 };
+  private counts = { entries: 0, photos: 0, recordings: 0, films: 0, file_bytes: 0, needed_bytes: 0, already_here: 0, left_out: 0 };
   private notes: ImportNote[] = [];
 
   constructor(private readonly importId: number) {}
@@ -140,6 +140,7 @@ class Tally {
       this.counts.recordings += recordings;
       this.counts.films += films;
       for (const one of entry.media) this.counts.file_bytes += one.byteSize;
+      this.counts.needed_bytes += bytesNeeded(entry.media);
       for (const one of entry.leftOut) this.note({ occurred_on: entry.occurredOn, what: labelOf(entry.body), why: `${one.name}: ${one.why}` });
     }
   }

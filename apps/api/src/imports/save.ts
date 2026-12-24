@@ -1,5 +1,4 @@
 import { ENTRY_KIND_FOR_INPUT, type ImportNote, type InputKind } from "@second-self/shared";
-import { sql } from "kysely";
 import { mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +11,7 @@ import { enqueueProcessing } from "../pipeline";
 import { storage } from "../storage";
 import { addDisplayCopy } from "./display";
 import { ALREADY_HERE, wholeZip } from "./scan";
-import { amendFound, countItems, dropCopies, dropZip, errorName, labelOf, roomBytes, sizeInWords, type ImportExtras, type ImportItem, type ImportRow, type StoredMedia } from "./store";
+import { HEIC, amendFound, bytesNeeded, countItems, dropCopies, dropZip, errorName, labelOf, roomBytes, sizeInWords, type ImportExtras, type ImportItem, type ImportRow, type StoredMedia } from "./store";
 import { ImportError, type OpenExport } from "./types";
 import { openExport } from "./zip";
 
@@ -29,7 +28,6 @@ export class NotOurs extends Error {}
 
 /** After this many tries an entry is left out. */
 const TRIES = 2;
-const HEIC = ["image/heic", "image/heif"];
 
 const FULL = "The server's disk is full, so saving stopped. What is saved stays. Make room, then save again to carry on.";
 
@@ -75,11 +73,8 @@ function isServerTrouble(error: unknown): boolean {
 async function refuseWithoutRoom(importId: number): Promise<void> {
   const room = await roomBytes();
   if (room === null) return;
-  const { rows } = await sql<{ needed: string | null }>`
-    SELECT sum((one->>'byteSize')::numeric) AS needed FROM import_items, jsonb_array_elements(import_items.media) AS parts (one)
-    WHERE import_id = ${importId} AND import_items.status = 'pending'
-  `.execute(db());
-  const needed = Number(rows[0]?.needed ?? 0);
+  const items = await db().selectFrom("import_items").select("media").where("import_id", "=", importId).where("status", "=", "pending").execute();
+  const needed = bytesNeeded(items.flatMap((item) => item.media as StoredMedia[]));
   if (needed > room) {
     throw new ImportError(`The files with these entries need ${sizeInWords(needed)}, and the server has only ${sizeInWords(room)} to spare. Make room, then save again.`);
   }

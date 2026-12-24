@@ -47,6 +47,8 @@ export interface ImportFound {
   films: number;
   /** Bytes of the files that come with those entries. */
   file_bytes: number;
+  /** Bytes they will take up: the files, and an estimate for the JPEG made beside each HEIC photo. */
+  needed_bytes: number;
   /** Entries already in the journal from an earlier import. */
   already_here: number;
   /** Entries or parts of entries that cannot come in; at most 100 are listed in `notes`. */
@@ -54,7 +56,7 @@ export interface ImportFound {
   notes: ImportNote[];
   /** A few entries as they will read, so the owner can check them before saving. */
   samples: { occurred_on: ISODate; text: string; photos: number; recordings: number; films: number }[];
-  /** Bytes free on the server's disk after keeping a reserve; null when files are kept elsewhere. */
+  /** Bytes free on the server's disk after keeping a reserve; null when files are kept elsewhere. Worked out afresh until they are saved. */
   room_bytes: number | null;
 }
 
