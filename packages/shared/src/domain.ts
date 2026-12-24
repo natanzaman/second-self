@@ -13,6 +13,9 @@ export const ENTRY_KIND_FOR_INPUT: Record<InputKind, EntryKind> = { text: "text"
 export const ENTRY_ORIGINS = ["live", "imported"] as const;
 export type EntryOrigin = (typeof ENTRY_ORIGINS)[number];
 
+export const ENTRY_AI_MODES = ["full", "off", "quiet"] as const;
+export type EntryAiMode = (typeof ENTRY_AI_MODES)[number];
+
 export const ENTRY_STATUSES = ["saved", "processing", "ready", "failed"] as const;
 export type EntryStatus = (typeof ENTRY_STATUSES)[number];
 
@@ -139,6 +142,14 @@ export interface Entry {
   uncertain_count: number;
   /** Suggestions from this entry still waiting in the inbox. */
   pending_suggestions?: number;
+  /**
+   * How far models may read the entry. "off": imported, and no model reads what
+   * came with it; "quiet": imported, then read on request, but never the source
+   * of a suggestion. Optional so an older server still satisfies the type.
+   */
+  ai?: EntryAiMode;
+  /** The export an imported entry came from (single entry only). */
+  imported_from?: import("./imports").ImportedFrom | null;
   /** The first few moment labels (lists only). */
   labels?: string[];
   inputs: EntryInput[];
