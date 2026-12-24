@@ -10,6 +10,7 @@ import { QUEUES, enqueueProcessing } from "../src/pipeline";
 import { RETRY_LIMIT } from "../src/pipeline/queue";
 import { storage } from "../src/storage";
 import { FakeEmbedding, FakeLlm, FakeSpeech, FakeVision, Unavailable } from "./support/fake-ai";
+import { RoutedLlm } from "./support/fake-extraction";
 import { activeMoments, addAsset, assetsOf, count, currentTranscriptOf, firstAsset, mediaEntry, process, reload, runsOf, textEntry } from "./support/helpers";
 import { mediaFiles } from "./support/media-files";
 import { queue } from "./support/setup";
@@ -71,6 +72,18 @@ describe("the pipeline", () => {
     const [segment] = await runsOf(entry, "segment");
     expect([(segment!.output as { method: string }).method, segment!.model, Number(segment!.cost_usd)]).toEqual(["model", "fake-llm", 0.002]);
     expect((await runsOf(entry, "connect"))[0]!.status).toBe("succeeded");
+  });
+
+  test("splitting a long entry says its instructions will be reused, and a single request does not", async () => {
+    const llm = new RoutedLlm({ segment: (input) => ({ moments: [{ first_sentence: 1, last_sentence: input.split("\n").length, label: "all" }] }) });
+    const asked = async (window: number) => {
+      llm.calls = [];
+      await withRule("segment", { window_sentences: window }, () => ai.with({ llm }, async () => process(await textEntry(LONG))));
+      return llm.calls.filter((call) => call.name === "segment").map((call) => call.reuse);
+    };
+    expect(await asked(3)).toEqual([true, true, true]); // 7 sentences: 3 + 3 + 1
+    expect(await asked(7)).toEqual([undefined]); // exactly one window
+    expect(await asked(160)).toEqual([undefined]);
   });
 
   test("a model that skips sentences is not trusted: the rules take over and the reason is recorded", async () => {

@@ -107,6 +107,7 @@ describe("extract: what each moment holds", () => {
   test("the model is told the entry's day and sees each moment by number", async () => {
     const { llm } = await read(TEXT, {}, { on: "2026-11-27" });
     const [call] = llm.calls.filter((made) => made.name === "extraction");
+    expect(call).toMatchObject({ reuse: undefined }); // one request: nothing to reuse the instructions for
     expect(call!.input).toBe(`Entry date: Friday 2026-11-27\n\nMoments:\n\n[1]\n${TEXT}`);
   });
 
@@ -134,6 +135,9 @@ describe("extract: what each moment holds", () => {
 
     expect(await activeMoments(entry)).toHaveLength(5);
     expect(llm.count("extraction")).toBe(3); // 2 + 2 + 1
+    const asked = llm.calls.filter((call) => call.name === "extraction");
+    expect(asked.map((call) => call.reuse)).toEqual([true, true, true]); // the same instructions, three times
+    expect(new Set(asked.map((call) => call.instructions)).size).toBe(1);
     const [found] = await itemsOf(entry);
     expect(found!.quote).toBe("topic number 4");
     expect((await activeMoments(entry))[3]!.id).toBe(found!.moment_id); // numbered within its window, attached to the right moment
