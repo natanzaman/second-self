@@ -1,7 +1,8 @@
 // Drives Settings' "Signed-in devices" section in Chromium against the real
 // built API with an empty journal: the list of devices, signing one out,
-// signing out everywhere else, changing the password and making new recovery
-// codes. A phone's session is made by signing in for a token from here.
+// signing out everywhere else, changing the password, making new recovery
+// codes, and setting up a new authenticator app from Settings and from the
+// sign-in screen. A phone's session is made by signing in for a token from here.
 //
 //   E2E_DB=second_self_account_e2e apps/app/e2e/run.sh account-security.cjs
 //
@@ -172,6 +173,83 @@ function check(what, ok, detail = "") {
   await page.getByRole("button", { name: "Start recording" }).waitFor();
   check("signing in with 'Sign out everywhere else' ends the other sessions", !(await opens(stolen)));
   await shot("account-04-signed-in");
+
+  // --- a new authenticator app, from Settings ---
+  const codesShown = async () => (await live('[data-testid="recovery-codes"]').last().innerText()).split("\n").filter(Boolean);
+  const signInWith = async (proof) =>
+    (await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": address() }, body: JSON.stringify({ email: EMAIL, password: NEW_PASSWORD, session: "token", ...proof }) })).status;
+  const narrow = async (what) => {
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+    check(`${what} fits a phone-width screen`, wide <= 390, String(wide));
+  };
+  await move();
+  const lost = await phone(NEW_PASSWORD);
+  await page.getByRole("link", { name: "Settings" }).click();
+  await rows().first().waitFor();
+  const section = page.getByRole("button", { name: "New authenticator app" });
+  await section.click();
+  await page.getByLabel("Password", { exact: true }).fill(NEW_PASSWORD);
+  await page.getByLabel("Recovery code", { exact: true }).fill("aaaaa-bbbbb");
+  await shot("account-05-new-app-ask");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByText(/not right/).waitFor();
+  check("a wrong recovery code is refused in plain words", true);
+  await page.getByLabel("Recovery code", { exact: true }).fill(shown[1]);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await live('[data-testid="otp-secret"]').waitFor();
+  const oldSecret = secret;
+  const newSecret = (await live('[data-testid="otp-secret"]').textContent()).trim();
+  check("it says what stops working before the confirm", (await page.getByText(/the old authenticator app and the old recovery codes stop working, and every other device is signed out/).count()) === 1);
+  check("until then the phone stays signed in", await opens(lost));
+  await narrow("the QR code");
+  await shot("account-06-new-app-scan");
+  await page.getByLabel("Code from the new app").fill(totp(newSecret) === "123456" ? "654321" : "123456");
+  await page.getByRole("button", { name: "Confirm the new app" }).click();
+  await page.getByText(/That code is not right/).waitFor();
+  await shot("account-07-new-app-wrong-code");
+  await page.getByLabel("Code from the new app").fill(totp(newSecret));
+  await page.getByRole("button", { name: "Confirm the new app" }).click();
+  await live('[data-testid="recovery-codes"]').waitFor();
+  const second8 = await codesShown();
+  check("eight new recovery codes are shown", second8.length === 8 && !second8.some((c) => shown.includes(c)), String(second8.length));
+  await shot("account-08-new-app-codes");
+  await section.click();
+  await section.click();
+  check("closing the section does not lose them", (await codesShown()).join() === second8.join());
+  check("the lost phone is signed out and this browser is not", !(await opens(lost)) && (await page.evaluate(() => fetch("/api/session").then((r) => r.json()))).state === "signed_in");
+  await page.getByRole("button", { name: "I've saved them" }).click();
+  await live('[data-testid="recovery-codes"]').waitFor({ state: "detached" });
+  check("the old app and an old recovery code are refused", (code(), await signInWith({ otp: totp(oldSecret) })) === 401 && (await signInWith({ recovery_code: shown[2] })) === 401);
+  secret = newSecret;
+  check("the new app signs in", (await signInWith({ otp: code() })) === 200);
+
+  // --- and from the sign-in screen ---
+  await move();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByLabel("Email").fill(EMAIL);
+  await page.getByLabel("Password").fill(NEW_PASSWORD);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("link", { name: "Use a recovery code" }).click();
+  await page.getByLabel("Recovery code").fill(second8[0]);
+  await shot("account-09-lost-phone-link");
+  await page.getByRole("link", { name: "Lost your phone? Set up a new authenticator app" }).click();
+  await page.getByRole("heading", { name: "New authenticator app" }).waitFor();
+  check("what was typed is carried over", (await page.getByLabel("Email").inputValue()) === EMAIL && (await page.getByLabel("Recovery code").inputValue()) === second8[0]);
+  await shot("account-10-lost-phone-ask");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await live('[data-testid="otp-secret"]').waitFor();
+  secret = (await live('[data-testid="otp-secret"]').textContent()).trim();
+  await shot("account-11-lost-phone-scan");
+  await page.getByLabel("Code from the new app").fill(totp(secret));
+  await page.getByRole("button", { name: "Confirm the new app" }).click();
+  await page.getByRole("heading", { name: "Keep these somewhere safe" }).waitFor();
+  check("the new codes stay on screen though this browser is signed in", (await codesShown()).length === 8 && (await page.evaluate(() => fetch("/api/session").then((r) => r.json()))).state === "signed_in");
+  await narrow("the new codes");
+  await shot("account-12-lost-phone-codes");
+  await page.getByRole("button", { name: "I've saved them" }).click();
+  await page.getByRole("button", { name: "Start recording" }).waitFor();
+  check("then the journal opens", true);
+  check("and the newest app signs in", (await signInWith({ otp: code() })) === 200);
 
   check("no errors in the page", errors.length === 0, errors.join(" | "));
   await browser.close();

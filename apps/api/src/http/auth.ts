@@ -191,6 +191,12 @@ function reminderSettings(user: User): NonNullable<NonNullable<SessionState["use
 export async function signIn(request: FastifyRequest, reply: FastifyReply, user: User, kind: SessionKind): Promise<string | undefined> {
   if (request.auth.session) await destroySession(request.auth.session);
   const { token, session } = await createSession(user, kind, request.headers["user-agent"]);
+  return adoptSession(request, reply, user, session, token);
+}
+
+/** Makes a session just created this client's own. Returns the bearer token when it is a token session. */
+export function adoptSession(request: FastifyRequest, reply: FastifyReply, user: User, session: Session, token: string): string | undefined {
+  const kind = session.kind;
   request.auth = { user, session, via: kind === "cookie" ? "cookie" : "bearer" };
   if (kind === "token") return token;
 

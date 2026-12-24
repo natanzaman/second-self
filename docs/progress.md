@@ -55,3 +55,7 @@ What: main (speed work, 3ee2e80) merged into the review branch; conflicts were d
 Why: Natan said yes to merging tonight's work as each piece passes its checks (2026-12-23, 7:57 PM PT).
 Checks on the combined code: npm test 605 API + 118 app passing, typecheck clean, build clean; browser checks installed.cjs, tracks-ticks.cjs, phase2-screens.cjs, tracks.cjs and smoke.cjs pass.
 Not verified: journey.cjs (needs a speech model); nothing on a phone; no fix re-check.
+
+
+## 2026-12-24 A new authenticator app for a lost phone (OI-45)
+What: the password and a recovery code set up a new authenticator app, from the sign-in screen ("Lost your phone?") and from Settings: `POST /api/authenticator` (changes nothing) and `POST /api/authenticator/confirm` (new secret, 8 new recovery codes, every session ended, this client signed in afresh, all in one transaction). It also works when the stored secret cannot be decrypted. The app no longer takes a request refused with the replaced session as being signed out. Decision 0009. Why: a lost phone was a permanent lockout once the recovery codes ran out; Natan approved it on 2026-12-24. Checks: `test/new-authenticator.test.ts` in the API (21) and the app (8), and `account-security.cjs` in a browser. Not verified: nothing on a phone; the full API suite was left to the orchestrator.

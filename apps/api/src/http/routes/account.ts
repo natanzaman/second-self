@@ -1,6 +1,8 @@
 import {
   changePasswordRequest,
+  confirmNewAuthenticatorRequest,
   endSessionsRequest,
+  newAuthenticatorRequest,
   newRecoveryCodesRequest,
   registerDeviceRequest,
   unregisterDeviceRequest,
@@ -8,6 +10,7 @@ import {
   setupRequest,
   signInRequest,
   type ChangePasswordResponse,
+  type NewAuthenticatorResponse,
   type RecoveryCodesResponse,
   type SessionsResponse,
   type SetupConfirmResponse,
@@ -22,6 +25,7 @@ import {
   checkCredentials,
   checkPassword,
   type Secrets,
+  confirmNewAuthenticator,
   confirmSecondFactor,
   createUser,
   findOwner,
@@ -31,6 +35,7 @@ import {
   provisioningUri,
   secondFactorConfirmed,
   setPassword,
+  startNewAuthenticator,
   startSecondFactor,
   verifyOtp,
 } from "../../auth/users";
@@ -39,10 +44,11 @@ import { safeEqual, signToken, verifyToken } from "../../crypto";
 import { db } from "../../db";
 import { HttpError, missing, notFound } from "../../errors";
 import { idParam, parseBody } from "../validate";
-import { SETUP_COOKIE, sessionState, setSetupCookie, signIn, signOut } from "../auth";
+import { SETUP_COOKIE, sessionState, setSetupCookie, signIn, signOut, adoptSession } from "../auth";
 
 const slowDown = () => new HttpError(429, "slow_down", "Too many attempts. Wait a few minutes.");
 const wrongCredentials = () => new HttpError(401, "invalid_credentials", "That email, password or code is not right.");
+const wrongNewCode = () => new HttpError(422, "invalid_code", "That code is not right. Check the time on your phone and try the next one.");
 const guardedReply = () =>
   new HttpError(429, "guarded", "There have been many wrong sign-in attempts lately. Enter your password and the code from your authenticator app together. If that does not work, use a recovery code.");
 
@@ -112,16 +118,10 @@ export function accountRoutes(app: FastifyInstance): void {
         return { user: created, secret: await startSecondFactor(created, tx) };
       });
 
-    const uri = provisioningUri(user.email, secret);
     const setupId = signToken("setup", { user_id: user.id }, 3600);
     if (parsed.data.session === "cookie") setSetupCookie(reply, setupId);
 
-    const response: SetupResponse = {
-      secret: secret.match(/.{1,4}/g)!.join(" "),
-      otp_uri: uri,
-      qr_svg: await QRCode.toString(uri, { type: "svg", margin: 1 }),
-      setup_id: setupId,
-    };
+    const response: SetupResponse = { ...(await enrollment(user.email, secret)), setup_id: setupId };
     return reply.code(201).send(response);
   });
 
@@ -136,7 +136,7 @@ export function accountRoutes(app: FastifyInstance): void {
     const user = setup ? await findUser(setup.user_id) : null;
     if (!user || secondFactorConfirmed(user)) throw new HttpError(422, "setup_expired", "Start setup again.");
     if (!(await verifyOtp(user, parsed.data.otp))) {
-      throw new HttpError(422, "invalid_code", "That code is not right. Check the time on your phone and try the next one.");
+      throw wrongNewCode();
     }
 
     const codes = await generateRecoveryCodes(user);
@@ -147,6 +147,37 @@ export function accountRoutes(app: FastifyInstance): void {
     const response: SetupConfirmResponse = { recovery_codes: codes, csrf_token: state.csrf_token };
     if (token) response.token = token;
     return response;
+  });
+
+  // A lost phone: the password and a recovery code set up a new authenticator
+  // app, signed in or not. This checks them as sign-in does, with the same
+  // limits and the same one reply for every failure. It changes nothing.
+  app.post("/api/authenticator", { config: { public: true, account: true } }, async (request): Promise<NewAuthenticatorResponse> => {
+    if (!allowSignIn(request.ip)) throw slowDown();
+    const check = startSecretCheck();
+
+    const parsed = newAuthenticatorRequest.safeParse(request.body ?? {});
+    const started = parsed.success ? await startNewAuthenticator(parsed.data.email, parsed.data.password, parsed.data.recovery_code) : null;
+    if (!started) throw check.guarded || appCodesStopped() ? guardedReply() : wrongCredentials();
+
+    check.succeeded();
+    return { ...(await enrollment(started.email, started.secret)), reset_id: started.resetId };
+  });
+
+  // A code from the new app switches over and signs this client in afresh.
+  app.post("/api/authenticator/confirm", { config: { public: true, account: true } }, async (request, reply): Promise<SetupConfirmResponse> => {
+    if (!allowSignIn(request.ip)) throw slowDown();
+
+    const parsed = confirmNewAuthenticatorRequest.safeParse(request.body ?? {});
+    if (!parsed.success) throw missing(String(parsed.error.issues[0]?.path[0] ?? "otp"));
+
+    const done = await confirmNewAuthenticator(parsed.data.reset_id, parsed.data.otp, parsed.data.session, request.headers["user-agent"]);
+    if (done === "expired") throw new HttpError(422, "reset_expired", "Start again.");
+    if (done === "wrong_code") throw wrongNewCode();
+
+    const token = adoptSession(request, reply, done.user, done.session, done.token);
+    const state = await sessionState(request, reply, token);
+    return { recovery_codes: done.codes, csrf_token: state.csrf_token, ...(token ? { token } : {}) };
   });
 
   // Registers this phone for native push. Nothing is sent in phase 1.
@@ -241,6 +272,16 @@ async function requireSecrets(request: FastifyRequest, secrets: Secrets): Promis
   if (!(await checkCredentials(request.auth.user!.id, secrets)).ok) throw wrongCredentials();
   guard.succeeded();
   account.succeeded();
+}
+
+/** What an authenticator app needs to take on a secret: a QR code, or the secret typed by hand. */
+async function enrollment(email: string, secret: string): Promise<Omit<SetupResponse, "setup_id">> {
+  const uri = provisioningUri(email, secret);
+  return {
+    secret: secret.match(/.{1,4}/g)!.join(" "),
+    otp_uri: uri,
+    qr_svg: await QRCode.toString(uri, { type: "svg", margin: 1 }),
+  };
 }
 
 async function sessionsOf(request: FastifyRequest): Promise<SessionsResponse> {

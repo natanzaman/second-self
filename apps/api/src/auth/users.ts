@@ -3,10 +3,11 @@ import { sql } from "kysely";
 import { generateSecret, generateSync, generateURI } from "otplib";
 import { randomInt } from "node:crypto";
 import { config } from "../config";
-import { decrypt, encrypt, safeEqual } from "../crypto";
+import { decrypt, encrypt, safeEqual, sha256, signToken, verifyToken } from "../crypto";
 import { db, json, type Db } from "../db";
-import type { User } from "../db/schema";
+import type { Session, User } from "../db/schema";
 import { invalid } from "../errors";
+import { createSession, type SessionKind } from "./sessions";
 
 // The one person this journal belongs to.
 
@@ -219,12 +220,17 @@ export async function confirmSecondFactor(user: User, conn: Db = db()): Promise<
 
 /** Returns the plain codes once; only their digests are stored. */
 export async function generateRecoveryCodes(user: User, conn: Db = db()): Promise<string[]> {
+  const { codes, digests } = await makeRecoveryCodes();
+  await conn.updateTable("users").set({ recovery_code_digests: json(digests), updated_at: new Date() }).where("id", "=", user.id).execute();
+  return codes;
+}
+
+/** A full set of new codes with their digests. Stores nothing. */
+async function makeRecoveryCodes(): Promise<{ codes: string[]; digests: string[] }> {
   const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
   const part = () => Array.from({ length: 5 }, () => alphabet[randomInt(alphabet.length)]).join("");
   const codes = Array.from({ length: RECOVERY_CODE_COUNT }, () => `${part()}-${part()}`);
-  const digests = await Promise.all(codes.map((code) => bcrypt.hash(code, cost("recovery"))));
-  await conn.updateTable("users").set({ recovery_code_digests: json(digests), updated_at: new Date() }).where("id", "=", user.id).execute();
-  return codes;
+  return { codes, digests: await Promise.all(codes.map((code) => bcrypt.hash(code, cost("recovery")))) };
 }
 
 export async function consumeRecoveryCode(user: User, code: unknown, conn: Db = db()): Promise<boolean> {
@@ -233,4 +239,80 @@ export async function consumeRecoveryCode(user: User, code: unknown, conn: Db = 
   const digests = (await findUser(user.id, conn))?.recovery_code_digests ?? [];
   const matched = await matchRecoveryCode(digests, candidate);
   return matched !== null && spendRecoveryCode(user.id, matched, digests, conn);
+}
+
+// --- a new authenticator app, for a lost phone ------------------------------------
+//
+// The password and a recovery code start it; a code from the new app finishes
+// it. In between, everything lives in the signed token the client holds, so
+// until the end the old app, codes and sessions keep working. The stored
+// secret is never read: this also works when the server can no longer decrypt it.
+
+const RESET_PURPOSE = "authenticator";
+const RESET_SECONDS = 15 * 60;
+
+interface ResetToken {
+  user_id: number;
+  /** The new secret, encrypted. */
+  secret: string;
+  /** Hashes of the stored digests it was started with: once either is gone, so is the reset. */
+  recovery: string;
+  password: string;
+}
+
+/**
+ * Checks the password and a recovery code, spending nothing and doing the same
+ * work whichever is wrong and whether the account exists. Null when refused.
+ */
+export async function startNewAuthenticator(email: string, password: string, recoveryCode: string): Promise<{ email: string; secret: string; resetId: string } | null> {
+  const found = await findUserByEmail(email);
+  const user = found && secondFactorConfirmed(found) ? found : null;
+  const passwordRight = await bcrypt.compare(password, user?.password_digest ?? (await filler("password")));
+  const matched = await matchRecoveryCode(user?.recovery_code_digests ?? [], recoveryCode.trim().toLowerCase());
+  if (!user || !passwordRight || matched === null) return null;
+
+  const secret = generateSecret();
+  const payload: ResetToken = { user_id: user.id, secret: encrypt(secret), recovery: sha256(matched), password: sha256(user.password_digest) };
+  return { email: user.email, secret, resetId: signToken(RESET_PURPOSE, payload, RESET_SECONDS) };
+}
+
+function resetStillHolds(reset: ResetToken, user: User | null | undefined): user is User {
+  return (
+    !!user &&
+    secondFactorConfirmed(user) &&
+    sha256(user.password_digest) === reset.password &&
+    user.recovery_code_digests.some((digest) => sha256(digest) === reset.recovery)
+  );
+}
+
+export type NewAuthenticator = { user: User; codes: string[]; token: string; session: Session };
+
+/**
+ * Switches the account to the new app: its secret, new recovery codes, every
+ * session ended and one new one, all or nothing. "expired" when the reset no
+ * longer holds, "wrong_code" when the code is not the new app's.
+ */
+export async function confirmNewAuthenticator(resetId: string, code: string, kind: SessionKind, userAgent: string | undefined): Promise<NewAuthenticator | "expired" | "wrong_code"> {
+  const reset = verifyToken<ResetToken>(RESET_PURPOSE, resetId);
+  const secret = reset && decrypt(reset.secret);
+  if (!reset || !secret || !resetStillHolds(reset, await findUser(reset.user_id))) return "expired";
+  const step = otpStep(secret, null, code);
+  if (step === null) return "wrong_code";
+
+  const { codes, digests } = await makeRecoveryCodes(); // slow, so before the lock
+  return db()
+    .transaction()
+    .execute(async (tx) => {
+      const locked = await tx.selectFrom("users").selectAll().where("id", "=", reset.user_id).forUpdate().executeTakeFirst();
+      if (!resetStillHolds(reset, locked)) return "expired";
+      const now = new Date();
+      const user = await tx
+        .updateTable("users")
+        .set({ otp_secret: reset.secret, otp_confirmed_at: now, otp_last_used_step: step, recovery_code_digests: json(digests), updated_at: now })
+        .where("id", "=", locked.id)
+        .returningAll()
+        .executeTakeFirstOrThrow();
+      await tx.deleteFrom("sessions").where("user_id", "=", user.id).execute();
+      return { user, codes, ...(await createSession(user, kind, userAgent, tx)) };
+    });
 }

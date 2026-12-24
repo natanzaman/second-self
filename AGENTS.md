@@ -104,7 +104,8 @@ shell. `npm test` also runs the app's unit tests. Deploy: none by hand; see "Dep
   points it at a local stand-in.
 - A production build on plain http needs `FORCE_SSL=false`, `SETUP_TOKEN`, and
   `MIGRATE_ON_BOOT=true` (`apps/app/e2e/run.sh` sets them).
-- Changing `SECRET_KEY_BASE` locks the owner out of the second factor.
+- Changing `SECRET_KEY_BASE` locks the owner out of the second factor until he sets up a new
+  authenticator app with his password and a recovery code (decision 0009).
 - Nothing native has run on a device or simulator yet;
   `docs/archive/handoff-ios-simulator-check.md` is the brief for that.
 
