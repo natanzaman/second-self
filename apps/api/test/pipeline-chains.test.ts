@@ -69,7 +69,7 @@ describe("one chain at a time per entry", () => {
     const llm = new RoutedLlm({
       extraction: () => ({ extractions: [{ moment: 1, mentions: [], items: [item("intention", "email the landlord", "email the landlord")] }] }),
     });
-    const entry = await textEntry("I should email the landlord about the heating.");
+    const entry = await textEntry("I should email the landlord about the heating.", new Date().toISOString().slice(0, 10));
 
     await ai.with({ llm }, async () => {
       await enqueueProcessing(entry.id, { trigger: "upload" });
@@ -127,7 +127,7 @@ describe("one chain at a time per entry", () => {
           ? { extractions: [{ moment: 1, mentions: [], items: [item("intention", "email the landlord", "email the landlord")] }] }
           : { extractions: [{ moment: 1, mentions: [], items: [item("intention", "call the plumber", "call the plumber")] }] },
     });
-    const entry = await textEntry("I should email the landlord about the heating.");
+    const entry = await textEntry("I should email the landlord about the heating.", new Date().toISOString().slice(0, 10));
 
     await ai.with({ llm }, async () => {
       await enqueueProcessing(entry.id, { trigger: "upload" });

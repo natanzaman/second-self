@@ -5,7 +5,7 @@ import type { EventRow, ReminderRow, SuggestionRow, TaskRow, TrackRow } from "..
 import { HttpError, invalid, notFound } from "../errors";
 import { closeFromJournal, createEvent, createReminder, createTask, presentEvent, presentReminder, presentTask, reopenFromJournal } from "./actions";
 import { findEntry } from "./entries";
-import { entityRef, mergeEntities, survivor } from "./entities";
+import { RESOLVE_LOCK, entityRef, mergeEntities, survivor } from "./entities";
 import { archiveGoal, rememberGoal } from "./memories";
 import { addDays, localDate, localParts, zonedToUtc } from "./time";
 import { acceptGoalTrack, acceptTrackOffer, archiveGoalTrack, entryMarkProblem, findTrack, markDayFromEntry, presentTrack, unmarkDayFromEntry } from "./tracks";
@@ -277,6 +277,9 @@ export async function ownerZone(conn: Db = db()): Promise<string> {
 /** Answers a question or a check-in with one of its choices. */
 export async function answerSuggestion(id: number, value: string, now = new Date()): Promise<SuggestionDecision> {
   const row = await db().transaction().execute(async (tx) => {
+    // Before the suggestion's own lock, in the order resolve takes them: a merge
+    // needs this one too, and resolve may be withdrawing this very question.
+    if (value.startsWith("merge:")) await sql`SELECT pg_advisory_xact_lock(${RESOLVE_LOCK})`.execute(tx);
     const current = await lock(id, tx);
     if (current.kind !== "question" && current.kind !== "check_in") throw invalid("Only a question can be answered. Accept or dismiss this one.");
     requirePending(current);

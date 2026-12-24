@@ -99,7 +99,7 @@ describe("the monthly model budget", () => {
     const llm = extracting();
     const embedding = new FakeEmbedding();
 
-    const entry = await ai.with({ llm, embedding }, async () => run(await textEntry(LONG)));
+    const entry = await ai.with({ llm, embedding }, async () => run(await textEntry(LONG, new Date().toISOString().slice(0, 10))));
     expect(llm.calls).toHaveLength(0);
     expect(embedding.purposes).toHaveLength(0);
     expect([entry.status, entry.status_detail]).toEqual(["failed", PAUSED]);

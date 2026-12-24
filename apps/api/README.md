@@ -806,7 +806,9 @@ IPv4 written as IPv6 as the IPv4 address); and, from everywhere together, once 3
 sign-ins have failed in 15 minutes, every failure gets the same `429 guarded`
 reply (the password alone is never confirmed then), while the right password
 and code together still sign in. The app asks for both at once when it sees
-`guarded`. So no one else's guessing keeps the owner out. Each attempt is
+`guarded`. So no one else's guessing keeps the owner out. A caller who has the password gets
+10 wrong app codes in 15 minutes, from everywhere together; then app codes stop
+working until the count falls, and a recovery code still signs in. Each attempt is
 counted before its check and taken back if it succeeds, so attempts made at
 once cannot all slip in under the limit, and a check takes the same work
 whichever secret was wrong, so its timing says no more than its reply.

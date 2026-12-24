@@ -4,7 +4,7 @@ import { AiError, TransientError, ai } from "../ai";
 import { RESOLUTION_SCHEMA } from "../ai/extraction-schemas";
 import { db, json, vector, type Db } from "../db";
 import type { EntityRow, PipelineRunRow, Rulebook } from "../db/schema";
-import { mergeEntities } from "../domain/entities";
+import { RESOLVE_LOCK, mergeEntities } from "../domain/entities";
 import { createEntity, learnAbout, liveEntities, liveEntity, nameKey, nameSimilarity, supersedeMoments } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
 import { activeMomentsOf, type ExtractOutput, type MentionCandidate } from "./extract";
@@ -38,7 +38,6 @@ interface ModelDecision {
 }
 
 /** The lock that keeps two entries from creating the same person at once. */
-const RESOLVE_LOCK = 4242001;
 
 export async function resolve(entryId: number, context: PassContext, options: { force?: boolean } = {}): Promise<PipelineRunRow | null> {
   const label = rulebookLabel(await fetchRulebook("resolve", context.versions.resolve));
