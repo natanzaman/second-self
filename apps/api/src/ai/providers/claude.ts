@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { readFileSync } from "node:fs";
 import { cost } from "../prices";
-import { AiError, NotConfigured, Refused, TransientError, type Accounting, type Completion, type Reading } from "../types";
+import { AiError, NotConfigured, Refused, TransientError, errorCode, paidFor, type Accounting, type Completion, type Reading } from "../types";
 import { READING_SCHEMA } from "../schemas";
 import { envKeyFrom } from "./http";
 
@@ -88,13 +88,15 @@ export class ClaudeProvider {
       },
       { type: "text", text: "Transcribe this page." },
     ]);
-    const data = this.parse(message) as { text?: string; uncertain?: { text: string; reason: string }[] };
-    return { text: data.text ?? "", uncertain: data.uncertain ?? [], ...this.accounting(message) };
+    const accounting = this.accounting(message);
+    const data = paidFor(accounting, () => this.parse(message)) as { text?: string; uncertain?: { text: string; reason: string }[] };
+    return { text: data.text ?? "", uncertain: data.uncertain ?? [], ...accounting };
   }
 
   async json(request: { instructions: string; input: string; schema: object; name?: string }): Promise<Completion> {
     const message = await this.request(request.instructions, request.schema, request.input);
-    return { data: this.parse(message), ...this.accounting(message) };
+    const accounting = this.accounting(message);
+    return { data: paidFor(accounting, () => this.parse(message)), ...accounting };
   }
 
   // A refused request retries on a substitute model server-side rather than
@@ -122,13 +124,13 @@ export class ClaudeProvider {
           );
         }
         if (this.workspace) {
-          throw new AiError(`Claude refused the workspace named by SECOND_SELF_ANTHROPIC_WORKSPACE_ID (400): ${error.apiMessage.slice(0, 300)}`);
+          throw new AiError(`Claude refused the workspace named by SECOND_SELF_ANTHROPIC_WORKSPACE_ID (400${errorCode(error.type)}). It must be a valid workspace id that this key may use.`);
         }
       }
       if (error instanceof Anthropic.APIError) {
         const status = error.status ?? 0;
         if (status >= 500) throw new TransientError(`Claude is unavailable right now (${status})`);
-        throw new AiError(`Claude rejected the request (${status}): ${error.message.slice(0, 300)}`);
+        throw new AiError(`Claude rejected the request (${status}${errorCode(error.type)})`);
       }
       throw error;
     }

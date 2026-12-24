@@ -86,6 +86,8 @@ export interface EntriesTable {
 export interface PipelineOwed {
   force: string[];
   versions: Record<string, number>;
+  /** What the chain has gathered so far, for its next job (see ChainJob in src/pipeline/index.ts). */
+  carried?: { failures: string[]; paused?: string; unfinished?: string[] };
 }
 
 export interface AssetsTable {

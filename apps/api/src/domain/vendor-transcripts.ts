@@ -17,6 +17,13 @@ export const VENDOR_CLEANUP_CRON = "*/15 * * * *";
  */
 export const STALE_PENDING_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * The part a recording sent whole is recorded under. Chunks count from 0, so a
+ * retry that cuts the recording up never takes the whole transcript for its
+ * first chunk's, or the other way round. (Until 2026-12-24 a whole one was 0 too.)
+ */
+export const WHOLE_FILE_PART = -1;
+
 /** The ledger for one input (and, for a recording sent in chunks, one chunk of it). */
 export function assetLedger(assetId: number | null, part = 0): TranscriptLedger {
   return {

@@ -1,3 +1,4 @@
+import { recordRun } from "../src/pipeline/pass";
 import { sql } from "kysely";
 import { describe, expect, test } from "vitest";
 import { AiError, ai } from "../src/ai";
@@ -41,6 +42,36 @@ const extracting = () =>
       return { extractions: moment ? [{ moment, mentions: [], items: [item("intention", "email the landlord", "email the landlord")] }] : [] };
     },
   });
+
+describe("what a run records it spent", () => {
+  test("a paid answer that was unusable counts though the rules split the entry", async () => {
+    const llm = new RoutedLlm({ segment: () => ({ moments: [{ first_sentence: 1, last_sentence: 2, label: "part" }] }) });
+    const entry = await ai.with({ llm }, async () => run(await textEntry(LONG)));
+    const [segment] = await runsOf(entry, "segment");
+    expect(segment!.output).toMatchObject({ method: "rules" });
+    expect(Number(segment!.cost_usd)).toBeCloseTo(0.003, 6);
+  });
+
+  test("every call counts once, reported by the pass or not; one of unknown price is said so and hides nothing", async () => {
+    const entry = await textEntry("A quiet day at home.");
+    const costs: (number | null)[] = [0.01, 0.02, null];
+    const llm = { provider: "fake", model: "fake", json: async () => ({ data: {}, provider: "fake", model: "fake", usage: {}, cost_usd: costs.shift()! }) };
+    const calls = (times: number, reported: number | null) =>
+      ai.with({ llm }, () =>
+        recordRun({ trigger: "upload", versions: {} }, { pass: "extract", entryId: entry.id, input: {} }, async () => {
+          for (let call = 0; call < times; call += 1) await ai.for("llm").json({ instructions: "", input: "", schema: {} });
+          return { output: {}, cost_usd: reported, usage: { input_tokens: 1 } };
+        }),
+      );
+    const both = await calls(2, 0.01);
+    expect([Number(both.cost_usd), both.usage]).toEqual([0.03, { input_tokens: 1 }]);
+    costs.unshift(0.04);
+    const mixed = await calls(2, null);
+    expect([Number(mixed.cost_usd), mixed.usage]).toEqual([0.04, { input_tokens: 1, unpriced_calls: 1 }]);
+    costs.push(null);
+    expect((await calls(1, null)).cost_usd).toBeNull();
+  });
+});
 
 describe("the monthly model budget", () => {
   test("a recording is not sent to the speech service once the month's budget is used up, and is read on a retry once it is raised", async () => {

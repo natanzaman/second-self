@@ -76,6 +76,8 @@ describe("AssemblyAI transcripts on record", () => {
     await ai.with({ speech_to_text: speech }, async () => {
       await expect(runEntry(entry)).rejects.toThrow(TransientError);
       expect(await rows()).toMatchObject([{ provider: "assemblyai", external_id: "tr_1", asset_id: asset.id, state: "pending" }]);
+      // Kept apart from the first chunk of the same recording: neither is resumed as the other.
+      expect(await assetLedger(asset.id, 0).pending("assemblyai")).toBeNull();
       expect(requests.filter((route) => route.startsWith("DELETE"))).toEqual([]);
       expect(JSON.stringify(await rows())).not.toContain("never-stored");
 

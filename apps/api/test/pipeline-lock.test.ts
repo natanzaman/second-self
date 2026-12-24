@@ -91,7 +91,7 @@ describe("an entry never stays processing for good", () => {
   test("when the first job cannot be queued, no chain is left on the entry without a job, and the entry says so", async () => {
     const entry = await textEntry("A quiet day.");
     await db().updateTable("entries").set({ status: "processing" }).where("id", "=", entry.id).execute();
-    const broken = { send: async () => { throw new Error("the queue is down"); }, work: async () => undefined, stop: async () => undefined };
+    const broken = { send: async () => { throw new Error("the queue is down"); }, work: async () => undefined, liveEntries: async () => new Set<number>(), stop: async () => undefined };
     setQueue(broken);
     try {
       await expect(enqueueProcessing(entry.id, { trigger: "upload", force: ["extract"] })).rejects.toThrow();

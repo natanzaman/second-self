@@ -1,7 +1,10 @@
 
 // What the pipeline can ask a model for, and how a provider answers.
 
-export class AiError extends Error {}
+export class AiError extends Error {
+  /** What the request cost, when the model answered (and was paid) but the answer could not be used. */
+  accounting?: Accounting;
+}
 /** No provider is configured for this capability. */
 export class NotConfigured extends AiError {}
 /** Rate limit, timeout, 5xx: worth retrying. */
@@ -25,6 +28,22 @@ export class VendorRejected extends AiError {
  * first is still transcribing.
  */
 export const SPEECH_BUDGET_MS = 90 * 60_000;
+
+/** Runs `read` on an answer already paid for; if it cannot be used, the error says what it cost. */
+export function paidFor<T>(accounting: Accounting, read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof AiError) error.accounting = accounting;
+    throw error;
+  }
+}
+
+/** A vendor's own name for an error, when it is a plain code. Its message is never repeated: it can quote the journal. */
+export function errorCode(...codes: unknown[]): string {
+  const code = codes.find((value) => typeof value === "string" && /^[\w.-]{1,64}$/.test(value));
+  return code ? `, ${String(code)}` : "";
+}
 
 export interface Accounting {
   provider: string;

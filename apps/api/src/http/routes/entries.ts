@@ -44,7 +44,8 @@ export function entryRoutes(app: FastifyInstance): void {
     const body = (request.body ?? {}) as { inputs?: unknown };
     const params = parse(createEntryRequest, { ...body, inputs: Array.isArray(body.inputs) ? body.inputs : [] });
     const { entry, created } = await createEntry(params);
-    if (created) await enqueueProcessing(entry.id, { trigger: "upload" });
+    // A repeat of a save whose processing was never queued (the process died in between) queues it now.
+    if (created || (entry.status === "saved" && !entry.pipeline_chain)) await enqueueProcessing(entry.id, { trigger: "upload" });
     return reply.code(created ? 201 : 200).send(await respond(entry.id));
   });
 
