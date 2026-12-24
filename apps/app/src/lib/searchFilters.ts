@@ -61,6 +61,25 @@ export function addressOf(query: string, filters: SearchFilters): Record<Address
   };
 }
 
+const KEYS: AddressKey[] = ["q", "kind", "when", "from", "to", "entity"];
+
+/** An address as one string, so two can be compared. Empty when it asks for nothing. */
+export function addressKey(address: Address): string {
+  return KEYS.flatMap((key) => (oneOf(address[key]) ? [`${key}=${encodeURIComponent(oneOf(address[key]))}`] : [])).join("&");
+}
+
+/**
+ * The search screen stays open once visited, so its address changes in two
+ * ways: the screen wrote it, or a link or the browser's Back brought another.
+ * `ours` holds the address last seen and those written since. A bare address,
+ * as the navigation has, asks for nothing: the search that was there stays.
+ */
+export function addressMoved(ours: string[], now: string): { ours: string[]; does: "nothing" | "follow" | "restore" } {
+  const at = ours.indexOf(now);
+  if (at !== -1) return { ours: ours.slice(at), does: "nothing" };
+  return { ours: [now], does: now === "" ? "restore" : "follow" };
+}
+
 /** Whether anything is narrowed. Two dates with neither filled in narrows nothing. */
 export function anyFilter(filters: SearchFilters): boolean {
   const { q: _q, ...rest } = addressOf("", filters);

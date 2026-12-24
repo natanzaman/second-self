@@ -76,7 +76,7 @@ html { color: #1c1a17; background: #fff; font: 17px/1.6 "Iowan Old Style", Palat
 body { max-width: 34em; margin: 0 auto; padding: 0 24px 80px; }
 h1, h2, h3 { font-weight: 600; line-height: 1.25; margin: 0; }
 .cover { min-height: 90vh; display: flex; flex-direction: column; justify-content: center; text-align: center; }
-.cover h1 { font-size: 2.4em; margin: 0.4em 0; }
+.cover h1 { font-size: 2.4em; margin: 0.4em 0; text-wrap: balance; }
 .cover p, .none { color: #666; }
 .month h2 { font-size: 1.7em; margin: 2em 0 1.4em; }
 .entry { margin: 0 0 2.4em; }
@@ -93,7 +93,9 @@ img { display: block; max-width: 100%; max-height: 90vh; margin: 0 auto; }
   h2, h3 { break-after: avoid; }
   p { orphans: 2; widows: 2; }
   figure { break-inside: avoid; }
-  img { max-height: 150mm; }
+  figure + p { break-before: avoid; }
+  /* Leaves room on the page for the words that go with it. */
+  img { max-height: 105mm; }
 }
 `;
 
@@ -165,7 +167,7 @@ export async function* bookPage(range: BookRange, entries: BookEntry[], conn: Db
 <body>
 <header class="cover">
 <p>Second Self</p>
-<h1>${title}</h1>
+<h1>${title.replace(/(\d) (?=\p{Lu})/gu, "$1\u00a0")}</h1>
 <p>${count}</p>
 </header>
 `;

@@ -199,10 +199,10 @@ describe("the book", () => {
 
   test("the cover names the days when they are not a whole year", async () => {
     await passage("One", "2026-03-02");
-    expect(await html("2026-03-01", "2026-06-04")).toContain("<h1>1 March to 4 June 2026</h1>");
-    expect(await html("2025-12-01", "2026-06-04")).toContain("<h1>1 December 2025 to 4 June 2026</h1>");
+    expect(await html("2026-03-01", "2026-06-04")).toContain("<h1>1\u00a0March to 4\u00a0June 2026</h1>");
+    expect(await html("2025-12-01", "2026-06-04")).toContain("<h1>1\u00a0December 2025 to 4\u00a0June 2026</h1>");
     const day = await html("2026-03-02", "2026-03-02");
-    expect(day).toContain("<h1>2 March 2026</h1>");
+    expect(day).toContain("<h1>2\u00a0March 2026</h1>");
     expect(day).toContain("1 entry");
   });
 
