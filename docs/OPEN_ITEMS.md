@@ -47,3 +47,4 @@ Sources: `docs/archive/HANDOFF.md` ("Waiting on Natan", "Known gaps") and `docs/
 - OI-60 (2026-12-24) [Natan] try the import with a real Day One and a real Apple Journal export; both readers were built from public descriptions and made-up zips -> docs/how-it-works/06-import.md
 - OI-61 (2026-12-24) [agent] after the first real reading, compare its cost with the estimate and correct `apps/api/src/imports/estimate.ts` -> docs/decisions/0010-import-old-journals.md
 - OI-62 (2026-12-24) [agent] check that Render's proxy takes a multi-GB upload in one PUT, and that the image has a working `heif-convert` (the Docker build checks it; not built here) -> apps/api/README.md
+- OI-63 (2026-12-24) [agent] an imported entry left out of a later request to read (other years chosen) answers only to the monthly budget when "Try again" is pressed on it, not to an import limit -> docs/how-it-works/06-import.md
