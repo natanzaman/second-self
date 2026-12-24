@@ -6,7 +6,6 @@ import { db, json } from "../src/db";
 import { currentRulebook } from "../src/domain/rulebooks";
 import { FakeEmbedding, FakeSpeech } from "./support/fake-ai";
 import { RoutedLlm, item, mention } from "./support/fake-extraction";
-import { recordRun } from "../src/pipeline/pass";
 import { createEntity } from "../src/domain/extraction";
 import { activeMoments, client, createOwner, firstAsset, mediaEntry, process as run, reload, runsOf, textEntry, today } from "./support/helpers";
 import { mediaFiles } from "./support/media-files";
