@@ -93,6 +93,7 @@ describe("the pipeline", () => {
     const output = (await runsOf(entry, "segment"))[0]!.output as { method: string; fallback_reason: string };
     expect(output.method).toBe("rules");
     expect(output.fallback_reason).toMatch("did not cover the whole entry");
+    expect(Number((await runsOf(entry, "segment"))[0]!.cost_usd)).toBe(0.002); // the answer was thrown away, not the money
     expect(await activeMoments(entry)).toHaveLength(2);
   });
 

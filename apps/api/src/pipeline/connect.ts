@@ -144,6 +144,7 @@ export async function summaryBasis(entity: Pick<EntityRow, "id" | "summary" | "s
     .select("output")
     .where("pass", "=", "connect")
     .where("status", "=", "succeeded")
+    .where(sql<boolean>`output ? 'summaries'`) // said for the index, which holds only these runs
     .where(sql<boolean>`output @> ${JSON.stringify({ summaries: [{ entity_id: entity.id }] })}::jsonb`)
     // "+ 0" so the index on the output is used: ordered by the id itself, Postgres may walk every run, newest first, looking for one that is not there.
     .orderBy(sql`id + 0`, "desc")
