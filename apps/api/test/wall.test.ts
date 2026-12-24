@@ -78,6 +78,17 @@ describe("the wall", () => {
     expect(page.items[0].entry.kind).toBe("text");
   });
 
+  test("a picture that came with an imported entry is a photo; a page added to it later is not", async () => {
+    const { entry, assets } = await photoEntry("2019-06-02");
+    await db().updateTable("entries").set({ ai_mode: "off" }).where("id", "=", entry.id).execute();
+    const added = await picture(entry, 1);
+    await db().updateTable("assets").set({ role: "addition" }).where("id", "=", added.id).execute();
+    const film = await filmEntry("2019-06-01");
+    await db().updateTable("entries").set({ ai_mode: "quiet" }).where("id", "=", film.entry.id).execute();
+    const taken = await photoEntry("2019-05-01");
+    expect((await wall()).items.map((item: any) => [item.input_id, item.photo])).toEqual([[assets[0]!.id, true], [added.id, undefined], [film.asset.id, undefined], [taken.assets[0]!.id, undefined]]);
+  });
+
   test("forty at a time, each once, even when an entry's pages fall across two", async () => {
     const all: number[] = [];
     for (const [day, pages] of [["2026-02-03", 38], ["2026-02-02", 5], ["2026-02-01", 39]] as const) all.push(...(await photoEntry(day, pages)).assets.map((asset) => asset.id));

@@ -128,6 +128,7 @@ interface BookInput {
   kind: InputKind;
   /** As it reads now; what was typed, when that has not been read yet. */
   text: string | null;
+  /** The picture, as the JPEG made for showing when it has one. */
   key: string | null;
 }
 
@@ -135,10 +136,12 @@ interface BookInput {
 async function* entryPieces(entry: BookEntry, conn: Db): AsyncGenerator<string> {
   yield `<h3><time datetime="${entry.occurred_on}">${inWords(entry.occurred_on, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</time></h3>\n`;
   const inputs = await sql<BookInput>`
-    SELECT assets.kind, coalesce(transcripts.text, assets.body) AS text, files.key
+    SELECT assets.kind, coalesce(transcripts.text, assets.body) AS text, (
+      SELECT files.key FROM files
+      WHERE files.asset_id = assets.id AND assets.kind = 'image' AND files.role IN ('original', 'display')
+      ORDER BY files.role = 'display' DESC, files.id LIMIT 1) AS key
     FROM assets
     LEFT JOIN transcripts ON transcripts.asset_id = assets.id AND transcripts.current
-    LEFT JOIN files ON files.asset_id = assets.id AND files.role = 'original' AND assets.kind = 'image'
     WHERE assets.entry_id = ${entry.id}
     ORDER BY assets.position, assets.id`.execute(conn);
 

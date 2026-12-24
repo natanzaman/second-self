@@ -44,7 +44,7 @@ export function isNear(top: number, height: number, screen: number): boolean {
 }
 
 /** "Film, 1:05, 3 March. How it begins" */
-export function tileLabel({ kind, duration_ms, entry }: WallItem): string {
-  const what = [kind === "video" ? "Film" : "Page", kind === "video" && duration(duration_ms), dayAndMonth(entry.occurred_on)].filter(Boolean).join(", ");
+export function tileLabel({ kind, photo, duration_ms, entry }: WallItem): string {
+  const what = [kind === "video" ? "Film" : photo ? "Photo" : "Page", kind === "video" && duration(duration_ms), dayAndMonth(entry.occurred_on)].filter(Boolean).join(", ");
   return entry.preview ? `${what}. ${entry.preview}` : what;
 }
