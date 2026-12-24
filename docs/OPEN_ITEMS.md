@@ -29,7 +29,6 @@ Sources: `docs/archive/HANDOFF.md` ("Waiting on Natan", "Known gaps") and `docs/
 
 ## Waiting on Natan
 - OI-57 (2026-12-24) [Natan]: a sealed letter hides its text in the app, but the full export includes it, because an export is complete. Confirm or change. From: docs/how-it-works/05-look-back.md.
-- OI-45 (2026-12-24) [Natan]: a lost authenticator cannot be replaced: after the 8 recovery codes there is no way in. Allow password plus a recovery code to set up a new one? From: docs/progress.md "Opus review".
 - OI-3 (2026-11-29) [Natan]: run the iPhone app in the simulator on the Mac, following `docs/archive/handoff-ios-simulator-check.md` (put the result in docs/STATUS.md, not the closed log), then a development build on his iPhone. From: docs/archive/HANDOFF.md "Waiting on Natan" 3.
 - OI-2 (2026-11-29): Gemini billing: the key is on the free tier, where Google may use what is sent. Enable billing on its project before real entries, or set `AI_EMBEDDING=openai:text-embedding-3-small`. From: docs/FINDINGS.md F-2026-11-29-1.
 - OI-4 (2026-11-29): real entries: a few voice entries and a handwritten page of his own, to compare the speech services (`npm run speech:compare`) and test handwriting for real. From: docs/archive/HANDOFF.md "Waiting on Natan" 2.

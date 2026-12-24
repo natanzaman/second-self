@@ -32,3 +32,4 @@ Lines below were collected on 2026-12-04 from the speech report and the old sess
 - F-2026-12-23-3: Capture and Today are tabs that stay mounted, so their date stayed on the day they were first shown and the next morning's entries were filed under yesterday. Evidence: docs/reports/review-2026-12-23-fable.md
 - F-2026-12-23-4: the service worker copied a page answer after an await, which always throws, so the kept offline page never updated. Evidence: docs/reports/review-2026-12-23-fable.md
 - F-2026-12-23-5: react-native-web 0.21 ignores `hitSlop`, so touch targets widened that way change nothing on the web; on iOS a parent the same height as a text link clips its slop. Evidence: docs/reports/review-2026-12-23-fable.md
+- F-2026-12-24-32: a sign-in hit was counted and taken off by its time, but the clock was read twice, so now and then a success stayed counted as a failure (seen as one flaky GitHub check on main e545060). Fixed in apps/api/src/auth/throttle.ts.

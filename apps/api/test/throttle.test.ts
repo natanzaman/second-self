@@ -130,6 +130,14 @@ describe("the caller's address", () => {
   });
 });
 
+test("a reserved hit comes off again even when the clock moves on while it is being counted", () => {
+  let time = 1_000;
+  const throttle = new Throttle(2, 60_000, { now: () => time++ });
+  for (let attempt = 0; attempt < 3; attempt += 1) throttle.reserve("k").release();
+  expect(throttle.hitsHeld("k")).toBe(0);
+  expect(throttle.full("k")).toBe(false);
+});
+
 describe("guessing from everywhere", () => {
   /** Wrong guesses from many addresses, a few each, under every per-address limit. */
   async function flood(server: FastifyInstance, owner: Owner, guesses: number) {

@@ -3,7 +3,10 @@ import type {
   ApiErrorBody,
   ChangePasswordRequest,
   ChangePasswordResponse,
+  ConfirmNewAuthenticatorRequest,
   EndSessionsRequest,
+  NewAuthenticatorRequest,
+  NewAuthenticatorResponse,
   NewRecoveryCodesRequest,
   RecoveryCodesResponse,
   SessionsResponse,
@@ -48,10 +51,22 @@ export class OfflineError extends Error {
   }
 }
 
+/** What went wrong, in words for the screen. */
+export function describe(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof OfflineError) return "Can't reach the journal. Check your connection and try again.";
+  return "Something went wrong. Try again.";
+}
+
 let csrfToken = "";
 let bearer: string | null = null;
 let bearerLoaded = !native;
 let onSignedOut: (() => void) | null = null;
+/** True while this device's session is being swapped for a new one. */
+let replacingSession = false;
+
+/** What the current session authenticates with; it changes when the session does. */
+const credential = () => (native ? bearer : csrfToken);
 
 export function whenSignedOut(handler: () => void) {
   onSignedOut = handler;
@@ -90,6 +105,7 @@ const TIMEOUT_MS = 30_000;
 export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   await ready();
   const method = options.method ?? "GET";
+  const sentWith = credential();
   const headers: Record<string, string> = { Accept: "application/json", ...authHeaders(method) };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
 
@@ -119,7 +135,8 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   if (typeof data.csrf_token === "string") csrfToken = data.csrf_token;
 
   if (!response.ok) {
-    if (response.status === 401 && data.error === "signed_out") {
+    // Refused because a new session has taken the old one's place is not signed out.
+    if (response.status === 401 && data.error === "signed_out" && !replacingSession && sentWith === credential()) {
       if (native && bearer) {
         bearer = null;
         await tokens.clear();
@@ -188,6 +205,30 @@ export async function confirmSetup(request: Omit<SetupConfirmRequest, "session">
   });
   await keepToken(result.token);
   return result;
+}
+
+/** For a lost phone: starts setting up a new authenticator app. Changes nothing yet. */
+export function startNewAuthenticator(request: Omit<NewAuthenticatorRequest, "session">): Promise<NewAuthenticatorResponse> {
+  return api<NewAuthenticatorResponse>("/api/authenticator", {
+    method: "POST",
+    body: { ...request, session: native ? "token" : "cookie" } satisfies NewAuthenticatorRequest,
+  });
+}
+
+/** Switches to the new app. Every session ends, and this device gets a new one in its place. */
+export async function confirmNewAuthenticator(request: Omit<ConfirmNewAuthenticatorRequest, "session">): Promise<SetupConfirmResponse> {
+  replacingSession = true;
+  try {
+    const result = await api<SetupConfirmResponse>("/api/authenticator/confirm", {
+      method: "POST",
+      body: { ...request, session: native ? "token" : "cookie" } satisfies ConfirmNewAuthenticatorRequest,
+    });
+    await removeItem(LEAVING); // as in signIn
+    await keepToken(result.token);
+    return result;
+  } finally {
+    replacingSession = false;
+  }
 }
 
 /** Runs every step; one that fails does not stop the others. */

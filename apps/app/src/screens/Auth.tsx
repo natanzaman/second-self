@@ -3,19 +3,15 @@ import * as Clipboard from "expo-clipboard";
 import { useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ApiError, confirmSetup, OfflineError, signIn, startSetup } from "../lib/api";
+import { ApiError, confirmSetup, describe, signIn, startSetup } from "../lib/api";
+import { keepNotifications } from "../lib/newAuthenticator";
 import { useSession } from "../session";
 import { displayType, size, space, useTheme } from "../theme";
 import { Button, Field, LinkText, Notice, Row } from "../ui/controls";
-import { QrCode } from "../ui/QrCode";
+import { Enrollment } from "../ui/Enrollment";
 import { RecoveryCodes } from "../ui/RecoveryCodes";
 import { T } from "../ui/Text";
-
-function describe(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof OfflineError) return "Can't reach the journal. Check your connection and try again.";
-  return "Something went wrong. Try again.";
-}
+import { NewAuthenticator, UnsavedCodesNotice, useNewAuthenticator } from "./NewAuthenticator";
 
 function AuthFrame({ title, children }: { title: string; children: ReactNode }) {
   const theme = useTheme();
@@ -64,6 +60,7 @@ export function SignIn() {
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"password" | "code" | "recovery">("password");
   const [endOthers, setEndOthers] = useState(false);
+  const [lostPhone, setLostPhone] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -79,6 +76,7 @@ export function SignIn() {
         recovery_code: step === "recovery" ? code : undefined,
         end_other_sessions: step !== "password" && endOthers ? true : undefined,
       });
+      void keepNotifications(); // forgotten if a new authenticator app was set up elsewhere
       await session.refresh();
     } catch (error) {
       if (error instanceof ApiError && error.code === "otp_required") {
@@ -104,8 +102,13 @@ export function SignIn() {
     setProblem(null);
   };
 
+  if (lostPhone) return <LostPhone email={email} password={password} recoveryCode={code} onBack={() => setLostPhone(false)} />;
+
   return (
     <AuthFrame title="Second Self">
+      <UnsavedCodesNotice>
+        A new authenticator app may be in place without its new recovery codes having been saved. Sign in with a code from the new app, then make new recovery codes in Settings.
+      </UnsavedCodesNotice>
       {step === "password" ? (
         <View style={{ gap: 16 }}>
           <Field label="Email" value={email} onChangeText={setEmail} autoFocus autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="username" textContentType="username" returnKeyType="next" />
@@ -139,6 +142,28 @@ export function SignIn() {
         {step === "code" && <LinkText label="Use a recovery code" onPress={() => swap("recovery")} />}
         {step === "recovery" && <LinkText label="Use the app code" onPress={() => swap("code")} />}
       </Row>
+      {step === "recovery" && (
+        <LinkText
+          variant="small"
+          label="Lost your phone? Set up a new authenticator app"
+          onPress={() => {
+            setProblem(null);
+            setLostPhone(true);
+          }}
+        />
+      )}
+    </AuthFrame>
+  );
+}
+
+/** A new authenticator app from the sign-in screen. The session is read again only once the new recovery codes are saved, so they stay on screen. */
+function LostPhone({ email, password, recoveryCode, onBack }: { email: string; password: string; recoveryCode: string; onBack: () => void }) {
+  const session = useSession();
+  const flow = useNewAuthenticator({ email, password, recoveryCode });
+  return (
+    <AuthFrame title={flow.codes ? "Keep these somewhere safe" : "New authenticator app"}>
+      <NewAuthenticator flow={flow} askEmail onSaved={() => void session.refresh()} />
+      {!flow.codes && !flow.busy && <LinkText label="Back to signing in" onPress={onBack} />}
     </AuthFrame>
   );
 }
@@ -215,13 +240,7 @@ export function SetUp() {
     return (
       <AuthFrame title="Add the second factor">
         <T>Scan this with an authenticator app, then enter the six-digit code it shows.</T>
-        <QrCode svg={enrollment.qr_svg} />
-        <T variant="small" soft>
-          Can't scan? Enter this key by hand:{" "}
-          <T variant="small" weight="bold" selectable testID="otp-secret">
-            {enrollment.secret}
-          </T>
-        </T>
+        <Enrollment svg={enrollment.qr_svg} secret={enrollment.secret} />
         <Field
           label="Code from the app"
           value={code}

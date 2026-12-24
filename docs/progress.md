@@ -56,9 +56,20 @@ Why: Natan said yes to merging tonight's work as each piece passes its checks (2
 Checks on the combined code: npm test 605 API + 118 app passing, typecheck clean, build clean; browser checks installed.cjs, tracks-ticks.cjs, phase2-screens.cjs, tracks.cjs and smoke.cjs pass.
 Not verified: journey.cjs (needs a speech model); nothing on a phone; no fix re-check.
 
+
+## 2026-12-24 A new authenticator app for a lost phone (OI-45)
+What: the password and a recovery code set up a new authenticator app, from the sign-in screen ("Lost your phone?") and from Settings: `POST /api/authenticator` (changes nothing) and `POST /api/authenticator/confirm` (new secret, 8 new recovery codes, every session ended, this client signed in afresh, all in one transaction). It also works when the stored secret cannot be decrypted. The app no longer takes a request refused with the replaced session as being signed out. Decision 0009. Why: a lost phone was a permanent lockout once the recovery codes ran out; Natan approved it on 2026-12-24. Checks: `test/new-authenticator.test.ts` in the API (21) and the app (8), and `account-security.cjs` in a browser. Not verified: nothing on a phone; the full API suite was left to the orchestrator.
+
 ## 2026-12-24 Look back, letters, chapters, decisions, wall, book, filters, quick jump, Listen back, cues
 What: eleven features asked for as "deaming and research for new features", listed in `docs/how-it-works/05-look-back.md`. Migrations 014 and 015 (012 and 013 belong to other branches of the same evening).
 Why: research says people underrate how much they will enjoy meeting ordinary days again; the ranked list and sources: https://claude.ai/artifact/BxAztCyBW4aZaYBa7bQ4ph
 Reviews: Opus 5.6 on the look back piece (8 findings) and on the server (7), Fable 5.2 on the app (10). Fixed with tests except the ones in OI-50, OI-52, OI-54 and OI-56; the export of sealed letters is kept (OI-57). The fixes themselves had no second look.
 Checks, joined with all of the evening's other work: 790 API and 269 app tests, typecheck and build; browser checks look-back, keepsakes, find, listen, tracks and phase2-screens.
 Not verified: anything on an iPhone; echoes on real entries (OI-50).
+
+## 2026-12-24 New authenticator app: review fixes (OI-46 closed)
+What: (1) a request already in flight when the authenticator or the password is replaced writes nothing afterwards: new recovery codes, a new password, signing other devices out, sign-in's session and a device's registration are written in one transaction that locks the account and checks that the secrets (and the session) they were allowed by still stand. (2) A lost confirm reply, or a page closed on the codes, no longer leaves the owner unaware that the old recovery codes are dead: the app says so and keeps a note until new ones are saved. (3) "Back to signing in" is gone while the confirm is on its way. (4) The switch stops notifications to every device; a device that had them on registers again by itself after the switch or its next sign-in. Why: the Opus review of the new-authenticator flow. Checks: `test/new-authenticator.test.ts` in the API, `test/new-authenticator-screen.test.ts` in the app, `account-security.cjs` in a browser. Not verified: nothing on a phone.
+
+## 2026-12-24 Sign-in count: a success could stay counted as a failure
+What: `Throttle.reserve` read the clock twice; when the millisecond changed in between, `release` did not find the hit. It now uses one reading. Regression test in `apps/api/test/throttle.test.ts`, seen failing first.
+Why: GitHub's checks on main `e545060` (the new authenticator app) failed on it by chance, which held that deploy; the same commit passed on its branch.
