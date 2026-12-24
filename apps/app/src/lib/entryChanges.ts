@@ -1,4 +1,4 @@
-import type { EntryChanges, EntryTick, SuggestionProposal } from "@second-self/shared";
+import type { EntryChanges, EntryTick, Suggestion, SuggestionProposal } from "@second-self/shared";
 import { dayAndMonth, relativeDay, weekday } from "./dates";
 
 // What an entry ticked or closed by itself, and the done checks it left to
@@ -32,6 +32,19 @@ export function checkQuestion(proposal: SuggestionProposal): string {
   if (proposal.state === "slipped") return `Mark a slip on ${title}${day}?`;
   if (proposal.state === "kept") return `Count ${title} as kept${day}?`;
   return `Mark ${title}${day}${amountText(proposal.amount)}?`;
+}
+
+/** The changes with one done check as it now stands, every other line left as it is. */
+export function replaceCheck(changes: EntryChanges, next: Suggestion): EntryChanges {
+  return { ...changes, checks: changes.checks.map((check) => (check.id === next.id ? next : check)) };
+}
+
+/** What the changes now are, or how to get there from what they are when it is applied. */
+export type ChangesUpdate = EntryChanges | ((current: EntryChanges) => EntryChanges);
+
+/** The waiting entries with one entry's changes updated; a reply for an entry no longer waiting changes nothing. */
+export function updateEntryChanges(queue: { entryId: number; changes: EntryChanges }[], entryId: number, next: ChangesUpdate): { entryId: number; changes: EntryChanges }[] {
+  return queue.map((item) => (item.entryId === entryId ? { ...item, changes: typeof next === "function" ? next(item.changes) : next } : item));
 }
 
 /** Whether the sheet has anything to show: something still ticked, or a check to answer. */

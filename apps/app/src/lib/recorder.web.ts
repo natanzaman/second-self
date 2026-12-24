@@ -1,6 +1,6 @@
 import { today } from "./dates";
 import { finishRecording, markRecording, newId, put, remove, type OutboxItem } from "./outbox";
-import { appendChunk } from "./outbox/device.web";
+import { appendChunk, recordingLock } from "./outbox/device.web";
 import { PermissionDenied, type Recording, type RecordingOptions } from "./recorder.types";
 
 export { PermissionDenied, type Recording, type RecordingOptions } from "./recorder.types";
@@ -59,16 +59,32 @@ export async function startRecording(options: RecordingOptions): Promise<Recordi
     occurredAt: new Date(startedAt).toISOString(),
     inputs: [{ kind: options.video ? "video" : "audio", mime, name: `recording-${id.slice(0, 8)}.${EXTENSIONS[mime] ?? "webm"}` }],
   };
-  await put(item);
+  // Held before the item can be seen, so another tab never takes it for one
+  // that was cut off. The browser lets go of it if this tab dies.
+  const releaseLock = await holdLock(recordingLock(id));
+  try {
+    await put(item);
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    releaseLock();
+    throw error;
+  }
   markRecording(id, true);
 
-  // Each slice goes to disk in order as it arrives.
+  // Each slice goes to disk in order as it arrives. When one cannot be kept (a
+  // full disk) the recording stops there: anything after the gap would not play.
   let seq = 0;
+  let lost = false;
   let writes: Promise<unknown> = Promise.resolve();
   recorder.addEventListener("dataavailable", (event) => {
     if (event.data.size === 0) return;
     const index = seq++;
-    writes = writes.then(() => appendChunk(id, 0, index, event.data)).catch(() => undefined);
+    writes = writes
+      .then(() => (lost ? undefined : appendChunk(id, 0, index, event.data)))
+      .catch(() => {
+        lost = true;
+        if (recorder.state !== "inactive") recorder.stop();
+      });
   });
 
   const meter = createMeter(stream);
@@ -86,12 +102,18 @@ export async function startRecording(options: RecordingOptions): Promise<Recordi
       stream.getTracks().forEach((track) => track.stop());
       meter.close();
       releaseWakeLock();
-      markRecording(id, false);
     }));
 
   const save = async () => {
     await finish();
-    await finishRecording(id, { inputs: [{ ...item.inputs[0], durationMs: Date.now() - startedAt }] });
+    try {
+      await finishRecording(id, {
+        inputs: [{ ...item.inputs[0], durationMs: Date.now() - startedAt }],
+        ...(lost && { state: "failed", error: "This device couldn't store any more, so the recording stopped early. What it kept is still here." }),
+      });
+    } finally {
+      releaseLock();
+    }
   };
 
   // The browser can end a recording on its own, for instance when the
@@ -99,7 +121,8 @@ export async function startRecording(options: RecordingOptions): Promise<Recordi
   let stopping = false;
   const interrupted = new Promise<void>((resolve) => {
     recorder.addEventListener("stop", () => {
-      if (!stopping) void save().then(resolve);
+      // If the item cannot be updated it is still listed, and sent later as one cut off.
+      if (!stopping) void save().catch(() => undefined).then(resolve);
     });
   });
 
@@ -116,9 +139,25 @@ export async function startRecording(options: RecordingOptions): Promise<Recordi
     async discard() {
       stopping = true;
       await finish();
-      await remove(id);
+      // Gone from the outbox first: unmarked while still listed, it would be sent.
+      try {
+        await remove(id);
+      } finally {
+        markRecording(id, false);
+        releaseLock();
+      }
     },
   };
+}
+
+/** Holds a Web Lock until the returned function is called. Does nothing where the browser has none. */
+function holdLock(name: string): Promise<() => void> {
+  return new Promise((held) => {
+    if (!navigator.locks) return held(() => undefined);
+    navigator.locks
+      .request(name, () => new Promise<void>((release) => held(release)))
+      .catch(() => held(() => undefined));
+  });
 }
 
 function createMeter(stream: MediaStream): { level(): number; close(): void } {

@@ -1,11 +1,13 @@
 import type { AcceptSuggestionsRequest, ExtractedItem, PartOfDay, Reminder, ScheduleItem, Suggestion, Task, Today as TodayData } from "@second-self/shared";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { dayAndMonth, relativeDay, today, toISODate, weekday } from "../lib/dates";
 import { setInboxCount, useInboxCount } from "../lib/inbox";
 import { syncLocalReminders } from "../lib/localReminders";
+import { shortQuote } from "../lib/quote";
+import { useForeground } from "../lib/useForeground";
 import { clockText, dayText, entryPhrase, lowerFirst, momentText, slotText } from "../lib/when";
 import { displayType, size, useTheme } from "../theme";
 import { Button, LinkText, Notice, Row } from "../ui/controls";
@@ -38,27 +40,52 @@ export function Today() {
   const [open, setOpen] = useState<Open>(null);
   const [confirming, setConfirming] = useState(false);
 
+  // The day on show now, for answers that arrive after it changed.
+  const wanted = useRef(date);
+  // Another day was picked; otherwise the screen follows the calendar.
+  const picked = useRef(false);
+  // A form is open: moving to another day would close it and lose what was typed.
+  const formOpen = useRef(false);
+  formOpen.current = open !== null;
+
   const load = useCallback(async (day: string) => {
     try {
       const next = await api<TodayData>(`/api/today?date=${day}`);
+      if (wanted.current !== day) return;
       setData(next);
       setInboxCount(next.inbox_count);
       setProblem(null);
     } catch (error) {
+      if (wanted.current !== day) return;
       setProblem(error instanceof OfflineError ? "No connection. Your day will load when you're back online." : "Your day couldn't be loaded.");
     }
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      void load(date);
-    }, [load, date]),
-  );
-
-  function pick(day: string) {
+  const show = useCallback((day: string) => {
+    wanted.current = day;
     setData(null);
     setOpen(null);
     setDate(day);
+  }, []);
+
+  /** The tab stays mounted overnight: moves on to the new day, unless another day was picked or a form is open. True when it moved. */
+  const followToday = useCallback(() => {
+    if (picked.current || formOpen.current || wanted.current === today()) return false;
+    show(today());
+    return true;
+  }, [show]);
+
+  useFocusEffect(
+    useCallback(() => {
+      // Moving on changes the date, which runs this again to load it.
+      if (!followToday()) void load(date);
+    }, [followToday, load, date]),
+  );
+  useForeground(followToday);
+
+  function pick(day: string) {
+    picked.current = day !== today();
+    show(day);
   }
 
   /** Makes one change, then shows the day as the journal now has it. */
@@ -66,7 +93,7 @@ export function Today() {
     try {
       await api(path, { method, body: body ?? {} });
       setProblem(null);
-      await load(date);
+      await load(wanted.current);
       void syncLocalReminders();
     } catch (error) {
       setProblem(failureText(error));
@@ -75,7 +102,7 @@ export function Today() {
 
   const saved = () => {
     setOpen(null);
-    void load(date);
+    void load(wanted.current);
     void syncLocalReminders();
   };
 
@@ -90,7 +117,7 @@ export function Today() {
   function planChanged(next: Suggestion) {
     setData((current) => current && { ...current, plan: current.plan.map((group) => ({ ...group, suggestions: group.suggestions.map((suggestion) => (suggestion.id === next.id ? next : suggestion)) })) });
     // An edited line was accepted on its own: it now belongs to the schedule.
-    if (next.status === "accepted") void load(date);
+    if (next.status === "accepted") void load(wanted.current);
   }
 
   // A form for something new is open (as opposed to one changing an existing line).
@@ -317,8 +344,7 @@ function Line({ testID, lead, title, settled, source, children }: LineProps) {
 function FromJournal({ source }: { source: { moment_id: number; entry_id: number; quote: string } }) {
   const router = useRouter();
   // The quote is the whole passage; a line of it is enough here, and the link opens the rest.
-  const words = source.quote.replace(/\s+/g, " ").trim();
-  const quote = words.length > 110 ? `${words.slice(0, words.lastIndexOf(" ", 110))}…` : words;
+  const quote = shortQuote(source.quote);
   return (
     <T variant="small" soft testID="from-journal">
       From what you wrote: "{quote}" <LinkText variant="small" label="Open the passage" onPress={() => router.navigate(`/entries/${source.entry_id}?moment=${source.moment_id}`)} />

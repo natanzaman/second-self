@@ -23,6 +23,7 @@ function useSaving(onDone: () => void) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   async function save(work: () => Promise<unknown>) {
+    if (busy) return; // "Drop this task" is a link, with no disabled state
     setBusy(true);
     setProblem(null);
     try {

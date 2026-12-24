@@ -83,6 +83,8 @@ export function Chip({ label, selected, onPress, dashed, action, accessibilityLa
       {...(isAction ? null : { "aria-checked": !!selected })}
       accessibilityLabel={accessibilityLabel ?? label}
       testID={testID}
+      // 44 high; chips sit 6 or more apart, so this never covers the next one.
+      hitSlop={{ top: 5, bottom: 5, left: 3, right: 3 }}
       onPress={onPress}
       style={({ pressed }) => ({
         minHeight: 34,
@@ -253,6 +255,7 @@ export function RoundButton({ label, glyph, onPress, disabled, side = 44, testID
       accessibilityState={{ disabled: !!disabled }}
       testID={testID}
       disabled={disabled}
+      hitSlop={Math.max(0, (44 - side) / 2)}
       onPress={onPress}
       style={({ pressed }) => ({
         width: side,

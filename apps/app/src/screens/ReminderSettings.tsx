@@ -2,7 +2,7 @@ import type { SessionState, UpdateAccountRequest } from "@second-self/shared";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { Platform, Pressable, View, type AccessibilityActionEvent } from "react-native";
-import { api, ApiError, loadSession } from "../lib/api";
+import { api, ApiError, loadSession, OfflineError } from "../lib/api";
 import { useTheme } from "../theme";
 import { Button } from "../ui/controls";
 import { Section } from "../ui/Shell";
@@ -53,7 +53,9 @@ export function ReminderSettings() {
   const { colors } = useTheme();
   const [shown, setShown] = useState<Reminders | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [unreachable, setUnreachable] = useState(false);
+  /** Why the settings could not be loaded; null while loading or once they have. */
+  const [loadProblem, setLoadProblem] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   /** The last values the server confirmed, to go back to when a save fails. */
   const confirmed = useRef<Reminders | null>(null);
   /** Changes made while a save is on its way, sent together as soon as it answers. */
@@ -71,9 +73,10 @@ export function ReminderSettings() {
           const reminders = session.user?.reminders ?? null;
           confirmed.current = reminders;
           setShown(reminders);
-          setUnreachable(false);
+          setLoadProblem(null);
+          setLoaded(true);
         })
-        .catch(() => setUnreachable(true));
+        .catch((error: unknown) => setLoadProblem(error instanceof OfflineError ? "No connection." : "Your reminder settings couldn't be loaded."));
     }, []),
   );
 
@@ -107,11 +110,12 @@ export function ReminderSettings() {
   }
 
   if (!shown) {
-    return unreachable ? (
+    // Loaded without any: a server that has no reminder settings to show.
+    return loaded && !loadProblem ? null : (
       <Section title="Reminders">
-        <T soft>No connection.</T>
+        <T soft>{loadProblem ?? "Loading"}</T>
       </Section>
-    ) : null;
+    );
   }
 
   // Landing on the default stores "use the default", not a copy of it.

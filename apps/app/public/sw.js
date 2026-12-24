@@ -48,9 +48,19 @@ self.addEventListener("fetch", (event) => {
       fetch(request)
         .then((response) => {
           if (response.ok) {
-            // Copied before the page starts reading it: a body in use cannot be cloned.
+            // Copied now: once the page starts reading the answer it can no longer be copied.
             const copy = response.clone();
-            event.waitUntil(caches.open(SHELL).then((cache) => cache.put("/", copy)));
+            event.waitUntil(
+              caches
+                .open(SHELL)
+                .then((cache) => cache.put("/", copy))
+                .catch(() => undefined),
+            );
+            return response;
+          }
+          // The server is restarting (a deploy): open the kept app instead of the host's error page.
+          if (response.status >= 502 && response.status <= 504) {
+            return caches.match("/", { cacheName: SHELL }).then((cached) => cached ?? response);
           }
           return response;
         })

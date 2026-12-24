@@ -14,6 +14,7 @@ Every open check was closed as PASS or WAIVED on 2026-12-03 (table in `docs/arch
 
 ## In progress
 - Motion layer (2026-12-24, `docs/how-it-works/04-motion.md`): springy buttons, rows and the record key, a sliding tab indicator, ticks that pop, screen and look fades; seen in the browser only.
+- 2026-12-23 whole-app review (Fable 5.2 and Opus 5.6). The app-side fixes (outbox, capture, Entry, Today, Track, the entry-changes sheet, sign-out, the offline page) are on main; what is left is OI-25 to OI-27. Server findings are with the Opus thread: `docs/reports/review-2026-12-23-fable.md`.
 
 ## Next step
 Natan picks the next piece.

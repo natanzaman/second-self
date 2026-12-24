@@ -14,7 +14,7 @@ import type {
   SetupResponse,
   SignInRequest,
 } from "@second-self/shared";
-import { tokens } from "./storage";
+import { getItem, removeItem, setItem, tokens } from "./storage";
 
 // Every call the app makes goes through here.
 //
@@ -84,6 +84,9 @@ export function authHeaders(method = "GET"): Record<string, string> {
   return method === "GET" ? {} : { "X-CSRF-Token": csrfToken };
 }
 
+/** A request that has not finished by then never will: it counts as offline. */
+const TIMEOUT_MS = 30_000;
+
 export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   await ready();
   const method = options.method ?? "GET";
@@ -91,21 +94,28 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
 
   let response: Response;
+  let data: Partial<ApiErrorBody> & { csrf_token?: unknown };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     response = await fetch(absoluteUrl(path), {
       method,
       headers,
       credentials: native ? "omit" : "same-origin",
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: controller.signal,
     });
+    data = (await response.json().catch(() => ({}))) as typeof data;
+    if (controller.signal.aborted) throw new OfflineError(); // cut off part-way through the reply
   } catch {
     throw new OfflineError();
+  } finally {
+    clearTimeout(timer);
   }
 
   // A proxy or the service worker answering in the server's place is not an answer.
   if (response.status >= 502 && response.status <= 504) throw new OfflineError();
 
-  const data = (await response.json().catch(() => ({}))) as Partial<ApiErrorBody> & { csrf_token?: unknown };
   if (typeof data.csrf_token === "string") csrfToken = data.csrf_token;
 
   if (!response.ok) {
@@ -128,8 +138,28 @@ async function keepToken(token: string | undefined) {
   await tokens.set(token);
 }
 
-export function loadSession(): Promise<SessionState> {
-  return api<SessionState>("/api/session");
+/** Set from the moment you sign out until the server is known to have ended the session. */
+const LEAVING = "signing-out";
+
+/** True while you have signed out here but the server may still hold the session. */
+export async function signOutPending(): Promise<boolean> {
+  return (await getItem(LEAVING)) !== null;
+}
+
+/**
+ * The session as the server has it. In the browser a sign-out made offline
+ * leaves the cookie live, so that session is ended here, not signed back in to.
+ */
+export async function loadSession(): Promise<SessionState> {
+  let session = await api<SessionState>("/api/session");
+  if (await signOutPending()) {
+    if (session.state === "signed_in") {
+      await api("/api/session", { method: "DELETE" });
+      session = await api<SessionState>("/api/session");
+    }
+    await removeItem(LEAVING);
+  }
+  return session;
 }
 
 /** Signs in. The phone asks for a token session; the browser gets its cookie. */
@@ -138,6 +168,7 @@ export async function signIn(credentials: Omit<SignInRequest, "session">): Promi
     method: "POST",
     body: { ...credentials, session: native ? "token" : "cookie" } satisfies SignInRequest,
   });
+  await removeItem(LEAVING); // this is a new session, not the one signed out of
   await keepToken(session.token);
   return session;
 }
@@ -159,12 +190,37 @@ export async function confirmSetup(request: Omit<SetupConfirmRequest, "session">
   return result;
 }
 
-export async function signOut(): Promise<void> {
-  await api("/api/session", { method: "DELETE" }).catch(() => undefined);
+/** Runs every step; one that fails does not stop the others. */
+export async function runCleanUp(steps: (() => unknown)[]): Promise<void> {
+  for (const step of steps) {
+    try {
+      await step();
+    } catch {
+      // The rest still has to be cleared.
+    }
+  }
+}
+
+/**
+ * Signs this device out and clears what is yours from it: the saved text draft
+ * (DRAFT in WritePanel.tsx) and whatever `steps` clear. Captures still waiting
+ * in the outbox stay. False when the server did not confirm the session ended.
+ */
+export async function signOut(steps: (() => unknown)[] = []): Promise<boolean> {
+  await setItem(LEAVING, "1");
+  await runCleanUp([() => removeItem("draft"), ...steps]);
+  const confirmed = await api("/api/session", { method: "DELETE" }).then(
+    () => true,
+    (error: unknown) => error instanceof ApiError && error.status === 401, // it had already ended
+  );
+  // Also when the server could not be told: this device no longer counts as
+  // signed in when it is next opened offline (REMEMBERED in session.tsx).
+  await removeItem("signed-in");
   if (native) {
     bearer = null;
     await tokens.clear();
   }
+  return confirmed;
 }
 
 // --- the owner's account --------------------------------------------------------

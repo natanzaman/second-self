@@ -74,3 +74,11 @@ export async function exportEverything(): Promise<void> {
   link.click();
   link.remove();
 }
+
+/**
+ * On sign-out: the browser drops its push subscription. The journal is not told
+ * first, so that signing out never waits on it; the push service refuses its sends.
+ */
+export async function clearThisDevice(): Promise<void> {
+  if (pushAvailable) await (await subscription())?.unsubscribe();
+}

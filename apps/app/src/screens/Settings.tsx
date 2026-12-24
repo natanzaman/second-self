@@ -1,12 +1,12 @@
 import type { Status } from "@second-self/shared";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Platform, Switch, View } from "react-native";
+import { Alert, Platform, Switch, View } from "react-native";
 import { api, signOut } from "../lib/api";
 import { backupLine } from "../lib/backup";
 import { duration } from "../lib/dates";
-import { syncLocalReminders } from "../lib/localReminders";
-import { disablePush, enablePush, exportEverything, pushAvailable, pushEnabled, pushLabel } from "../lib/thisDevice";
+import { cancelLocalReminders, syncLocalReminders } from "../lib/localReminders";
+import { clearThisDevice, disablePush, enablePush, exportEverything, pushAvailable, pushEnabled, pushLabel } from "../lib/thisDevice";
 import { flush, remove } from "../lib/outbox";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { useSession } from "../session";
@@ -104,8 +104,12 @@ export function Settings() {
   }
 
   async function leave() {
-    await signOut();
+    const confirmed = await signOut([cancelLocalReminders, clearThisDevice]);
     await session.refresh();
+    if (confirmed) return;
+    // An alert, because this screen is gone once you are signed out.
+    if (Platform.OS === "web") window.alert("You're signed out in this browser, but the server couldn't be told. Open Second Self here when you're back online to finish signing out.");
+    else Alert.alert("You're signed out on this phone", "The server couldn't be told. When you're back online, sign in and end this phone's old session in Settings.");
   }
 
   return (

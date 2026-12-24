@@ -1,8 +1,8 @@
 import type { EntryChanges as Changes, EntryResponse, EntryTick, Suggestion, UndoEntryChangeRequest } from "@second-self/shared";
 import { useEffect, useRef, useState } from "react";
-import { Modal, Pressable, ScrollView, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { api } from "../../lib/api";
-import { tickLine, worthShowing } from "../../lib/entryChanges";
+import { replaceCheck, tickLine, updateEntryChanges, worthShowing, type ChangesUpdate } from "../../lib/entryChanges";
 import { refreshInboxCount } from "../../lib/inbox";
 import { useTheme } from "../../theme";
 import { Button, LinkText, Row } from "../../ui/controls";
@@ -23,12 +23,24 @@ const GIVE_UP_MS = 10 * 60_000;
  * gives back the first one whose processing changed something, with what it
  * changed. `dismiss` closes it and moves to the next.
  */
-export function useEntryChanges(entryIds: number[]): { shown: { entryId: number; changes: Changes } | null; setChanges(next: Changes): void; dismiss(): void } {
+export function useEntryChanges(entryIds: number[]): { shown: { entryId: number; changes: Changes } | null; setChanges(entryId: number, next: ChangesUpdate): void; dismiss(): void } {
   const [queue, setQueue] = useState<{ entryId: number; changes: Changes }[]>([]);
   const watched = useRef(new Set<number>());
+  // One waiting timer per entry, kept across captures: only leaving the screen stops them.
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const gone = useRef(false);
 
   useEffect(() => {
-    const timers: ReturnType<typeof setTimeout>[] = [];
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      timers.current.forEach((timer) => clearTimeout(timer));
+      timers.current.clear();
+      watched.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
     for (const entryId of entryIds) {
       if (watched.current.has(entryId)) continue;
       watched.current.add(entryId);
@@ -44,22 +56,21 @@ export function useEntryChanges(entryIds: number[]): { shown: { entryId: number;
         } catch {
           // Offline or signed out: try again on the next round.
         }
-        if (Date.now() - started < GIVE_UP_MS) timers.push(setTimeout(() => void poll(), POLL_MS));
+        if (!gone.current && Date.now() - started < GIVE_UP_MS) timers.current.set(entryId, setTimeout(() => void poll(), POLL_MS));
       };
-      timers.push(setTimeout(() => void poll(), POLL_MS));
+      timers.current.set(entryId, setTimeout(() => void poll(), POLL_MS));
     }
-    return () => timers.forEach(clearTimeout);
     // Each id is watched once; a re-render with the same ids starts nothing new.
   }, [entryIds.join(",")]);
 
   return {
     shown: queue[0] ?? null,
-    setChanges: (next) => setQueue((current) => (current.length ? [{ ...current[0]!, changes: next }, ...current.slice(1)] : current)),
+    setChanges: (entryId, next) => setQueue((current) => updateEntryChanges(current, entryId, next)),
     dismiss: () => setQueue((current) => current.slice(1)),
   };
 }
 
-export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { entryId: number; changes: Changes; onChange(next: Changes): void; onClose(): void }) {
+export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { entryId: number; changes: Changes; onChange(entryId: number, next: ChangesUpdate): void; onClose(): void }) {
   const { colors } = useTheme();
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -68,7 +79,7 @@ export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { ent
     setBusy(true);
     setProblem(null);
     try {
-      onChange(await api<Changes>(`/api/entries/${entryId}/changes/undo`, { method: "POST", body: { kind: tick.kind, id: tick.id } satisfies UndoEntryChangeRequest }));
+      onChange(entryId, await api<Changes>(`/api/entries/${entryId}/changes/undo`, { method: "POST", body: { kind: tick.kind, id: tick.id } satisfies UndoEntryChangeRequest }));
     } catch (error) {
       setProblem(failureText(error));
     } finally {
@@ -77,18 +88,19 @@ export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { ent
   }
 
   function checkChanged(next: Suggestion) {
-    onChange({ ...changes, checks: changes.checks.map((check) => (check.id === next.id ? next : check)) });
+    onChange(entryId, (current) => replaceCheck(current, next));
     void refreshInboxCount();
   }
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable accessibilityLabel="Close" onPress={onClose} style={{ flex: 1, justifyContent: "flex-end", alignItems: "center", backgroundColor: "rgba(0,0,0,0.35)" }}>
-        <Pressable
+      <View style={{ flex: 1, justifyContent: "flex-end", alignItems: "center", backgroundColor: "rgba(0,0,0,0.35)" }}>
+        {/* Beside the sheet, not around it: an accessible parent would hide every button in the sheet from VoiceOver. */}
+        <Pressable accessible={false} importantForAccessibility="no" tabIndex={-1} onPress={onClose} style={StyleSheet.absoluteFill} />
+        <View
           testID="entry-changes"
-          accessibilityRole="none"
+          accessibilityViewIsModal
           accessibilityLabel="From what you just said"
-          onPress={() => undefined}
           style={{ width: "100%", maxWidth: 560, maxHeight: "85%", borderTopLeftRadius: 18, borderTopRightRadius: 18, backgroundColor: colors.paperRaised, padding: 20 }}
         >
           <ScrollView contentContainerStyle={{ gap: 14 }}>
@@ -142,8 +154,8 @@ export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { ent
               <Button quiet label="Done" onPress={onClose} />
             </Row>
           </ScrollView>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }

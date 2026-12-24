@@ -288,7 +288,9 @@ function MergeEntity({ entity, onMerged, onCancel }: { entity: Entity; onMerged(
       try {
         const text = query.trim();
         const list = await api<EntityList>(`/api/entities?kind=${entity.kind}${text ? `&q=${encodeURIComponent(text)}` : ""}`);
-        if (!cancelled) setFound(list.entities.filter((other) => other.id !== entity.id));
+        if (cancelled) return;
+        setFound(list.entities.filter((other) => other.id !== entity.id));
+        setProblem(null);
       } catch (error) {
         if (!cancelled) setProblem(failureText(error));
       }

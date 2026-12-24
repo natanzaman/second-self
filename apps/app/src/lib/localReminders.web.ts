@@ -6,4 +6,6 @@ export function prepareNotifications(): void {}
 
 export async function syncLocalReminders(): Promise<void> {}
 
+export async function cancelLocalReminders(): Promise<void> {}
+
 export function useNotificationTaps(): void {}

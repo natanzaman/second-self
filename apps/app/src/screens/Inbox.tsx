@@ -1,6 +1,6 @@
 import type { Suggestion, SuggestionList } from "@second-self/shared";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { setInboxCount } from "../lib/inbox";
@@ -21,6 +21,9 @@ export function Inbox() {
   const [rows, setRows] = useState<Suggestion[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [decided, setDecided] = useState<Suggestion[] | null>(null);
+  const [decidedProblem, setDecidedProblem] = useState<string | null>(null);
+  // Whether the earlier decisions have been opened, so coming back refreshes them in place.
+  const opened = useRef(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
 
@@ -36,11 +39,26 @@ export function Inbox() {
     }
   }, []);
 
+  const loadDecided = useCallback(async () => {
+    try {
+      const [accepted, dismissed] = await Promise.all([
+        api<SuggestionList>("/api/suggestions?status=accepted&limit=30"),
+        api<SuggestionList>("/api/suggestions?status=dismissed&limit=30"),
+      ]);
+      const all = [...accepted.suggestions, ...dismissed.suggestions];
+      all.sort((a, b) => (b.decided_at ?? b.created_at).localeCompare(a.decided_at ?? a.created_at));
+      setDecided(all);
+      setDecidedProblem(null);
+    } catch {
+      setDecidedProblem("Your decisions couldn't be loaded. Check your connection.");
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
-      setDecided(null);
+      if (opened.current) void loadDecided();
       void load();
-    }, [load]),
+    }, [load, loadDecided]),
   );
 
   async function more() {
@@ -54,20 +72,6 @@ export function Inbox() {
       setProblem("Earlier suggestions couldn't be loaded. Check your connection.");
     } finally {
       setLoadingMore(false);
-    }
-  }
-
-  async function loadDecided() {
-    try {
-      const [accepted, dismissed] = await Promise.all([
-        api<SuggestionList>("/api/suggestions?status=accepted&limit=30"),
-        api<SuggestionList>("/api/suggestions?status=dismissed&limit=30"),
-      ]);
-      const all = [...accepted.suggestions, ...dismissed.suggestions];
-      all.sort((a, b) => (b.decided_at ?? b.created_at).localeCompare(a.decided_at ?? a.created_at));
-      setDecided(all);
-    } catch {
-      setDecided([]);
     }
   }
 
@@ -117,7 +121,18 @@ export function Inbox() {
 
       {rows && (
         <View style={{ marginTop: rows.length === 0 ? 28 : 0 }}>
-          <Disclosure title="Decisions you've made" onOpen={() => void loadDecided()}>
+          <Disclosure
+            title="Decisions you've made"
+            onOpen={() => {
+              opened.current = true;
+              void loadDecided();
+            }}
+          >
+            {decidedProblem && (
+              <T variant="small" soft accessibilityRole="alert" style={{ marginTop: 12 }}>
+                {decidedProblem}
+              </T>
+            )}
             {decided?.length === 0 && (
               <T variant="small" soft style={{ marginTop: 12 }}>
                 None yet.
