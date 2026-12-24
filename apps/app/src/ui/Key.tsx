@@ -26,8 +26,9 @@ function RecordRing({ color, reduced }: { color: string; reduced: boolean }) {
 
   useEffect(() => {
     if (!moves) return;
+    // In the browser a loop on the "native" driver plays once and stops, so the ring is driven from JavaScript there.
     const breath = Animated.loop(
-      Animated.timing(progress, { toValue: 1, duration: RING_MS, easing: Easing.out(Easing.quad), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(progress, { toValue: 1, duration: RING_MS, easing: Easing.out(Easing.quad), useNativeDriver: Platform.OS !== "web", isInteraction: false }),
     );
     breath.start();
     return () => {
@@ -39,6 +40,7 @@ function RecordRing({ color, reduced }: { color: string; reduced: boolean }) {
   const between = (from: number, to: number) => progress.interpolate({ inputRange: [0, 1], outputRange: [from, to] });
   return (
     <Animated.View
+      testID="key-ring"
       style={{
         pointerEvents: "none",
         position: "absolute",

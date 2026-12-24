@@ -1,7 +1,8 @@
 // Films a short tour of the app's motion in Chromium at phone size, over the
 // seeded journal of phase2-seed.sql: the tab indicator sliding, rows and
 // buttons giving under a press, the record key, and a few looks fading in.
-// It checks nothing; it leaves motion-tour.webm and stills in SHOTS.
+// It checks one thing (the recording ring keeps breathing) and leaves
+// motion-tour.webm and stills in SHOTS.
 //
 //   E2E_DB=second_self_motion_e2e E2E_PORT=3340 apps/app/e2e/run.sh motion-tour.cjs
 const { chromium } = require("playwright");
@@ -99,6 +100,14 @@ function totp(secret, at = Date.now()) {
     await wait(700);
     await hold(page.getByRole("button", { name: "Start recording" }), 350, "04-key-pressed");
     await wait(2600);
+    // The ring must still be breathing well after its first breath (1.4 s): the browser has no native loop.
+    let seen = 0;
+    for (let i = 0; i < 15; i += 1) {
+      seen = Math.max(seen, await page.locator('[data-testid="key-ring"]').evaluate((ring) => Number(getComputedStyle(ring).opacity)));
+      await wait(100);
+    }
+    console.log(seen > 0.05 ? "✓" : "✗", "the recording ring is still breathing after two seconds", seen.toFixed(2));
+    if (!(seen > 0.05)) process.exitCode = 1;
     await shot("05-recording-ring");
     await wait(600);
   });
