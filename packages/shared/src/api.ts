@@ -3,6 +3,7 @@ import { isoDate } from "./dates";
 import { ENTRY_KINDS, ENTRY_ORIGINS, INPUT_KINDS, PASSES } from "./domain";
 import type { Entry, PipelineRun, SearchResult, SessionState, Status, Transcript } from "./domain";
 import type { EntityRef } from "./phase2";
+import { keptText } from "./text";
 
 // The API surface: every route, what it takes and what it returns.
 //
@@ -161,7 +162,7 @@ export const inputRequest = z.object({
   text: z.string().optional(),
   signed_id: z.string().optional(),
   /** Idempotency key from the capture outbox. */
-  client_uid: z.string().optional(),
+  client_uid: keptText().optional(),
   duration_ms: z.number().int().nonnegative().optional(),
   captured_at: isoDateTime.optional(),
 });
@@ -173,7 +174,7 @@ export const createEntryRequest = z.object({
   origin: z.enum(ENTRY_ORIGINS).optional(),
   occurred_on: isoDate.optional(),
   occurred_at: isoDateTime.optional(),
-  client_uid: z.string().optional(),
+  client_uid: keptText().optional(),
   inputs: z.array(inputRequest),
 });
 export type CreateEntryRequest = z.input<typeof createEntryRequest>;

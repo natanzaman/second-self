@@ -122,7 +122,7 @@ export async function updateDecision(id: number, fields: DecisionFields): Promis
       if (Object.values(original).some((value) => value !== undefined) && !recordedToday(row, zone)) {
         throw fixed("What you wrote about a decision can only be changed on the day you recorded it.");
       }
-      if (review_on !== undefined && row.reviewed_on !== null) throw fixed("You have already looked at this one again.");
+      if (review_on !== undefined && review_on !== row.review_on && row.reviewed_on !== null) throw fixed("You have already looked at this one again.");
 
       const decidedOn = fields.decided_on ?? row.decided_on;
       const reviewOn = review_on === undefined ? row.review_on : review_on;

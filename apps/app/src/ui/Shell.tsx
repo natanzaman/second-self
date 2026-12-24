@@ -4,6 +4,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, useWindowDimensi
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { refreshInboxCount, useInboxCount } from "../lib/inbox";
+import { inLookBack } from "../lib/lookBack";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { statusBarStyle } from "../looks";
 import { displayType, size, space, useTheme } from "../theme";
@@ -90,7 +91,7 @@ export function Shell({ children }: { children: ReactNode }) {
     const current =
       place.href === "/"
         ? pathname === "/"
-        : pathname.startsWith(place.href) || (!wide && ((place.href === "/today" && pathname.startsWith("/inbox")) || (place.href === "/timeline" && (pathname.startsWith("/search") || pathname.startsWith("/look-back")))));
+        : pathname.startsWith(place.href) || (place.href === "/look-back" && inLookBack(pathname)) || (!wide && ((place.href === "/today" && pathname.startsWith("/inbox")) || (place.href === "/timeline" && (pathname.startsWith("/search") || inLookBack(pathname)))));
     const sending = place.href === "/" ? waiting : 0;
     const suggested = place.href === (wide ? "/inbox" : "/today") ? inbox : 0;
     const count = sending || suggested;

@@ -257,3 +257,16 @@ test("signed out, none of it can be read or changed", async () => {
   expect((await stranger.post("/api/chapters", { title: "Theirs", starts_on: "2026-01-01" })).status).not.toBe(201);
   expect(titles((await api.get("/api/chapters")).json)).toEqual(["Private"]);
 });
+
+test("a character the database cannot keep is refused with the field's own sentence", async () => {
+  const { id } = await chapter("Haifa", "2024-03-01");
+  const good = { title: "Haifa", starts_on: "2024-03-01" };
+  const sentences = { title: "Give the chapter a title of up to 200 letters.", note: "Keep the note under 10,000 letters.", client_uid: "The id of this save has to be plain text, at most 200 characters." };
+  for (const [field, message] of Object.entries(sentences)) {
+    const made = await api.post("/api/chapters", { ...good, [field]: "a\u0000b" });
+    expect([field, made.status, made.json]).toEqual([field, 422, { error: "invalid", message }]);
+    if (field === "client_uid") continue;
+    const changed = await api.patch(`/api/chapters/${id}`, { [field]: "a\u0000b" });
+    expect([field, changed.status, changed.json]).toEqual([field, 422, { error: "invalid", message }]);
+  }
+});

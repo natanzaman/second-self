@@ -118,3 +118,11 @@ describe("the years either side", () => {
     expect(nearYears([], 2026, 2026)).toEqual({ previous: null, next: null });
   });
 });
+
+describe("where Look back is lit in the navigation", () => {
+  it("covers the screens reached from it and nothing else", async () => {
+    const { inLookBack } = await import("../src/lib/lookBack");
+    for (const path of ["/look-back", "/letters", "/letters/new", "/chapters/4", "/decisions/2", "/wall", "/book", "/listen"]) expect(inLookBack(path), path).toBe(true);
+    for (const path of ["/", "/timeline", "/search", "/bookmarks", "/people/3"]) expect(inLookBack(path), path).toBe(false);
+  });
+});

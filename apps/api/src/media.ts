@@ -11,16 +11,16 @@ export class MediaError extends Error {}
 
 export const CHUNK_SECONDS = 600;
 
-function run(command: string, args: string[]): Promise<{ ok: boolean; output: string }> {
+function run(command: string, args: string[], timeoutMs = 0): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
-    execFile(command, args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(command, args, { maxBuffer: 16 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
       resolve({ ok: !error, output: `${stdout}${stderr}` });
     });
   });
 }
 
-async function ffmpeg(args: string[], failure: string): Promise<void> {
-  const result = await run("ffmpeg", ["-nostdin", "-v", "error", "-y", ...args]);
+async function ffmpeg(args: string[], failure: string, timeoutMs = 0): Promise<void> {
+  const result = await run("ffmpeg", ["-nostdin", "-v", "error", "-y", ...args], timeoutMs);
   if (!result.ok) {
     const last = result.output.trim().split("\n").pop()?.trim() ?? "";
     throw new MediaError(`${failure}. ${last}`.trim());
@@ -79,12 +79,12 @@ export function withAudioTrack<T>(file: string, work: (audio: string) => Promise
   });
 }
 
-/** A JPEG no larger than `maxSide` on its longest edge, for the vision model. */
-export function withModelImage<T>(file: string, work: (jpeg: string) => Promise<T>, maxSide = 2200): Promise<T> {
+/** A JPEG no larger than `maxSide` on its longest edge, for the vision model. Given a time limit, a conversion that passes it is stopped and fails. */
+export function withModelImage<T>(file: string, work: (jpeg: string) => Promise<T>, maxSide = 2200, timeoutMs = 0): Promise<T> {
   return withTempDir("image", async (dir) => {
     const target = path.join(dir, "page.jpg");
     const scale = `scale='if(gt(iw,ih),min(${maxSide},iw),-2)':'if(gt(iw,ih),-2,min(${maxSide},ih))'`;
-    await ffmpeg(["-i", file, "-frames:v", "1", "-vf", scale, "-q:v", "3", target], "This image could not be read");
+    await ffmpeg(["-i", file, "-frames:v", "1", "-vf", scale, "-q:v", "3", target], "This image could not be read", timeoutMs);
     return work(target);
   });
 }

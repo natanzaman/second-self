@@ -3,7 +3,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { View } from "react-native";
 import { api, ApiError, OfflineError } from "../../lib/api";
-import { byDay, entriesText, fullDay, totalsText, whenText } from "../../lib/chapters";
+import { addLater, byDay, entriesText, fullDay, totalsText, whenText } from "../../lib/chapters";
 import { today as deviceToday, weekday } from "../../lib/dates";
 import { useForeground } from "../../lib/useForeground";
 import { displayType, size, useTheme } from "../../theme";
@@ -36,11 +36,14 @@ function ChapterPage({ id }: { id: string }) {
   // Which answer still counts: a page asked for before the chapter was read again is not added to it.
   const ticket = useRef(0);
   const changing = useRef(false);
+  // Two taps in one frame both see `loadingMore` as false; this does not wait for a render.
+  const adding = useRef(false);
 
   const page = useCallback((after: string | null) => api<EntryList>(`${url}/entries${after ? `?cursor=${encodeURIComponent(after)}` : ""}`), [url]);
 
   const load = useCallback(async () => {
     const mine = ++ticket.current;
+    adding.current = false;
     setLoadingMore(false);
     try {
       const [next, first] = await Promise.all([api<ChapterDetail>(url), page(null)]);
@@ -55,7 +58,7 @@ function ChapterPage({ id }: { id: string }) {
       if (mine !== ticket.current) return;
       loaded.current = found.length;
       setDetail(next);
-      setEntries(found);
+      setEntries(addLater([], found));
       setCursor(after);
       setProblem(null);
       setMoreProblem(null);
@@ -73,20 +76,24 @@ function ChapterPage({ id }: { id: string }) {
   useForeground(() => void load());
 
   async function more() {
-    if (!cursor || loadingMore) return;
+    if (!cursor || adding.current) return;
+    adding.current = true;
     const mine = ticket.current;
     setLoadingMore(true);
     setMoreProblem(null);
     try {
       const later = await page(cursor);
       if (mine !== ticket.current) return;
-      setEntries((current) => [...current, ...later.entries]);
+      setEntries((current) => addLater(current, later.entries));
       loaded.current += later.entries.length;
       setCursor(later.next_cursor);
     } catch {
       if (mine === ticket.current) setMoreProblem("Later entries couldn't be loaded. Check your connection.");
     } finally {
-      if (mine === ticket.current) setLoadingMore(false);
+      if (mine === ticket.current) {
+        adding.current = false;
+        setLoadingMore(false);
+      }
     }
   }
 

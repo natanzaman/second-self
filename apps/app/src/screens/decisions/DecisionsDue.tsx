@@ -30,7 +30,7 @@ export function DecisionsDue() {
   return (
     <View testID="decisions-due" style={{ marginTop: 28, paddingTop: 24, borderTopWidth: 1, borderColor: colors.line, gap: 10 }}>
       {list.due.map((decision) => (
-        <LinkText key={decision.id} label={`Look at a decision again: ${decision.title}`} onPress={() => router.push(`/decisions/${decision.id}`)} style={{ alignSelf: "flex-start" }} />
+        <LinkText key={decision.id} label={`You wanted to look at this again: ${decision.title}`} onPress={() => router.push(`/decisions/${decision.id}`)} style={{ alignSelf: "flex-start" }} />
       ))}
     </View>
   );

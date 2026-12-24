@@ -1,12 +1,14 @@
 import type { CreateLetterRequest, LetterResponse } from "@second-self/shared";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { TextInput, useWindowDimensions, View, type NativeSyntheticEvent } from "react-native";
+import { AppState, TextInput, useWindowDimensions, View, type NativeSyntheticEvent } from "react-native";
 import { api, ApiError } from "../../lib/api";
+import { draftKeeper } from "../../lib/draftKeeper";
 import { dayAndMonth, today, weekday } from "../../lib/dates";
 import { chosenSpan, dayProblem, draftOf, later, readDraft, SPANS, type LetterDraft } from "../../lib/letters";
+import { letterDraft } from "../../lib/letterDraft";
 import { newId } from "../../lib/outbox";
-import { getItem, removeItem, setItem } from "../../lib/storage";
+import { useForeground } from "../../lib/useForeground";
 import { readingType, useTheme } from "../../theme";
 import { Button, Choices, LinkText, Notice, Row } from "../../ui/controls";
 import { DateField } from "../../ui/DateField";
@@ -14,13 +16,7 @@ import { MARGIN_INDENT, Paper } from "../../ui/Paper";
 import { Screen, ScreenTitle, useGo } from "../../ui/Shell";
 import { T } from "../../ui/Text";
 
-const DRAFT = "letter-draft";
 const PAD = 8;
-
-const keep = (draft: LetterDraft) => {
-  const kept = draftOf(draft);
-  return kept ? setItem(DRAFT, kept) : removeItem(DRAFT);
-};
 
 /** Writing a letter to a later self. Until it is sealed, what is written stays on this device. */
 export function NewLetter() {
@@ -32,31 +28,41 @@ export function NewLetter() {
   // State changes only after a render; two taps in one frame both see `busy` as false. The refs do not wait.
   const sending = useRef(false);
   const here = useRef(true);
-  /** What has been written and not yet put away on the device. */
-  const unkept = useRef<LetterDraft | null>(null);
+  /** Whether the last try to keep it on this device worked. */
+  const [kept, setKept] = useState(true);
+  const [unread, setUnread] = useState(false);
+  const [keeper] = useState(() => draftKeeper(letterDraft, (ok) => here.current && setKept(ok)));
+
+  function open() {
+    letterDraft.read().then(
+      (found) => {
+        if (!here.current) return;
+        setUnread(false);
+        setDraft((current) => current ?? readDraft(found, today(), newId()));
+      },
+      // Not an empty page: writing on it would replace the letter that could not be read.
+      () => here.current && setUnread(true),
+    );
+  }
 
   useEffect(() => {
     here.current = true;
-    void getItem(DRAFT).then((kept) => here.current && setDraft(readDraft(kept, today(), newId())));
+    open();
+    // The app may be closed any time after it leaves the foreground.
+    const leaving = AppState.addEventListener("change", (state) => state !== "active" && void keeper.flush());
     return () => {
       here.current = false;
-      if (unkept.current) void keep(unkept.current);
+      leaving.remove();
+      void keeper.flush();
     };
-  }, []);
-  useEffect(() => {
-    if (!draft || unkept.current !== draft) return;
-    const timer = setTimeout(() => {
-      unkept.current = null;
-      void keep(draft);
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [draft]);
+  }, [keeper]);
+  useForeground(() => void (!draft && open()));
 
   function change(part: Partial<Pick<LetterDraft, "body" | "open_on">>) {
     if (!draft || sending.current) return;
     // A changed letter is another letter: an earlier try may have been saved without its answer arriving.
     const next = { ...draft, ...part, uid: newId() };
-    unkept.current = next;
+    keeper.soon(draftOf(next));
     setDraft(next);
   }
 
@@ -66,14 +72,14 @@ export function NewLetter() {
     setBusy(true);
     setProblem(null);
     // Kept with its id before it is sent, so closing the app now cannot make a second letter of it.
-    unkept.current = null;
-    await keep(draft);
+    // Whatever was waiting to be kept is dropped here, so it cannot come back once the letter is sealed.
+    const safe = await keeper.now(draftOf(draft));
     try {
       await api<LetterResponse>("/api/letters", { method: "POST", body: { body: draft.body, open_on: draft.open_on, client_uid: draft.uid } satisfies CreateLetterRequest });
-      await removeItem(DRAFT);
+      await keeper.done();
       if (here.current) router.dismissTo("/letters");
     } catch (error) {
-      setProblem(error instanceof ApiError ? error.message : "No connection. The letter is kept on this device. Seal it when you're back online.");
+      setProblem(error instanceof ApiError ? error.message : safe ? "No connection. The letter is kept on this device. Seal it when you're back online." : "No connection. Keep this page open and seal the letter when you're back online.");
       setBusy(false);
       sending.current = false;
     }
@@ -88,6 +94,11 @@ export function NewLetter() {
         <LinkText variant="small" soft label="All letters" onPress={() => router.dismissTo("/letters")} />
       </Row>
       <ScreenTitle>A letter to later</ScreenTitle>
+      {unread && !draft && (
+        <Notice problem>
+          <T variant="small">The letter you were writing can't be read right now. Come back to it in a moment.</T>
+        </Notice>
+      )}
       {draft && (
         <View style={{ gap: 20, marginTop: 8 }}>
           <LetterBox value={draft.body} editable={!busy} onChange={(body) => change({ body })} />
@@ -109,6 +120,13 @@ export function NewLetter() {
           <T variant="small" soft testID="letter-promise">
             {wrongDay ?? `Once sealed, it cannot be read or changed until ${dayAndMonth(draft.open_on)}.`}
           </T>
+          {!kept && (
+            <Notice problem>
+              <T variant="small" testID="letter-not-kept">
+                This letter couldn't be kept on this device. It will be lost if you leave before sealing it.
+              </T>
+            </Notice>
+          )}
           {problem && (
             <Notice problem>
               <T variant="small">{problem}</T>
@@ -142,7 +160,7 @@ function LetterBox({ value, editable, onChange }: { value: string; editable: boo
       <TextInput
         accessibilityLabel="Your letter"
         testID="letter-text"
-        placeholder="Start writing"
+        placeholder="Dear me"
         placeholderTextColor={colors.inkSoft}
         multiline
         editable={editable}

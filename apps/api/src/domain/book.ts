@@ -14,6 +14,8 @@ import { storage } from "../storage";
 export const BOOK_MAX_ENTRIES = 2000;
 /** The longest side of a photographed page: sharp across an A5 page, a fraction of the original. */
 const PICTURE_SIDE = 1400;
+/** How long one picture may take to convert before the book goes on without it. */
+export const PICTURE_LIMITS = { timeout_ms: 30_000 };
 
 export interface BookEntry {
   id: number;
@@ -46,7 +48,7 @@ function paragraphs(text: string): string {
   return text
     .replace(/\r\n?/g, "\n")
     .split(/\n[^\S\n]*\n/)
-    .map((part) => part.replace(/^\n+|\s+$/g, ""))
+    .map((part) => part.replace(/^\n+/, "").trimEnd())
     .filter((part) => part !== "")
     .map((part) => `<p dir="auto">${escape(part)}</p>`)
     .join("\n");
@@ -77,7 +79,7 @@ body { max-width: 34em; margin: 0 auto; padding: 0 24px 80px; }
 h1, h2, h3 { font-weight: 600; line-height: 1.25; margin: 0; }
 .cover { min-height: 90vh; display: flex; flex-direction: column; justify-content: center; text-align: center; }
 .cover h1 { font-size: 2.4em; margin: 0.4em 0; text-wrap: balance; }
-.cover p, .none { color: #666; }
+.cover p, .none, .stopped { color: #666; }
 .month h2 { font-size: 1.7em; margin: 2em 0 1.4em; }
 .entry { margin: 0 0 2.4em; }
 .entry h3 { font-size: 0.9em; color: #666; margin-bottom: 0.5em; }
@@ -103,10 +105,18 @@ img { display: block; max-width: 100%; max-height: 90vh; margin: 0 auto; }
 const POLICY = `default-src 'none'; img-src data:; style-src 'sha256-${createHash("sha256").update(STYLE).digest("base64")}'; base-uri 'none'; form-action 'none'`;
 export const BOOK_POLICY = `${POLICY}; frame-ancestors 'none'`;
 
+let converting: Promise<unknown> = Promise.resolve();
+/** One picture at a time across every book being made, so books cannot crowd out the rest of the server. */
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const turn = converting.then(work);
+  converting = turn.catch(() => {});
+  return turn;
+}
+
 /** A photographed page as a data URL, or null when it is missing or cannot be read. */
 async function pictureData(key: string): Promise<string | null> {
   try {
-    const jpeg = await storage().withLocalFile(key, (file) => withModelImage(file, (path) => readFile(path), PICTURE_SIDE));
+    const jpeg = await storage().withLocalFile(key, (file) => inTurn(() => withModelImage(file, (path) => readFile(path), PICTURE_SIDE, PICTURE_LIMITS.timeout_ms)));
     return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
   } catch (error) {
     console.error(`a page of the book could not be read: ${(error as Error).constructor.name}`);
@@ -121,9 +131,9 @@ interface BookInput {
   key: string | null;
 }
 
-/** One entry, a piece at a time, so no more than one picture is held at once. */
+/** What one entry holds, a piece at a time, so no more than one picture is held at once. */
 async function* entryPieces(entry: BookEntry, conn: Db): AsyncGenerator<string> {
-  yield `<article class="entry">\n<h3><time datetime="${entry.occurred_on}">${inWords(entry.occurred_on, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</time></h3>\n`;
+  yield `<h3><time datetime="${entry.occurred_on}">${inWords(entry.occurred_on, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</time></h3>\n`;
   const inputs = await sql<BookInput>`
     SELECT assets.kind, coalesce(transcripts.text, assets.body) AS text, files.key
     FROM assets
@@ -146,10 +156,9 @@ async function* entryPieces(entry: BookEntry, conn: Db): AsyncGenerator<string> 
     }
   }
   if (empty) yield `<p class="none">No words yet.</p>\n`;
-  yield "</article>\n";
 }
 
-/** The whole page, written one entry at a time. */
+/** The whole page, written one entry at a time. A failure part way is said on the page, which still ends as a page. */
 export async function* bookPage(range: BookRange, entries: BookEntry[], conn: Db = db()): AsyncGenerator<string> {
   const title = rangeTitle(range);
   const count = entries.length === 0 ? "Nothing was written in these days." : entries.length === 1 ? "1 entry" : `${entries.length.toLocaleString("en-GB")} entries`;
@@ -172,14 +181,28 @@ export async function* bookPage(range: BookRange, entries: BookEntry[], conn: Db
 </header>
 `;
   let month = "";
-  for (const entry of entries) {
-    if (entry.occurred_on.slice(0, 7) !== month) {
-      if (month) yield "</section>\n";
-      month = entry.occurred_on.slice(0, 7);
-      yield `<section class="month">\n<h2>${inWords(entry.occurred_on, { month: "long", year: "numeric" })}</h2>\n`;
+  let inEntry = false;
+  let stopped = false;
+  try {
+    for (const entry of entries) {
+      if (entry.occurred_on.slice(0, 7) !== month) {
+        if (month) yield "</section>\n";
+        month = entry.occurred_on.slice(0, 7);
+        yield `<section class="month">\n<h2>${inWords(entry.occurred_on, { month: "long", year: "numeric" })}</h2>\n`;
+      }
+      inEntry = true;
+      yield '<article class="entry">\n';
+      yield* entryPieces(entry, conn);
+      inEntry = false;
+      yield "</article>\n";
     }
-    yield* entryPieces(entry, conn);
+  } catch (error) {
+    // Only the kind of failure is logged: its message could hold journal text.
+    console.error(`the book failed: ${(error as Error).constructor.name}`);
+    stopped = true;
   }
+  if (inEntry) yield "</article>\n";
   if (month) yield "</section>\n";
+  if (stopped) yield '<p class="stopped">This book stopped before its end. Try again.</p>\n';
   yield "</body>\n</html>\n";
 }

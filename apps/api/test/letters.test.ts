@@ -146,3 +146,9 @@ test("signed out, letters can be neither read, written nor opened", async () => 
   expect((await stranger.post(`/api/letters/${id}/open`)).status).toBe(401);
   expect((await db().selectFrom("letters").select("opened_at").executeTakeFirstOrThrow()).opened_at).toBeNull();
 });
+
+test("an id with a character the database cannot keep is refused in a sentence", async () => {
+  itIs("2026-12-24");
+  const response = await write({ client_uid: "a\u0000b" });
+  expect([response.status, response.json]).toEqual([422, { error: "invalid", message: "The id of this save has to be plain text, at most 200 characters." }]);
+});

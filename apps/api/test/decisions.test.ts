@@ -241,3 +241,32 @@ test("one that does not exist is not found, and none of it is open to someone si
   expect((await stranger.post("/api/decisions", { title: "Mine" })).status).not.toBe(201);
   expect(await db().selectFrom("decisions").selectAll().execute()).toEqual([]);
 });
+
+test("a character the database cannot keep is refused with the field's own sentence", async () => {
+  const { id } = await make();
+  const sentences = {
+    title: "Say what you decided, in at most 300 characters.",
+    why: "Why is plain text, at most 20,000 characters.",
+    expected: "What you expect is plain text, at most 20,000 characters.",
+    client_uid: "The id of this save has to be plain text, at most 200 characters.",
+  };
+  for (const [field, message] of Object.entries(sentences)) {
+    const made = await api.post("/api/decisions", { title: "Take the job", [field]: "a\u0000b" });
+    expect([field, made.status, made.json]).toEqual([field, 422, { error: "invalid", message }]);
+    if (field === "client_uid") continue;
+    const changed = await api.patch(`/api/decisions/${id}`, { [field]: "a\u0000b" });
+    expect([field, changed.status, changed.json]).toEqual([field, 422, { error: "invalid", message }]);
+  }
+  const reviewed = await api.post(`/api/decisions/${id}/review`, { verdict: "better", outcome: "a\u0000b" });
+  expect([reviewed.status, reviewed.json]).toEqual([422, { error: "invalid", message: "How it turned out is plain text, at most 20,000 characters." }]);
+});
+
+test("after a review, the same day to look again is not a change", async () => {
+  itIs("2026-11-20");
+  const { id } = await make({ review_on: "2026-12-20" });
+  await api.post(`/api/decisions/${id}/review`, { verdict: "better" });
+  const same = await api.patch(`/api/decisions/${id}`, { title: "Take the other job", review_on: "2026-12-20" });
+  expect(same.status).toBe(200);
+  expect(same.json.decision).toMatchObject({ title: "Take the other job", review_on: "2026-12-20" });
+  for (const review_on of ["2026-12-21", null]) expect(refusal(await api.patch(`/api/decisions/${id}`, { review_on }))).toEqual([409, "fixed"]);
+});

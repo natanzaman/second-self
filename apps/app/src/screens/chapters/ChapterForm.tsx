@@ -6,6 +6,7 @@ import { api, ApiError, OfflineError } from "../../lib/api";
 import { newId } from "../../lib/outbox";
 import { saveIds } from "../../lib/saveIds";
 import { useForeground } from "../../lib/useForeground";
+import { leave, useUnsaved } from "../../ui/confirm";
 import { Button, Field, LinkText, Notice, Row } from "../../ui/controls";
 import { DateInput } from "../../ui/pickers";
 import { Screen, ScreenTitle, useGo } from "../../ui/Shell";
@@ -38,7 +39,7 @@ export function ChapterForm() {
 
   return (
     <Screen>
-      <LinkText variant="small" soft label="Back to look back" onPress={() => go("/look-back")} style={{ alignSelf: "flex-start", marginBottom: 24 }} />
+      <LinkText variant="small" soft label="Back to look back" onPress={() => void leave(() => go("/look-back"))} style={{ alignSelf: "flex-start", marginBottom: 24 }} />
       <ScreenTitle>{id ? "Edit chapter" : "New chapter"}</ScreenTitle>
       {id && problem && !chapter && (
         <Notice style={{ marginTop: 6 }}>
@@ -61,6 +62,8 @@ function Fields({ chapter }: { chapter: Chapter | null }) {
   // Two quick taps make one chapter; the button only looks disabled a moment later.
   const sending = useRef(false);
   const [idFor] = useState(() => saveIds(newId));
+
+  useUnsaved(title !== (chapter?.title ?? "") || note !== (chapter?.note ?? ""));
 
   /** What is still missing, in a line, or null when it can be saved. */
   const lack = !title.trim() ? "Give it a title." : !startsOn ? "Say which day it starts." : endsOn && endsOn < startsOn ? "It ends before it starts." : null;
@@ -100,7 +103,7 @@ function Fields({ chapter }: { chapter: Chapter | null }) {
       )}
       <Row>
         <Button testID="save-chapter" label="Save" disabled={busy || !!lack} onPress={() => void save()} />
-        <Button quiet label="Cancel" disabled={busy} onPress={() => router.dismissTo(chapter ? `/chapters/${chapter.id}` : "/chapters")} />
+        <Button quiet label="Cancel" disabled={busy} onPress={() => void leave(() => router.dismissTo(chapter ? `/chapters/${chapter.id}` : "/chapters"))} />
       </Row>
       {problem && (
         <Notice problem>

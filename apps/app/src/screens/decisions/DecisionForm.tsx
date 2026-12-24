@@ -6,7 +6,7 @@ import { today } from "../../lib/dates";
 import { CONFIDENCE_CHOICES, reviewDay } from "../../lib/decisions";
 import { newId } from "../../lib/outbox";
 import { saveIds } from "../../lib/saveIds";
-import { confirm } from "../../ui/confirm";
+import { leave, useUnsaved } from "../../ui/confirm";
 import { Button, Choices, Field, Notice, Row } from "../../ui/controls";
 import { DateField } from "../../ui/DateField";
 import { T } from "../../ui/Text";
@@ -56,10 +56,7 @@ export function DecisionForm({ decision, onSaved, onCancel }: Props) {
     );
   }
 
-  async function cancel() {
-    const changed = title !== (decision?.title ?? "") || why !== (decision?.why ?? "") || expected !== (decision?.expected ?? "");
-    if (!changed || (await confirm("Leave without saving what you wrote?", "Leave"))) onCancel();
-  }
+  useUnsaved(title !== (decision?.title ?? "") || why !== (decision?.why ?? "") || expected !== (decision?.expected ?? ""));
 
   return (
     <View style={{ gap: 22, marginTop: 8 }}>
@@ -91,7 +88,7 @@ export function DecisionForm({ decision, onSaved, onCancel }: Props) {
       )}
       <Row>
         <Button label="Save" testID="decision-save" disabled={busy || !title.trim()} onPress={submit} />
-        <Button quiet label="Cancel" disabled={busy} onPress={() => void cancel()} />
+        <Button quiet label="Cancel" disabled={busy} onPress={() => void leave(onCancel)} />
       </Row>
     </View>
   );

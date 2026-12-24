@@ -13,6 +13,7 @@ import { confirmUncertain, correctTranscript, currentTranscript } from "../../do
 import { HttpError, invalid, missing, notFound } from "../../errors";
 import { enqueueProcessing } from "../../pipeline";
 import { LINK_SECONDS, storage } from "../../storage";
+import { CLIENT_UID_SENTENCE } from "../validate";
 import { baseUrl } from "./uploads";
 
 const PAGE = 30;
@@ -24,6 +25,7 @@ function parse<T>(schema: ZodType<T>, body: unknown): T {
   if (parsed.success) return parsed.data;
   const issue = parsed.error.issues[0];
   if (issue?.path[0] === "occurred_on") throw invalid("That is not a date. Write it like 2026-11-30.");
+  if (issue?.path.at(-1) === "client_uid") throw invalid(CLIENT_UID_SENTENCE);
   throw invalid(`${issue?.path.join(".") || "The request"}: ${issue?.message ?? "is not valid"}`);
 }
 

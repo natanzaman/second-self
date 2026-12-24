@@ -128,3 +128,9 @@ export function byDay<E extends { occurred_on: string }>(entries: E[]): { date: 
   }
   return days;
 }
+
+/** A later page added to the entries on screen, each entry once. */
+export function addLater<One extends { id: number | string }>(current: One[], later: One[]): One[] {
+  const seen = new Set(current.map((one) => one.id));
+  return [...current, ...later.filter((one) => !seen.has(one.id) && seen.add(one.id))];
+}

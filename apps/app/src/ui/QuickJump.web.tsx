@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { isPaletteKey, keyStep, plainKey, PLACES, readRecent, remember, type JumpItem, type PlaceItem } from "../lib/quickJump";
 import { getItem, setItem } from "../lib/storage";
+import { confirmLeave } from "./confirm";
 import { KeysSheet } from "./quickjump/KeysSheet";
 import { Palette } from "./quickjump/Palette";
 import { useGo, type Place } from "./Shell";
@@ -80,7 +81,9 @@ export function QuickJump() {
   const close = useCallback(() => setOpen(null), []);
 
   const jump = useCallback(
-    (item: JumpItem | PlaceItem, keep = true) => {
+    async (item: JumpItem | PlaceItem, keep = true) => {
+      // Staying closes the palette, which gives the focus back to the form.
+      if (!(await confirmLeave())) return setOpen(null);
       before.current = null;
       setOpen(null);
       // A field left behind on a hidden screen would swallow the next key.
@@ -130,7 +133,7 @@ export function QuickJump() {
       event.stopPropagation();
       if (step.action.do === "keys") return show("keys");
       const wanted = step.action.do === "search" ? "place:/search" : step.action.do === "new" ? "place:/" : step.action.key;
-      jump(PLACES.find((one) => one.key === wanted)!, false);
+      void jump(PLACES.find((one) => one.key === wanted)!, false);
     }
     // On the way down: the app's text fields stop key presses from bubbling up.
     window.addEventListener("keydown", onKey, true);

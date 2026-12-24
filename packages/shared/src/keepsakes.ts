@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isoDate } from "./dates";
 import type { Entry, EntryKind, ISODate, ISODateTime } from "./domain";
 import type { EntityKind } from "./phase2";
+import { keptText } from "./text";
 
 // What the owner makes by hand from Look back: letters to a later self,
 // chapters of a life, and decisions held against how they turned out; and two
@@ -41,7 +42,7 @@ export interface LetterList {
 export const createLetterRequest = z.object({
   body: z.string().trim().min(1).max(100_000),
   open_on: isoDate,
-  client_uid: z.string().min(1).max(200).optional(),
+  client_uid: keptText().min(1).max(200).optional(),
 });
 export type CreateLetterRequest = z.input<typeof createLetterRequest>;
 
@@ -73,11 +74,11 @@ export interface ChapterList {
 
 /** POST /api/chapters -> { chapter } (201, or 200 when client_uid was already saved). 422 when it ends before it starts. Chapters may overlap. */
 export const createChapterRequest = z.object({
-  title: z.string().trim().min(1).max(200),
-  note: z.string().max(10_000).nullish(),
+  title: keptText().trim().min(1).max(200),
+  note: keptText().max(10_000).nullish(),
   starts_on: isoDate,
   ends_on: isoDate.nullish(),
-  client_uid: z.string().min(1).max(200).optional(),
+  client_uid: keptText().min(1).max(200).optional(),
 });
 export type CreateChapterRequest = z.input<typeof createChapterRequest>;
 
@@ -139,13 +140,13 @@ export interface DecisionList {
 
 /** POST /api/decisions -> { decision } (201, or 200 when client_uid was already saved). decided_on defaults to today and cannot be later; review_on must be after decided_on. */
 export const createDecisionRequest = z.object({
-  title: z.string().trim().min(1).max(300),
-  why: z.string().max(20_000).nullish(),
-  expected: z.string().max(20_000).nullish(),
+  title: keptText().trim().min(1).max(300),
+  why: keptText().max(20_000).nullish(),
+  expected: keptText().max(20_000).nullish(),
   confidence: z.number().int().min(0).max(100).nullish(),
   decided_on: isoDate.optional(),
   review_on: isoDate.nullish(),
-  client_uid: z.string().min(1).max(200).optional(),
+  client_uid: keptText().min(1).max(200).optional(),
 });
 export type CreateDecisionRequest = z.input<typeof createDecisionRequest>;
 
@@ -156,7 +157,7 @@ export type UpdateDecisionRequest = z.input<typeof updateDecisionRequest>;
 /** POST /api/decisions/:id/review -> { decision }. Can be sent again to put the outcome right. POST .../archive, .../unarchive -> { decision }. */
 export const reviewDecisionRequest = z.object({
   verdict: z.enum(DECISION_VERDICTS),
-  outcome: z.string().max(20_000).nullish(),
+  outcome: keptText().max(20_000).nullish(),
 });
 export type ReviewDecisionRequest = z.input<typeof reviewDecisionRequest>;
 export interface DecisionResponse {

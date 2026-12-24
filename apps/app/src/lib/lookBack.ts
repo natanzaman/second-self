@@ -90,3 +90,8 @@ export function nearYears(years: number[], shown: number, current: number): { pr
   const after = all.filter((year) => year > shown);
   return { previous: before.length ? Math.max(...before) : null, next: after.length ? Math.min(...after) : null };
 }
+
+const UNDER_LOOK_BACK = ["/look-back", "/letters", "/chapters", "/decisions", "/wall", "/book", "/listen"];
+
+/** Whether a path is Look back or one of the screens reached from it. */
+export const inLookBack = (path: string): boolean => UNDER_LOOK_BACK.some((one) => path === one || path.startsWith(`${one}/`));

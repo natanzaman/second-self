@@ -7,6 +7,7 @@ import { dayAndMonth, today } from "../../lib/dates";
 import { confidenceText, reviewDay, VERDICT_CHOICES, verdictText } from "../../lib/decisions";
 import { useForeground } from "../../lib/useForeground";
 import { displayType, size, useTheme } from "../../theme";
+import { leave, useUnsaved } from "../../ui/confirm";
 import { Button, Choices, Field, LinkText, Notice, Row } from "../../ui/controls";
 import { Screen, ScreenTitle, Section, useGo, useWide } from "../../ui/Shell";
 import { T } from "../../ui/Text";
@@ -23,13 +24,17 @@ async function find(id: number): Promise<{ decision: Decision | null; today: str
   return { decision: archived.reviewed.find((one) => one.id === id) ?? null, today: archived.today };
 }
 
-/** One decision: what was written then, and beside it how it turned out. */
 export function DecisionScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <DecisionPage key={id} id={Number(id)} />;
+}
+
+/** One decision: what was written then, and beside it how it turned out. */
+function DecisionPage({ id }: { id: number }) {
   const go = useGo();
   const router = useRouter();
   const wide = useWide();
   const theme = useTheme();
-  const id = Number(useLocalSearchParams<{ id: string }>().id);
   const [found, setFound] = useState<{ decision: Decision; today: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [open, setOpen] = useState<"edit" | "outcome" | "day" | null>(null);
@@ -56,8 +61,8 @@ export function DecisionScreen() {
 
   const top = (
     <Row style={{ gap: 18, marginBottom: 24 }}>
-      <LinkText variant="small" soft label="Back to look back" onPress={() => go("/look-back")} />
-      <LinkText variant="small" soft label="All decisions" onPress={() => router.dismissTo("/decisions")} />
+      <LinkText variant="small" soft label="Back to look back" onPress={() => void leave(() => go("/look-back"))} />
+      <LinkText variant="small" soft label="All decisions" onPress={() => void leave(() => router.dismissTo("/decisions"))} />
     </Row>
   );
   const notice = problem && (
@@ -200,6 +205,7 @@ function OutcomeForm({ decision, onSaved, onCancel }: FormProps) {
   const [verdict, setVerdict] = useState<DecisionVerdict | "none">(decision.verdict ?? "none");
   const [outcome, setOutcome] = useState(decision.outcome ?? "");
   const { busy, problem, save } = useSaving();
+  useUnsaved(outcome !== (decision.outcome ?? ""));
   return (
     <View testID="decision-outcome-form" style={{ gap: 16 }}>
       <View style={{ marginLeft: -10 }}>
@@ -218,7 +224,7 @@ function OutcomeForm({ decision, onSaved, onCancel }: FormProps) {
           disabled={busy || verdict === "none"}
           onPress={() => void save(() => api<DecisionResponse>(`/api/decisions/${decision.id}/review`, { method: "POST", body: { verdict, outcome: outcome.trim() ? outcome : null } }), (response) => onSaved(response.decision))}
         />
-        {onCancel && <Button quiet label="Cancel" disabled={busy} onPress={onCancel} />}
+        {onCancel && <Button quiet label="Cancel" disabled={busy} onPress={() => void leave(onCancel)} />}
       </Row>
     </View>
   );

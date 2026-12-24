@@ -109,3 +109,11 @@ describe("wording", () => {
     ]);
   });
 });
+
+describe("adding a later page", () => {
+  it("keeps each entry once when the same page arrives twice", async () => {
+    const { addLater } = await import("../src/lib/chapters");
+    const once = addLater([{ id: 1 }], [{ id: 2 }, { id: 3 }]);
+    expect(addLater(once, [{ id: 2 }, { id: 3 }, { id: 4 }])).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }]);
+  });
+});

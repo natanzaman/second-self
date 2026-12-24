@@ -4,7 +4,7 @@ import type { ZodType } from "zod";
 import { chapterDetail, chapterEntries, createChapter, listChapters, setChapterArchived, updateChapter } from "../../domain/chapters";
 import { entrySummaries } from "../../domain/present";
 import { invalid } from "../../errors";
-import { idParam } from "../validate";
+import { idParam, parseBody } from "../validate";
 
 type WithId = { Params: { id: string } };
 
@@ -17,9 +17,9 @@ const SENTENCES: Record<string, string> = {
 };
 
 function parse<T>(schema: ZodType<T>, body: unknown): T {
-  const parsed = schema.safeParse(body ?? {});
-  if (parsed.success) return parsed.data;
-  throw invalid(SENTENCES[String(parsed.error.issues[0]?.path[0])] ?? "That request could not be understood.");
+  const sentence = SENTENCES[String(schema.safeParse(body ?? {}).error?.issues[0]?.path[0])];
+  if (sentence) throw invalid(sentence);
+  return parseBody(schema, body);
 }
 
 export function chapterRoutes(app: FastifyInstance): void {

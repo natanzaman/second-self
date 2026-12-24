@@ -316,7 +316,7 @@ function check(what, ok, detail = "") {
     INSERT INTO decisions (title, confidence, decided_on) VALUES ('Keep the old bicycle', NULL, '${from(-1)}')`);
   await nav("Today").click();
   await tid("decisions-due").waitFor();
-  check("a decision whose day has come is on Today", (await tid("decisions-due").innerText()).trim() === "Look at a decision again: Turn down the second project at work");
+  check("a decision whose day has come is on Today", (await tid("decisions-due").innerText()).trim() === "You wanted to look at this again: Turn down the second project at work");
   sql(`UPDATE letters SET opened_at = NULL WHERE open_on = '${today}'`); // both at once, for the picture
   await page.reload();
   await tid("letter-ready").waitFor();
