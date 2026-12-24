@@ -1,3 +1,4 @@
+import { withMeter, type Meter } from "../src/ai/metering";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -418,8 +419,31 @@ describe("Claude", () => {
     respond = () => ({ body: claudeMessage("not json") });
     await expect(ask()).rejects.toThrow("Claude returned something that is not valid JSON");
     respond = () => ({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "bad schema" } } });
-    await expect(ask()).rejects.toThrow(/Claude rejected the request \(400\)/);
+    await expect(ask()).rejects.toThrow("Claude rejected the request (400, invalid_request_error)");
     await expect(ask()).rejects.not.toThrow(TransientError);
+  });
+
+  test("a refused, cut-off or unreadable answer is still counted at what it cost", async () => {
+    const ask = () => ai.for("llm").json({ instructions: "x", input: "y", schema: MOMENTS_SCHEMA });
+    respond = () => ({ body: claudeMessage('{"moments":[]}') });
+    const price = (await ask()).cost_usd;
+    expect(price).toBeGreaterThan(0);
+
+    const meter: Meter = { costs: [] };
+    for (const body of [claudeMessage("", { stop_reason: "refusal", content: [] }), claudeMessage("{", { stop_reason: "max_tokens" }), claudeMessage("not json")]) {
+      respond = () => ({ body });
+      await expect(withMeter(meter, ask)).rejects.toThrow(AiError);
+    }
+    // A request turned away was never answered, so nothing was billed.
+    respond = () => ({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "bad schema" } } });
+    await expect(withMeter(meter, ask)).rejects.toThrow(AiError);
+    expect(meter.costs).toEqual([price, price, price]);
+  });
+
+  test("a rejection says the status and the kind of error, never the vendor's words", async () => {
+    respond = () => ({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "could not read: my secret diary" } } });
+    const error = (await ai.for("llm").json({ instructions: "x", input: "y", schema: MOMENTS_SCHEMA }).catch((caught: unknown) => caught)) as Error;
+    expect(error.message).toBe("Claude rejected the request (400, invalid_request_error)");
   });
 
   test("rate limits and outages are transient, so the job retries", async () => {
@@ -507,8 +531,18 @@ describe("OpenAI", () => {
     await expect(ask()).rejects.toThrow(AiError);
     respond = () => ({ status: 503, body: { error: { message: "down" } } });
     await expect(ask()).rejects.toThrow(TransientError);
-    respond = () => ({ status: 400, body: { error: { message: "Invalid schema for response_format" } } });
-    await expect(ask()).rejects.toThrow(/OpenAI rejected the request \(400\): .*Invalid schema/);
+    // The status and the kind of error, never the vendor's words: they can quote the journal.
+    respond = () => ({ status: 400, body: { error: { message: "could not read: my secret diary", type: "invalid_request_error", code: "invalid_json_schema" } } });
+    const rejected = (await ask().catch((caught: unknown) => caught)) as Error;
+    expect(rejected.message).toBe("OpenAI rejected the request (400, invalid_json_schema)");
+
+    // An answer that was billed and could not be used is still counted.
+    const meter: Meter = { costs: [] };
+    for (const body of [completion({ content: null, refusal: "No." }), completion({ content: "{" }, "length"), completion({ content: "not json" })]) {
+      respond = () => ({ body });
+      await expect(withMeter(meter, ask)).rejects.toThrow(AiError);
+    }
+    expect(meter.costs).toEqual([0.00018, 0.00018, 0.00018]);
   });
 
   test("SECOND_SELF_OPENAI_API_KEY wins over OPENAI_API_KEY, which still works alone; no other OPENAI_* setting applies", async () => {

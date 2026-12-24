@@ -116,7 +116,7 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
 /** A photographed page as a data URL, or null when it is missing or cannot be read. */
 async function pictureData(key: string): Promise<string | null> {
   try {
-    const jpeg = await storage().withLocalFile(key, (file) => inTurn(() => withModelImage(file, (path) => readFile(path), PICTURE_SIDE, PICTURE_LIMITS.timeout_ms)));
+    const jpeg = await storage().withLocalFile(key, (file) => inTurn(() => withModelImage(file, (path) => readFile(path), undefined, PICTURE_SIDE, PICTURE_LIMITS.timeout_ms)));
     return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
   } catch (error) {
     console.error(`a page of the book could not be read: ${(error as Error).constructor.name}`);

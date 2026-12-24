@@ -10,7 +10,7 @@ import { storage } from "../storage";
 import { MissingFile } from "../storage/local";
 import { recordRun, totalCost, type Outcome, type PassContext } from "./pass";
 import { assembleSpeech, clean } from "./speech-text";
-import { assetLedger } from "../domain/vendor-transcripts";
+import { WHOLE_FILE_PART, assetLedger } from "../domain/vendor-transcripts";
 import { BudgetReached } from "./budget";
 
 export { assemble, assembleWords, clean } from "./speech-text";
@@ -35,7 +35,7 @@ export async function normalize(asset: AssetRow, context: PassContext): Promise<
         case "text":
           return normalizeText(asset, row);
         case "image":
-          return normalizeImage(asset, row, rulebook);
+          return normalizeImage(asset, row, rulebook, context.signal);
         default:
           return normalizeRecording(asset, row, rulebook, context.signal);
       }
@@ -73,7 +73,7 @@ async function normalizeRecording(asset: AssetRow, run: PipelineRunRow, rulebook
     const original = await findFile(asset.id, "original");
     if (!original) throw new MissingFile(`asset-${asset.id}`);
     track = await storage().withLocalFile(original.key, (source) =>
-      withAudioTrack(source, async (audio) => attachDerivedFile(asset.id, "audio_track", audio, `audio-${asset.id}.m4a`, "audio/mp4", (await stat(audio)).size)),
+      withAudioTrack(source, async (audio) => attachDerivedFile(asset.id, "audio_track", audio, `audio-${asset.id}.m4a`, "audio/mp4", (await stat(audio)).size), signal),
     );
   }
   const contentType = track.content_type || "audio/mp4";
@@ -84,7 +84,7 @@ async function normalizeRecording(asset: AssetRow, run: PipelineRunRow, rulebook
 // request; any other (whisper-1), and every service under v1, gets chunks.
 async function transcribe(asset: AssetRow, file: string, contentType: string, run: PipelineRunRow, rulebook: Rulebook, signal: AbortSignal | undefined): Promise<Outcome> {
   // What the service leaves at the vendor is recorded against this input, so a retry resumes it and nothing is left behind.
-  const ledger = assetLedger(asset.id);
+  const ledger = assetLedger(asset.id, WHOLE_FILE_PART);
   let part = 0;
   const speech = ai.for("speech_to_text");
   const measured = await durationMs(file);
@@ -102,7 +102,7 @@ async function transcribe(asset: AssetRow, file: string, contentType: string, ru
         // Each chunk has its own record, so a retry resumes each chunk's own transcript.
         pieces.push({ offset_ms: chunk.offset_ms, result: await speech.transcribe(chunk.path, { contentType: "audio/mpeg", signal, ledger: assetLedger(asset.id, part++) }) });
       }
-    });
+    }, signal);
   }
 
   const { text, segments, uncertain } = assembleSpeech(pieces, rulebook);
@@ -124,13 +124,13 @@ async function transcribe(asset: AssetRow, file: string, contentType: string, ru
   };
 }
 
-async function normalizeImage(asset: AssetRow, run: PipelineRunRow, rulebook: Rulebook): Promise<Outcome> {
+async function normalizeImage(asset: AssetRow, run: PipelineRunRow, rulebook: Rulebook, signal: AbortSignal | undefined): Promise<Outcome> {
   const vision = ai.for("vision");
   const original = await findFile(asset.id, "original");
   if (!original) throw new MissingFile(`asset-${asset.id}`);
 
   const reading = await storage().withLocalFile(original.key, (file) =>
-    withModelImage(file, (jpeg) => vision.readHandwriting(jpeg, { instructions: rulebook.instructions, contentType: "image/jpeg" })),
+    withModelImage(file, (jpeg) => vision.readHandwriting(jpeg, { instructions: rulebook.instructions, contentType: "image/jpeg" }), signal),
   );
   const text = clean(reading.text);
   if (!text) throw new AiError("No handwriting or text was found on this page");

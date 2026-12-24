@@ -1,10 +1,10 @@
-import type { EntityKind } from "@second-self/shared";
+import type { EntityKind, SuggestionProposal } from "@second-self/shared";
 import { sql } from "kysely";
 import { AiError, TransientError, ai } from "../ai";
 import { RESOLUTION_SCHEMA } from "../ai/extraction-schemas";
 import { db, json, vector, type Db } from "../db";
-import type { EntityFields, PipelineRunRow, Rulebook } from "../db/schema";
-import { mergeEntities } from "../domain/entities";
+import { ENTITY_FIELDS, type EntityFields, type PipelineRunRow, type Rulebook } from "../db/schema";
+import { RESOLVE_LOCK, mergeEntities } from "../domain/entities";
 import { createEntity, learnAbout, liveEntities, liveEntity, nameKey, nameSimilarity, supersedeMoments } from "../domain/extraction";
 import { fetchRulebook, param, rulebookLabel } from "../domain/rulebooks";
 import { activeMomentsOf, type ExtractOutput, type MentionCandidate } from "./extract";
@@ -38,7 +38,6 @@ interface ModelDecision {
 }
 
 /** The lock that keeps two entries from creating the same person at once. */
-const RESOLVE_LOCK = 4242001;
 
 export async function resolve(entryId: number, context: PassContext, options: { force?: boolean } = {}): Promise<PipelineRunRow | null> {
   const label = rulebookLabel(await fetchRulebook("resolve", context.versions.resolve));
@@ -126,6 +125,8 @@ export async function resolve(entryId: number, context: PassContext, options: { 
             entity = await createEntity(newEntity(mention), tx);
           } else {
             entity = verdict.entity;
+            // An exact match with someone provisional settles nothing while the question about them is open.
+            if (verdict.how === "exact") question = await undecided(entity, tx);
             if (verdict.merge) entity = await mergeEntities(verdict.merge.id, entity.id, tx);
             entity = await learnAbout(entity, learned(mention, entity, verdict.how, rulebook), tx);
           }
@@ -380,6 +381,20 @@ async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<
 }
 
 // --- asking you -------------------------------------------------------------------------
+
+/**
+ * The candidates of a question about this entity that was withdrawn before you
+ * decided it (the entry it came from was read again), so it can be asked again.
+ * Null when there was none, or you answered or dismissed one, or one is waiting.
+ */
+async function undecided(entity: Pick<EntityFields, "id">, conn: Db): Promise<{ candidates: EntityFields[] } | null> {
+  const asked = await conn.selectFrom("suggestions").select(["status", "proposal"]).where("kind", "=", "question").where("entity_id", "=", entity.id).orderBy("id", "desc").execute();
+  if (asked.length === 0 || asked.some((question) => question.status !== "withdrawn")) return null;
+  const ids = ((asked[0]!.proposal as SuggestionProposal).options ?? []).flatMap((option) => option.value.match(/^merge:(\d+)$/)?.[1] ?? []).map(Number);
+  if (ids.length === 0) return null;
+  const known = await conn.selectFrom("entities").select(ENTITY_FIELDS).where("id", "in", ids).execute();
+  return { candidates: ids.flatMap((id) => known.find((candidate) => candidate.id === id) ?? []) };
+}
 
 /** Puts a question in the inbox about a provisional entity. Returns the suggestion's id, or null if one is already waiting. */
 async function ask(

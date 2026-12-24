@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sql } from "kysely";
 import { AiError, TransientError, ai } from "../ai";
 import { SUMMARIES_SCHEMA } from "../ai/extraction-schemas";
@@ -136,12 +137,18 @@ interface SummaryRecord {
   summary: string;
 }
 
-/** What the last summary of an entity was written from, if it has one under these rules. */
-export async function summaryBasis(entity: Pick<EntityRow, "id" | "summary" | "summary_rule_version">, label: string): Promise<number | null> {
+/** Everything said about an entity that counts, as one short value: it differs once any of it does. */
+async function saidOf(entityId: number): Promise<string> {
+  const said = await quotes(entityId, "asc");
+  return createHash("sha256").update(JSON.stringify(said.map((quote) => `${quote.occurred_on} ${quote.quote}`).sort())).digest("hex").slice(0, 16);
+}
+
+/** What the last summary of an entity was written from, if it has one under these rules, and whether that has changed since. */
+export async function summaryBasis(entity: Pick<EntityRow, "id" | "summary" | "summary_rule_version">, label: string): Promise<{ mention_count: number; changed: boolean } | null> {
   if (!entity.summary || entity.summary_rule_version !== label) return null;
   const run = await db()
     .selectFrom("pipeline_runs")
-    .select("output")
+    .select(["output", "started_at"])
     .where("pass", "=", "connect")
     .where("status", "=", "succeeded")
     .where(sql<boolean>`output ? 'summaries'`) // said for the index, which holds only these runs
@@ -151,12 +158,18 @@ export async function summaryBasis(entity: Pick<EntityRow, "id" | "summary" | "s
     .limit(1)
     .executeTakeFirst();
   const record = ((run?.output as { summaries?: SummaryRecord[] } | undefined)?.summaries ?? []).find((summary) => summary.entity_id === entity.id);
-  return record?.mention_count ?? null;
+  if (!run || !record) return null;
+  const before = (run.output as { said?: Record<string, string> }).said?.[entity.id];
+  if (before !== undefined) return { mention_count: record.mention_count, changed: before !== (await saidOf(entity.id)) };
+  // A sheet from before this was recorded: a mention that stepped aside since may be one it was written from.
+  const gone = await db().selectFrom("mentions").select("id").where("entity_id", "=", entity.id).where("superseded_at", ">", run.started_at!).limit(1).executeTakeFirst();
+  return { mention_count: record.mention_count, changed: gone !== undefined };
 }
 
 /**
  * Rewrites the sheet of each entity this entry mentions that has gained
- * mentions since its sheet was last written. Never runs without a language
+ * mentions since its sheet was last written, or whose sheet was written from
+ * words that have been corrected since. Never runs without a language
  * model, and never changes a name, alias or relation.
  */
 export async function summarise(entryId: number, context: PassContext): Promise<PipelineRunRow | null> {
@@ -165,8 +178,10 @@ export async function summarise(entryId: number, context: PassContext): Promise<
   const rulebook = await fetchRulebook("connect", context.versions.connect);
   const label = rulebookLabel(rulebook);
   const minNew = param(rulebook, "summary_min_new_mentions", 1);
-  const ids = await db().selectFrom("mentions").select("entity_id").distinct().where("entry_id", "=", entryId).where("active", "=", true).execute();
+  const ids = await db().selectFrom("mentions").select(["entity_id", sql<boolean>`bool_or(active)`.as("active")]).where("entry_id", "=", entryId).groupBy("entity_id").execute();
   if (ids.length === 0) return null;
+  // One a correction took out of this entry altogether may still have a sheet that says what it said.
+  const here = new Set(ids.filter((row) => row.active).map((row) => row.entity_id));
 
   const entities = await db()
     .selectFrom("entities")
@@ -179,7 +194,8 @@ export async function summarise(entryId: number, context: PassContext): Promise<
   const due: EntityRow[] = [];
   for (const entity of entities) {
     const basis = await summaryBasis(entity, label);
-    if (basis === null || entity.mention_count - basis >= minNew) due.push(entity);
+    const gained = here.has(entity.id) && (basis === null || entity.mention_count - basis.mention_count >= minNew);
+    if (gained || (basis?.changed && entity.mention_count <= basis.mention_count)) due.push(entity);
   }
   const chosen = due.slice(0, param(rulebook, "summary_max_entities", 12));
   if (chosen.length === 0) return null;
@@ -188,8 +204,10 @@ export async function summarise(entryId: number, context: PassContext): Promise<
     const perEntity = param(rulebook, "summary_quotes", 16);
     const maxChars = param(rulebook, "summary_max_chars", 500);
     const blocks: string[] = [];
+    const said: Record<string, string> = {};
     for (const entity of chosen) {
       // The newest quotes say where things stand; a few of the oldest say how it began.
+      said[entity.id] = await saidOf(entity.id);
       const recent = await quotes(entity.id, "desc", perEntity - 4);
       const earliest = (await quotes(entity.id, "asc", 4)).filter((quote) => !recent.some((other) => other.id === quote.id));
       const lines = [...earliest, ...recent.reverse()].map((quote) => `  - ${quote.occurred_on}: "${squish(quote.quote)}"`);
@@ -214,11 +232,11 @@ export async function summarise(entryId: number, context: PassContext): Promise<
     } catch (error) {
       if (error instanceof TransientError || !(error instanceof AiError)) throw error;
     }
-    return { output: { step: "summaries", summaries: written }, provider: result.provider, model: result.model, usage: result.usage, cost_usd: result.cost_usd };
+    return { output: { step: "summaries", summaries: written, said }, provider: result.provider, model: result.model, usage: result.usage, cost_usd: result.cost_usd };
   });
 }
 
-async function quotes(entityId: number, order: "asc" | "desc", limit: number): Promise<{ id: number; quote: string; occurred_on: string }[]> {
+async function quotes(entityId: number, order: "asc" | "desc", limit?: number): Promise<{ id: number; quote: string; occurred_on: string }[]> {
   return db()
     .selectFrom("mentions")
     .innerJoin("entries", "entries.id", "mentions.entry_id")
@@ -230,6 +248,6 @@ async function quotes(entityId: number, order: "asc" | "desc", limit: number): P
     .where("entries.archived_at", "is", null)
     .orderBy("entries.occurred_on", order)
     .orderBy("mentions.id", order)
-    .limit(Math.max(1, limit))
+    .$if(limit !== undefined, (query) => query.limit(Math.max(1, limit!)))
     .execute();
 }

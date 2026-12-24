@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { AiError } from "./types";
 
 // What a pipeline run spends, counted call by call as each paid model call
 // returns, so a run that fails part-way still records what it already paid
@@ -43,7 +44,14 @@ export function metered<T extends object>(adapter: T): T {
       return async (...args: unknown[]) => {
         const meter = meters.getStore();
         if (meter?.gate) await meter.gate();
-        const result = await value.apply(target, args);
+        let result;
+        try {
+          result = await value.apply(target, args);
+        } catch (error) {
+          // The model answered and was paid, though the answer was of no use.
+          if (meter && error instanceof AiError && error.accounting) meter.costs.push(error.accounting.cost_usd);
+          throw error;
+        }
         if (meter) meter.costs.push(typeof result?.cost_usd === "number" ? result.cost_usd : null);
         return result;
       };

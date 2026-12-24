@@ -22,3 +22,5 @@ Lines below were collected on 2026-12-04 from the speech report and the old sess
 - F-2026-12-24-4: a cached prompt costs 1.25x to write and 0.05x to read on Opus 5.5, so it pays only when a second call follows within 5 minutes; only entries split into several windows do that. Evidence: https://platform.claude.com/docs/en/about-claude/pricing
 - F-2026-12-24-5: finding an entry's echoes spent most of its time unpacking stored embeddings, not comparing them: a 20-moment entry over 10,000 moments went from 1.2 s to about 0.33 s once each was unpacked once. Evidence: docs/progress.md "Look back"
 - F-2026-12-24-6: `replace(/^\n+|\s+$/g, "")` is quadratic on a long run of blanks inside the text; 100,000 blanks held the server for 8.5 s. Use `trimEnd()`. Evidence: apps/api/test/book.test.ts
+- F-2026-12-24-20: a pg-boss job sent inside an open transaction can run before the commit and see the old row; the reader must take a share lock (`chainState`). From: the 2026-12-24 Opus review.
+- F-2026-12-24-21: two test runs on one checkout clash even with separate databases, because they share `apps/api/tmp/storage`; use a worktree each.

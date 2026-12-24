@@ -204,6 +204,29 @@ describe("the journal over HTTP", () => {
     expect((await api.get("/api/search?q=lighthouses")).json.results).toHaveLength(1);
   });
 
+  test("archived=false lists the entries that are not archived", async () => {
+    const kept = await textEntry("Still here.");
+    const gone = await textEntry("Put away.");
+    await api.post(`/api/entries/${gone.id}/archive`);
+    const ids = async (value: string) => (await api.get(`/api/entries?archived=${value}`)).json.entries.map((entry: { id: number }) => entry.id);
+    expect(await ids("false")).toEqual([kept.id]);
+    expect(await ids("0")).toEqual([kept.id]);
+    expect(await ids("true")).toEqual([gone.id]);
+    expect(await ids("1")).toEqual([gone.id]);
+  });
+
+  test("an id too long to be one is a 404, not a server error", async () => {
+    const id = "9".repeat(20);
+    const answers = [
+      await api.get(`/api/entries/${id}`),
+      await api.patch(`/api/entries/${id}`, { occurred_on: "2026-11-27" }),
+      await api.post(`/api/entries/${id}/archive`),
+      await api.post(`/api/entries/${id}/inputs`, { text: "More." }),
+      await api.get(`/api/inputs/${id}/transcripts`),
+    ];
+    expect(answers.map((answer) => answer.status)).toEqual([404, 404, 404, 404, 404]);
+  });
+
   test("search finds moments by word, with stemming, a date range and highlights", async () => {
     await process(await textEntry("I went sailing with Dana. The harbour was calm.", "2026-11-10"));
     await process(await textEntry("Dana wants to sail to Greece next year.", "2026-11-20"));

@@ -270,7 +270,9 @@ export function instantIn(zone: string, date: ISODate, time: string): Date {
   // The offset depends on the instant, which depends on the offset: settle it in two steps (daylight saving).
   let instant = new Date(wall - offsetMinutes(new Date(wall), tz) * 60_000);
   instant = new Date(wall - offsetMinutes(instant, tz) * 60_000);
-  return instant;
+  // A time the clocks skip in spring has no instant: when that settled before the gap, move past it.
+  const short = wall - (instant.getTime() + offsetMinutes(instant, tz) * 60_000);
+  return short > 0 ? new Date(instant.getTime() + short) : instant;
 }
 
 /** The calendar day it is in a zone at an instant. */
