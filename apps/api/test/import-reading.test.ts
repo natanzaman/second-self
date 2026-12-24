@@ -349,7 +349,8 @@ describe("a process that dies", () => {
     await sweepStuckEntries();
     await performJobs();
     expect(await items(id)).toEqual(["read"]);
-    expect((await readingOf(id))!.state).toBe("paused");
+    // Nothing is left to carry on with, so it doesn't stay paused.
+    expect((await readingOf(id))!.state).toBe("done");
   });
 
   test("a queue that takes nothing leaves the claimed ones waiting, and the job is tried again", async () => {
@@ -431,7 +432,7 @@ describe("the sheets", () => {
     expect((await db().selectFrom("entities").select("id").where("summary", "is", null).execute())).toHaveLength(2);
   });
 
-  test("stop at the limit, and carry on where they stopped under a new one", async () => {
+  test("end the reading when the limit stops them, and say what is missing", async () => {
     llm.handlers.extraction = naming(["Atlas", "Borealis"]);
     const { id } = await saved([{ body: "Atlas." }, { body: "Borealis." }]);
     await startReading(id, [2019], 1);
@@ -439,29 +440,34 @@ describe("the sheets", () => {
     llm.usd = 1;
     await performJobs();
     expect(llm.count("summaries")).toBe(1);
-    expect(await readingOf(id)).toMatchObject({ state: "paused", detail: "The limit of $1 for reading these entries is reached.", of: 2, read: 2 });
-    llm.usd = 0.01;
-    await startReading(id, [2019], 1);
-    await performJobs();
-    expect(llm.count("summaries")).toBe(2);
-    expect(await readingOf(id)).toMatchObject({ state: "done", of: 2, read: 2, spent_usd: 0.01 });
+    expect(await readingOf(id)).toMatchObject({ state: "done", detail: expect.stringMatching(/^Some summaries .* weren't written/), of: 2, read: 2 });
     await expect(startReading(id, [2019], 1)).rejects.toThrow("There is nothing left to read in those years.");
   });
 
-  test("two jobs at once write each once; an outage is tried again and then said", async () => {
+  test("end the reading when it is paused with only them left", async () => {
+    llm.handlers.extraction = naming(["Atlas"]);
+    const { id } = await saved([{ body: "Atlas." }]);
+    await startReading(id, [2019], 1);
+    await until(() => queue.ready.some((job) => job.name === SHEETS_JOB));
+    await pauseReading(id, "You paused it.");
+    await performJobs();
+    expect(llm.count("summaries")).toBe(0);
+    expect(await readingOf(id)).toMatchObject({ state: "done", detail: expect.stringMatching(/^Some summaries/) });
+  });
+
+  test("an outage is tried again and then said", async () => {
     llm.handlers.extraction = naming(["Atlas", "Borealis"]);
     const { id } = await saved([{ body: "Atlas." }, { body: "Borealis." }]);
     await startReading(id, [2019], 1);
     await until(() => queue.ready.some((job) => job.name === SHEETS_JOB));
-    const fine = llm.handlers.summaries;
     llm.handlers.summaries = () => { throw new TransientError("down"); };
     await queue.drain({ retry: true });
-    expect(await readingOf(id)).toMatchObject({ state: "paused", detail: "The entries are read, but the summaries of the people in them couldn't be written." });
+    expect(await readingOf(id)).toMatchObject({ state: "done", detail: expect.stringMatching(/^Some summaries/) });
+  });
 
-    if (fine) llm.handlers.summaries = fine;
-    else delete llm.handlers.summaries;
-    llm.calls = [];
-    queue.errors = [];
+  test("two jobs at once write each once", async () => {
+    llm.handlers.extraction = naming(["Atlas", "Borealis"]);
+    const { id } = await saved([{ body: "Atlas." }, { body: "Borealis." }]);
     await startReading(id, [2019], 1);
     await until(() => queue.ready.some((job) => job.name === SHEETS_JOB));
     await queue.send(SHEETS_JOB, { importId: id });

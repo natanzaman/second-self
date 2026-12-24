@@ -332,6 +332,7 @@ function Shown({ one, busy, post, onUndo, onTimeline }: ShownProps) {
         <Problem testID="import-save-problem">{one.status_detail ?? "Saving stopped before the end."}</Problem>
         <T testID="import-save-count">{`${count} saved`}</T>
         <Button label={one.saved > 0 && rest > 0 ? `Save the other ${entriesText(rest)}` : "Try again"} testID="import-save" disabled={busy} onPress={() => post("save")} />
+        {one.saved > 0 && <Button quiet label="Undo" testID="import-undo" disabled={busy} onPress={onUndo} />}
       </View>
     );
   }

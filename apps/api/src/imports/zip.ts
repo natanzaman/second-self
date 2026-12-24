@@ -4,6 +4,7 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { crc32 } from "node:zlib";
 import * as yauzl from "yauzl";
 import { appleEntries, applePages } from "./apple-journal";
 import { dayOneEntries, dayOneJournals } from "./day-one";
@@ -88,14 +89,17 @@ export class ZipFiles {
     if (file.size > cap) throw new ImportError(tooBig);
     let stream: Readable | null = null;
     let count = 0;
+    let sum = 0;
     try {
       stream = await this.zip.openReadStreamPromise(file.entry);
       for await (const chunk of stream as AsyncIterable<Buffer>) {
         count += chunk.length;
         if (count > file.size) throw new ImportError(DAMAGED);
+        sum = crc32(chunk, sum);
         yield chunk;
       }
-      if (count !== file.size) throw new ImportError(DAMAGED);
+      // The zip goes once its entries are saved, so a flipped byte has to be noticed now.
+      if (count !== file.size || sum !== file.entry.crc32) throw new ImportError(DAMAGED);
     } catch (error) {
       if (error instanceof ImportError || isSystemError(error)) throw error;
       // What zlib and yauzl throw: the packed bytes make no sense.
@@ -202,8 +206,8 @@ function wrapping(names: string[]): string {
 
 /** Only what opening the file later needs; the rest of an entry is several times its size. */
 function slim(entry: yauzl.Entry): yauzl.Entry {
-  const { compressedSize, uncompressedSize, compressionMethod, generalPurposeBitFlag, relativeOffsetOfLocalHeader } = entry;
-  return Object.assign(new yauzl.Entry(), { compressedSize, uncompressedSize, compressionMethod, generalPurposeBitFlag, relativeOffsetOfLocalHeader, extraFields: [] });
+  const { crc32: checksum, compressedSize, uncompressedSize, compressionMethod, generalPurposeBitFlag, relativeOffsetOfLocalHeader } = entry;
+  return Object.assign(new yauzl.Entry(), { crc32: checksum, compressedSize, uncompressedSize, compressionMethod, generalPurposeBitFlag, relativeOffsetOfLocalHeader, extraFields: [] });
 }
 
 /** The disk's trouble, not the zip's. */

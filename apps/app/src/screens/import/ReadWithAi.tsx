@@ -73,6 +73,11 @@ export function ReadWithAi({ one, busy, post }: Props) {
             )}
             {reading.state !== "done" && <T variant="small" soft testID="import-read-spent">{`${dollars(reading.spent_usd)} of ${dollars(reading.limit_usd)} spent`}</T>}
             {reading.failed > 0 && <T variant="small" testID="import-read-failed">{`${entriesText(reading.failed)} couldn't be read, but nothing is lost.`}</T>}
+            {reading.state === "done" && reading.detail && (
+              <T variant="small" soft testID="import-read-note">
+                {reading.detail}
+              </T>
+            )}
             {reading.state === "paused" && (
               <Notice>
                 <T variant="small" testID="import-read-paused">

@@ -531,6 +531,16 @@ describe("a zip nobody should trust", () => {
     }
   });
 
+  it("notices a byte that changed on the way, when the size still fits", async () => {
+    const zip = makeZip([journal, { name: "photos/a.jpeg", data: "a photo's bytes", store: true }]);
+    zip[zip.indexOf("a photo's bytes") + 3]! ^= 1;
+    const found = await opened(zip);
+    const target = path.join(dir, "flipped");
+    await expect(found.copyOut("photos/a.jpeg", target)).rejects.toThrow(/damaged/);
+    await found.close();
+    expect(existsSync(target)).toBe(false);
+  });
+
   it("refuses a journal that unpacks to more than it says, or to more than any journal", async () => {
     const more = { ...journal, saysSize: 20 };
     await expect(readAll(makeZip([more]))).rejects.toThrow(/damaged/);

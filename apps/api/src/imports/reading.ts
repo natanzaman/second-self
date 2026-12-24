@@ -184,11 +184,15 @@ export async function feed(importId: number): Promise<void> {
         if (row.read_state === "reading") await setState(importId, "paused", row.read_detail ?? "It was undone.", tx);
         return { start: [] };
       }
-      if (row.read_state !== "reading") return { start: restart };
+      if (row.read_state !== "reading") {
+        if (row.read_state === "paused") await stop(importId, row.read_detail ?? "", tx);
+        return { start: restart };
+      }
 
       const pause = async (reason: string) => {
         // Said at once, so nothing more is claimed; paused when the last one under way has ended.
-        await setState(importId, underWay.length === 0 ? "paused" : "reading", asDetail(reason), tx);
+        if (underWay.length > 0) await setState(importId, "reading", asDetail(reason), tx);
+        else await stop(importId, asDetail(reason), tx);
         return { start: restart };
       };
       const spent = await spending(row, tx);
@@ -257,6 +261,20 @@ async function setState(importId: number, read_state: ImportReadState, read_deta
   await conn.updateTable("imports").set({ read_state, read_detail, updated_at: new Date() }).where("id", "=", importId).execute();
 }
 
+const SHEETS_LEFT = "Some summaries of the people and things in them weren't written. Each is written the next time it comes up in an entry.";
+
+/**
+ * Pauses an import, unless every entry is read already: then only summary
+ * sheets are left, nothing could be asked for again, and it is done without them.
+ */
+async function stop(importId: number, detail: string, tx: Db): Promise<void> {
+  const row = await lockImport(importId, tx);
+  if (row?.read_state !== "reading" && row?.read_state !== "paused") return;
+  const open = await tx.selectFrom("import_items").select("id").where("import_id", "=", importId).where("read_status", "in", ["waiting", "reading"]).limit(1).executeTakeFirst();
+  if (open) await setState(importId, "paused", detail, tx);
+  else await setState(importId, "done", SHEETS_LEFT, tx);
+}
+
 /** Feeds every import that is being read or has an entry under way: what a lost job or a restart left standing carries on. */
 export async function feedAll(): Promise<void> {
   const { rows } = await sql<{ id: number }>`
@@ -285,8 +303,7 @@ async function sheets(importId: number, meta: JobMeta): Promise<void> {
     });
   } catch (error) {
     if (turn.signal.aborted) return; // another job is at it
-    if (error instanceof BudgetReached) return pauseReading(importId, asDetail(error.message));
-    if (error instanceof TransientError && meta.lastAttempt) return pauseReading(importId, "The entries are read, but the summaries of the people in them couldn't be written.");
+    if (error instanceof BudgetReached || (error instanceof TransientError && meta.lastAttempt)) return db().transaction().execute((tx) => stop(importId, asDetail(error.message), tx));
     throw error;
   } finally {
     clearTimeout(timer);
@@ -340,7 +357,7 @@ async function writeSheets(importId: number, signal: AbortSignal, until: number)
         for (const id of ids) asked.add(id);
       }
       const { unpriced } = await spending(row);
-      if (unpriced) return pauseReading(importId, asDetail(UNPRICED));
+      if (unpriced) throw new BudgetReached(UNPRICED);
     }
   }
 
@@ -376,18 +393,14 @@ export async function startReading(importId: number, years: number[], limitUsd: 
       await spending(row, tx);
     }
     const mine = (await unreadEntries(importId, tx)).filter((entry) => years.includes(entry.year)).map((entry) => entry.item_id);
-    // Only the sheets were left when the limit stopped it: then this limit is for them.
-    const onlySheets = mine.length === 0 && row.read_state === "paused" && !(await tx.selectFrom("import_items").select("id").where("import_id", "=", importId).where("read_status", "in", ["waiting", "reading"]).limit(1).executeTakeFirst());
-    if (mine.length === 0 && !onlySheets) throw invalid("There is nothing left to read in those years.");
-    if (!onlySheets) {
-      // An estimate on a read item says it was read for the latest request (see readingOf).
-      await sql`
-        UPDATE import_items SET
-          read_status = CASE WHEN id = ANY(${mine}) THEN 'waiting' WHEN read_status IN ('waiting', 'failed') THEN NULL ELSE read_status END,
-          read_estimate_usd = CASE WHEN read_status = 'reading' THEN read_estimate_usd END
-        WHERE import_id = ${importId}
-      `.execute(tx);
-    }
+    if (mine.length === 0) throw invalid("There is nothing left to read in those years.");
+    // An estimate on a read item says it was read for the latest request (see readingOf).
+    await sql`
+      UPDATE import_items SET
+        read_status = CASE WHEN id = ANY(${mine}) THEN 'waiting' WHEN read_status IN ('waiting', 'failed') THEN NULL ELSE read_status END,
+        read_estimate_usd = CASE WHEN read_status = 'reading' THEN read_estimate_usd END
+      WHERE import_id = ${importId}
+    `.execute(tx);
     unpricedHere.delete(importId);
     const now = new Date();
     await tx
@@ -408,7 +421,10 @@ function mayStart(row: ImportRow): void {
 
 /** Starts no more of the import's entries. Those already under way finish, under the same limit. */
 export async function pauseReading(importId: number, detail: string): Promise<void> {
-  await db().updateTable("imports").set({ read_state: "paused", read_detail: detail, updated_at: new Date() }).where("id", "=", importId).where("read_state", "=", "reading").execute();
+  await db().transaction().execute(async (tx) => {
+    const row = await lockImport(importId, tx);
+    if (row?.read_state === "reading") await stop(importId, detail, tx);
+  });
 }
 
 /** How far the latest request to read has got, or null when there has been none. */
@@ -423,7 +439,7 @@ export async function readingOf(importId: number): Promise<JournalImport["readin
   `.execute(db());
   return {
     state: row.read_state,
-    detail: row.read_state === "paused" ? row.read_detail : null,
+    detail: row.read_state === "reading" ? null : row.read_detail,
     ...rows[0]!,
     limit_usd: Number(row.read_limit_usd ?? 0),
     spent_usd: (await spending(row)).usd,
