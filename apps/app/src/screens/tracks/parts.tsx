@@ -4,6 +4,7 @@ import { Platform, Pressable, View, type StyleProp, type ViewStyle } from "react
 import Svg, { Path } from "react-native-svg";
 import { WEEKDAY_LETTERS, WEEKDAY_NAMES, type CellState } from "../../lib/tracks";
 import { displayType, size, useTheme } from "../../theme";
+import { Pop } from "../../ui/Pop";
 import { T } from "../../ui/Text";
 
 // The small pieces the Tracks screens share. Colours come from the look:
@@ -66,7 +67,7 @@ export function TickButton({ kept, label, onPress, disabled, small }: { kept: bo
         opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
       })}
     >
-      {kept && <Check color={colors.paper} size={small ? 16 : 20} />}
+      <Pop signal={kept}>{kept && <Check color={colors.paper} size={small ? 16 : 20} />}</Pop>
     </Pressable>
   );
 }
@@ -302,11 +303,13 @@ export function WeekdayPicker({ days, onChange, label = "Which days", compact }:
             aria-checked={on}
             onPress={() => onChange(on ? days.filter((item) => item !== day) : [...days, day])}
             hitSlop={compact ? 5 : 0}
-            style={{ width: side, height: side, borderRadius: side / 2, borderWidth: 1, borderColor: colors.line, backgroundColor: on ? colors.ink : "transparent", alignItems: "center", justifyContent: "center" }}
+            style={({ pressed }) => ({ width: side, height: side, borderRadius: side / 2, borderWidth: 1, borderColor: colors.line, backgroundColor: on ? colors.ink : "transparent", alignItems: "center", justifyContent: "center", opacity: pressed ? 0.6 : 1 })}
           >
-            <T variant="small" weight="medium" color={on ? colors.paper : colors.inkSoft}>
-              {letter}
-            </T>
+            <Pop signal={on}>
+              <T variant="small" weight="medium" color={on ? colors.paper : colors.inkSoft}>
+                {letter}
+              </T>
+            </Pop>
           </Pressable>
         );
       })}

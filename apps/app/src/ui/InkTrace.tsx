@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, View } from "react-native";
 import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import { useTheme } from "../theme";
+import { getReduced, setReduced, subscribe } from "./reducedMotionStore";
 
 // The line across the capture screen. At rest it is a still baseline with the
 // pen waiting at its end. While you talk, the pen writes your voice across the
@@ -16,14 +17,13 @@ const HEIGHT = 136;
 const STEP = 3; // points between samples
 const PEN_INSET = 28;
 
+// One listener for the whole app, never removed: on the web, react-native-web tells
+// listeners apart by their source text, so removing one can remove another's.
+void AccessibilityInfo.isReduceMotionEnabled().then(setReduced, () => undefined);
+AccessibilityInfo.addEventListener("reduceMotionChanged", setReduced);
+
 export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    void AccessibilityInfo.isReduceMotionEnabled().then(setReduced);
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduced);
-    return () => subscription.remove();
-  }, []);
-  return reduced;
+  return useSyncExternalStore(subscribe, getReduced, getReduced);
 }
 
 export function InkTrace({ level }: Props) {

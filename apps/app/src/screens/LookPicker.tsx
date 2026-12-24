@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Platform, Pressable, useColorScheme, View } from "react-native";
+import { Platform, useColorScheme, View } from "react-native";
 import { loadFonts } from "../lookFonts";
 import { LOOKS, originalDark, originalLight, type Look } from "../looks";
 import { displayType, useLooks, useTheme } from "../theme";
 import { useWide } from "../ui/Shell";
+import { Tap } from "../ui/Tap";
 import { T } from "../ui/Text";
 
 const GROUPS: { title: string; looks: Look[] }[] = [
@@ -57,7 +58,7 @@ function Choice({ look, selected, loading, wide, onPress }: { look: Look; select
   const own = look.colors;
   const swatches = [own.paper, own.ink, own.accent, own.record, own.marker];
   return (
-    <Pressable
+    <Tap
       accessibilityRole="radio"
       accessibilityLabel={look.name}
       accessibilityHint={look.blurb}
@@ -76,7 +77,9 @@ function Choice({ look, selected, loading, wide, onPress }: { look: Look; select
             },
           } as object)
         : null)}
-      style={({ pressed }) => ({
+      dim={0.85}
+      sink={0.97}
+      style={{
         width: wide ? "48.5%" : "100%",
         minHeight: 44,
         paddingVertical: 14,
@@ -86,8 +89,7 @@ function Choice({ look, selected, loading, wide, onPress }: { look: Look; select
         backgroundColor: own.paper,
         borderWidth: selected ? 2.5 : 1,
         borderColor: selected ? own.ink : colors.line,
-        opacity: pressed ? 0.85 : 1,
-      })}
+      }}
     >
       <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
         <T numberOfLines={1} color={own.ink} style={[displayType(look, { fontSize: 26, lineHeight: 32, letterSpacing: -0.6 }), { flexShrink: 1 }]}>
@@ -108,6 +110,6 @@ function Choice({ look, selected, loading, wide, onPress }: { look: Look; select
       <T variant="small" color={own.inkSoft}>
         {look.blurb}
       </T>
-    </Pressable>
+    </Tap>
   );
 }

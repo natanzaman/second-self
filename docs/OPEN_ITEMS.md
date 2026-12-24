@@ -5,6 +5,7 @@ The one list of unfinished work. One line each: id, date added, an action an age
 Sources: `docs/archive/HANDOFF.md` ("Waiting on Natan", "Known gaps") and `docs/archive/progress-local-setup.md` (log entries named below).
 
 ## Build work
+- OI-20 (2026-12-24): the motion layer (`apps/app/src/ui/Motion.tsx`) has run only in the browser; check the stack fade, the press spring and the screen entrance on the iPhone. From: docs/progress.md "Motion layer".
 - OI-19 (2026-12-04): the after-entry pop-up ("From what you just said") has run only in the browser, not on the iPhone. From: docs/progress.md "Tracks piece 4".
 - OI-9 (2026-11-29): a voice recording killed mid-way on the iPhone may be unreadable (`.m4a` is completed only on stop); `apps/app/src/lib/recorder.native.ts` documents the switch to WAV. A film killed mid-recording is not recoverable. From: docs/archive/HANDOFF.md "Known gaps".
 - OI-10 (2026-11-29): sharing a file into the iPhone app is not built (import covers it). From: docs/archive/HANDOFF.md "Known gaps".

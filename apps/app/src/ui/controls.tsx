@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
+  Animated,
   Pressable,
   StyleSheet,
   TextInput,
@@ -11,7 +12,10 @@ import {
   type ViewStyle,
 } from "react-native";
 import { size, useTheme } from "../theme";
+import { Enter, usePressScale } from "./Motion";
 import { T, type TProps } from "./Text";
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 interface ButtonProps extends Omit<PressableProps, "children" | "style"> {
   label: string;
@@ -20,15 +24,34 @@ interface ButtonProps extends Omit<PressableProps, "children" | "style"> {
   style?: StyleProp<ViewStyle>;
 }
 
-export function Button({ label, quiet, disabled, style, ...rest }: ButtonProps) {
+export function Button({ label, quiet, disabled, style, onPressIn, onPressOut, ...rest }: ButtonProps) {
   const { colors, radius } = useTheme();
+  // An animated component cannot take its style as a function of `pressed`, so that is kept here.
+  const [pressed, setPressed] = useState(false);
+  const { scale, onPressIn: shrink, onPressOut: release } = usePressScale();
+  // A button switched off under the finger may never hear the finger lift.
+  useEffect(() => {
+    if (!disabled) return;
+    setPressed(false);
+    release();
+  }, [disabled, release]);
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       {...rest}
-      style={({ pressed }) => [
+      onPressIn={(event) => {
+        setPressed(true);
+        shrink();
+        onPressIn?.(event);
+      }}
+      onPressOut={(event) => {
+        setPressed(false);
+        release();
+        onPressOut?.(event);
+      }}
+      style={[
         {
           minHeight: 44,
           paddingHorizontal: 18,
@@ -42,12 +65,13 @@ export function Button({ label, quiet, disabled, style, ...rest }: ButtonProps) 
           opacity: disabled ? 0.45 : pressed ? 0.8 : 1,
         },
         style,
+        { transform: [{ scale }] },
       ]}
     >
       <T weight="semibold" color={quiet ? colors.ink : colors.onAccent}>
         {label}
       </T>
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 
@@ -166,7 +190,14 @@ export function Choices<V extends string>({ label, options, value, onChange, sma
             // 44 high, and half the gap to the next choice on each side.
             hitSlop={{ top: 3, bottom: 3, left: 2, right: 2 }}
             onPress={() => onChange(option.value)}
-            style={{ paddingTop: 7, paddingBottom: 6, paddingHorizontal: small ? 10 : 12, borderBottomWidth: 3, borderColor: selected ? colors.ink : "transparent" }}
+            style={({ pressed }) => ({
+              paddingTop: 7,
+              paddingBottom: 6,
+              paddingHorizontal: small ? 10 : 12,
+              borderBottomWidth: 3,
+              borderColor: selected ? colors.ink : "transparent",
+              opacity: pressed ? 0.6 : 1,
+            })}
           >
             <T variant={small ? "body" : "lead"} weight="medium" color={selected ? colors.ink : colors.inkSoft}>
               {option.label}
@@ -232,7 +263,7 @@ export function Disclosure({ title, children, onOpen, small }: { title: string; 
           {open ? "−" : "+"}
         </T>
       </Pressable>
-      {open && children}
+      {open && <Enter>{children}</Enter>}
     </View>
   );
 }

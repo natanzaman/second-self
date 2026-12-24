@@ -5,6 +5,7 @@ import { dayAndMonth } from "../../lib/dates";
 import { amountText, daysLeftText, keptToday, numberText, parseAmount, recentStrip, shapeText, standingText, todayAmount, WEEKDAY_NAMES, weekStrip } from "../../lib/tracks";
 import { displayType, size, useTheme } from "../../theme";
 import { LinkText, Row } from "../../ui/controls";
+import { Tap } from "../../ui/Tap";
 import { T } from "../../ui/Text";
 import { Card, CELL_WORDS, Chip, DotRow, Problem, ProgressBar, RoundButton, TickButton, WeekRow } from "./parts";
 
@@ -54,7 +55,7 @@ export function TrackCard({ track, onMark, onOpen, markable, problem, busy }: Ca
   return (
     <Card testID="track-card">
       <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
-        <Pressable accessibilityRole="link" accessibilityLabel={`Open ${track.title}`} onPress={onOpen} style={({ pressed }) => ({ flex: 1, gap: 7, opacity: pressed ? 0.75 : 1 })}>
+        <Tap accessibilityRole="link" accessibilityLabel={`Open ${track.title}`} onPress={onOpen} dim={0.75} style={{ flex: 1, gap: 7 }}>
           <View style={{ flexDirection: "row", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
             <T weight="medium" testID="track-title">
               {track.title}
@@ -69,7 +70,7 @@ export function TrackCard({ track, onMark, onOpen, markable, problem, busy }: Ca
               {standing}
             </T>
           )}
-        </Pressable>
+        </Tap>
         {markable && stats.kind === "avoid" && (stats.today_state === "slipped" ? null : <Chip action label="Slipped" accessibilityLabel={`Slipped today: ${track.title}`} onPress={() => !busy && onMark({ state: "slipped" })} />)}
         {markable && stats.kind !== "avoid" && <TickButton kept={kept} disabled={busy} label={kept ? `Kept today, undo: ${track.title}` : `Mark kept today: ${track.title}`} onPress={() => onMark({ state: kept ? null : "kept" })} />}
       </View>

@@ -7,6 +7,7 @@ import { amountText, keptToday, numberText, runDays, sections, standingText, tal
 import { useForeground } from "../../lib/useForeground";
 import { useTheme } from "../../theme";
 import { LinkText } from "../../ui/controls";
+import { Pop } from "../../ui/Pop";
 import { useGo } from "../../ui/Shell";
 import { T } from "../../ui/Text";
 import { Check, Problem, SectionLabel } from "../tracks/parts";
@@ -122,9 +123,9 @@ function Tile({ track, busy, onMark }: { track: Track; busy: boolean; onMark(bod
       onPress={() => onMark({ state: kept ? null : "kept" })}
       style={({ pressed }) => [tile, { opacity: pressed ? 0.8 : 1 }]}
     >
-      <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: kept ? colors.ok : "transparent", borderWidth: kept ? 0 : 1.5, borderColor: colors.inkSoft }}>
+      <Pop signal={kept} style={{ width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: kept ? colors.ok : "transparent", borderWidth: kept ? 0 : 1.5, borderColor: colors.inkSoft }}>
         {kept && <Check color={colors.paper} size={14} />}
-      </View>
+      </Pop>
       {words}
     </Pressable>
   );
