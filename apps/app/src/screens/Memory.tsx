@@ -1,14 +1,13 @@
-import {
-  MEMORY_KIND_NAMES,
-  MEMORY_LEVEL_NAMES,
-  type CoreMemory,
-  type CoreMemoryDetail,
-  type Evidence,
-  type LevelChange,
-  type MemoryKind,
-  type SettableLevel,
-  type UpdateMemoryRequest,
+import type {
+  CoreMemory,
+  CoreMemoryDetail,
+  Evidence,
+  LevelChange,
+  MemoryKind,
+  SettableLevel,
+  UpdateMemoryRequest,
 } from "@second-self/shared";
+import { MEMORY_KIND_NAMES, MEMORY_LEVEL_NAMES } from "@second-self/shared/values";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { Pressable, View } from "react-native";

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isoDate } from "./dates";
 import type { EntryKind, ISODate, ISODateTime } from "./domain";
 import type { Track } from "./tracks";
+import { TRACK_OFFER_KINDS } from "./values";
 
 // Phase 2: basic extraction and actions.
 //
@@ -118,9 +119,8 @@ export type SuggestionStatus = (typeof SUGGESTION_STATUSES)[number];
 
 export const PARTS_OF_DAY = ["morning", "afternoon", "evening"] as const;
 
-/** The shapes a track offer can propose. A goal comes from a wish that keeps coming back, as a goal suggestion. */
-export const TRACK_OFFER_KINDS = ["daily", "weekly", "avoid"] as const;
-export type TrackOfferKind = (typeof TRACK_OFFER_KINDS)[number];
+// Defined without zod in ./values, so the app can use them without its weight.
+export { TRACK_OFFER_KINDS, type TrackOfferKind } from "./values";
 
 /** What a done check is about: a track's day, an open task, or a planned schedule item. */
 export const DONE_CHECK_TARGETS = ["track", "task", "event"] as const;
