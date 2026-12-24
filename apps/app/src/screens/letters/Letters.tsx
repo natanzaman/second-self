@@ -84,7 +84,7 @@ function LetterRow({ letter, today, onOpen }: { letter: Letter; today: string; o
       <View style={{ flex: 1, gap: 2 }}>
         <T weight="medium">Written {dayAndMonth(letter.sealed_on)}</T>
         <T variant="small" soft>
-          {letter.opened_at ? `Opened ${dayAndMonth(toISODate(new Date(letter.opened_at)))}` : `${state === "ready" ? "Could be opened from" : "Opens"} ${dayAndMonth(letter.open_on)}`}
+          {letter.opened_at ? `Opened ${dayAndMonth(toISODate(new Date(letter.opened_at)))}` : letter.open_on === today ? "Its day is today" : `${state === "ready" ? "Its day was" : "Opens"} ${dayAndMonth(letter.open_on)}`}
         </T>
         {letter.body && (
           <T variant="readingSmall" soft numberOfLines={1}>

@@ -101,9 +101,10 @@ export function spanText(from: string, to: string | null, today: string): string
   return from === to ? fullDay(from) : `${fullDay(from)} to ${fullDay(to)}`;
 }
 
-/** Its span and its length in one line. */
+/** Its span and its length. The length never breaks inside, so on a narrow screen it goes to the next line whole. */
 export function whenText(chapter: Pick<Chapter, "starts_on" | "ends_on">, today: string): string {
-  return [spanText(chapter.starts_on, chapter.ends_on, today), lengthText(chapter.starts_on, chapter.ends_on, today)].filter(Boolean).join(", ");
+  const length = lengthText(chapter.starts_on, chapter.ends_on, today)?.replaceAll(" ", "\u00a0");
+  return [spanText(chapter.starts_on, chapter.ends_on, today), length].filter(Boolean).join(", ");
 }
 
 export function entriesText(entries: number): string {

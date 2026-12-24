@@ -157,7 +157,7 @@ function ChapterPage({ id }: { id: string }) {
       <T variant="small" soft testID="chapter-totals" style={{ marginTop: 18 }}>
         {totalsText({ entries: chapter.entries, days: detail.days, words: detail.words })}
       </T>
-      <Row style={{ marginTop: 14, marginBottom: 28 }}>
+      <Row style={{ gap: 18, marginTop: 14, marginBottom: 28 }}>
         <LinkText variant="small" testID="edit-chapter" label="Edit" onPress={() => router.push(`/chapters/new?id=${chapter.id}`)} />
         {!chapter.archived && <LinkText variant="small" testID="archive-chapter" label="Archive" disabled={busy} onPress={() => void setArchived(true)} />}
       </Row>
