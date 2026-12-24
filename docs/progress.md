@@ -34,3 +34,9 @@ What: 12 more app fixes: sign-out clears the draft, local reminders, the export 
 Checks: app unit tests 109 passing, typecheck clean, build clean. Browser checks installed.cjs, tracks-ticks.cjs, phase2-screens.cjs and tracks.cjs pass. journey.cjs stops where it needs a speech model (none configured in the container). API: 578 of 581 pass; the 3 failures are in server code this branch does not touch (OI-24).
 Not verified: nothing on a phone; component fixes have no rendering test; no fix re-check.
 Built (by implementer, claude-opus-5-6 medium; subchat-orchestrator, claude-fable-5-2 effort unknown):
+
+## 2026-12-24 Whole-app review by Fable 5.2: merged to main
+What: main (speed work, 3ee2e80) merged into the review branch; conflicts were docs and `apps/app/public/sw.js` (kept the version that also opens the kept app on a 502 to 504). Open items renumbered to OI-25 to OI-27; OI-24 dropped (the speed work repaired those tests).
+Why: Natan said yes to merging tonight's work as each piece passes its checks (2026-12-23, 7:57 PM PT).
+Checks on the combined code: npm test 605 API + 118 app passing, typecheck clean, build clean; browser checks installed.cjs, tracks-ticks.cjs, phase2-screens.cjs, tracks.cjs and smoke.cjs pass.
+Not verified: journey.cjs (needs a speech model); nothing on a phone; no fix re-check.
