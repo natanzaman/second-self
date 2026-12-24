@@ -1,7 +1,7 @@
 import type { Track, TrackGroup, TrackList } from "@second-self/shared";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { dayAndMonth, today, weekday } from "../lib/dates";
 import { sections, shapeText, tally } from "../lib/tracks";
@@ -9,6 +9,7 @@ import { useForeground } from "../lib/useForeground";
 import { displayType, size, useTheme } from "../theme";
 import { Button, Disclosure, Notice } from "../ui/controls";
 import { Screen } from "../ui/Shell";
+import { Tap } from "../ui/Tap";
 import { T } from "../ui/Text";
 import { GroupManager } from "./tracks/Groups";
 import { Chip, GroupChips, RoundButton, SectionLabel } from "./tracks/parts";
@@ -180,11 +181,11 @@ const STATUS_WORDS = { active: "Active", paused: "Paused", done: "Done", archive
 
 function QuietRow({ track, onOpen }: { track: Track; onOpen(): void }) {
   return (
-    <Pressable accessibilityRole="link" accessibilityLabel={`Open ${track.title}`} testID="quiet-track" onPress={onOpen} style={({ pressed }) => ({ paddingVertical: 10, opacity: pressed ? 0.7 : 1 })}>
+    <Tap accessibilityRole="link" accessibilityLabel={`Open ${track.title}`} testID="quiet-track" onPress={onOpen} style={{ paddingVertical: 10 }}>
       <T weight="medium">{track.title}</T>
       <T variant="small" soft>
         {STATUS_WORDS[track.status]} · {shapeText(track)}
       </T>
-    </Pressable>
+    </Tap>
   );
 }

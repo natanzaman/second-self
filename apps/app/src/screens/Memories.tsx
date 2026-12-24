@@ -1,12 +1,13 @@
 import { MEMORY_KIND_NAMES, MEMORY_KINDS, type CoreMemory, type CoreMemoryList, type MemoryKind } from "@second-self/shared";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { dayText } from "../lib/when";
 import { useTheme } from "../theme";
 import { Choices, LinkText, Notice } from "../ui/controls";
 import { Screen, ScreenTitle } from "../ui/Shell";
+import { Tap } from "../ui/Tap";
 import { T } from "../ui/Text";
 
 type Filter = MemoryKind | "all";
@@ -123,11 +124,11 @@ export function Memories() {
 function MemoryRow({ memory, first, onOpen }: { memory: CoreMemory; first: boolean; onOpen(): void }) {
   const { colors } = useTheme();
   return (
-    <Pressable
+    <Tap
       accessibilityRole="link"
       testID="memory-row"
       onPress={onOpen}
-      style={({ pressed }) => ({ paddingVertical: 16, borderTopWidth: first ? 0 : 1, borderColor: colors.line, opacity: pressed ? 0.7 : 1 })}
+      style={{ paddingVertical: 16, borderTopWidth: first ? 0 : 1, borderColor: colors.line }}
     >
       <T variant="lead" weight="medium" testID="memory-statement">
         {memory.statement}
@@ -135,6 +136,6 @@ function MemoryRow({ memory, first, onOpen }: { memory: CoreMemory; first: boole
       <T variant="small" soft testID="memory-meta" style={{ marginTop: 2 }}>
         {MEMORY_KIND_NAMES[memory.kind]}, {memory.level_name}. {supportText(memory)}
       </T>
-    </Pressable>
+    </Tap>
   );
 }

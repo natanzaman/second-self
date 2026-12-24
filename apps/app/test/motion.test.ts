@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { ENTER_RISE, motionFor, PRESS_SCALE, tabIndicatorX, tabWidth } from "../src/ui/motionValues";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ENTER_RISE, enterTrigger, motionFor, PRESS_SCALE, shouldFadeLook, tabIndicatorX, tabWidth } from "../src/ui/motionValues";
+import { getReduced, setReduced, subscribe } from "../src/ui/reducedMotionStore";
 
 const centres = (barWidth: number) => [0, 1, 2, 3, 4].map((index) => tabIndicatorX(index, 5, barWidth, 144, 4));
 
@@ -26,5 +27,55 @@ describe("motionFor", () => {
     // The browser checks read a page right after going to it.
     expect(motion.enter).toBeGreaterThan(0);
     expect(motion.enter).toBeLessThanOrEqual(220);
+  });
+});
+
+describe("the reduced motion setting", () => {
+  afterEach(() => setReduced(false));
+
+  it("stops telling only the listener that unsubscribed, even when two read the same as text", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    // Bound functions all stringify the same, as React's state setters do.
+    const stopFirst = subscribe(first.bind(null));
+    const stopSecond = subscribe(second.bind(null));
+    stopFirst();
+    setReduced(true);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(getReduced()).toBe(true);
+    stopSecond();
+  });
+
+  it("tells nobody when the value is the same", () => {
+    const listener = vi.fn();
+    const stop = subscribe(listener);
+    setReduced(getReduced());
+    expect(listener).not.toHaveBeenCalled();
+    stop();
+  });
+});
+
+describe("when a screen's entrance plays again", () => {
+  it("not when an entry opens on top of a place and closes again", () => {
+    const place = enterTrigger("/timeline", "/timeline");
+    const under = enterTrigger(place, "/entries/1");
+    expect(under).toBe(place);
+    expect(enterTrigger(under, "/timeline")).toBe(place);
+  });
+
+  it("when you go from one place to another", () => {
+    expect(enterTrigger("/timeline", "/today")).toBe("/today");
+  });
+});
+
+describe("when a new look fades in", () => {
+  it("not when the saved look arrives at launch", () => {
+    expect(shouldFadeLook("original", "saved", false)).toBe(false);
+  });
+
+  it("when another look is chosen in the open app, and only then", () => {
+    expect(shouldFadeLook("original", "saved", true)).toBe(true);
+    expect(shouldFadeLook("saved", "saved", true)).toBe(false);
   });
 });

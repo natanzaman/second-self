@@ -11,8 +11,7 @@ Last recorded checks (Tracks piece 4, on its branch before main): npm test 581 A
 Every open check was closed as PASS or WAIVED on 2026-12-03 (table in `docs/archive/HANDOFF.md`, "Check closure").
 
 ## In progress
-- Motion layer (2026-12-24, `docs/how-it-works/04-motion.md`): press feedback, sliding tab indicator, screen and look fades; seen in the browser only.
-- Nothing.
+- Motion layer (2026-12-24, `docs/how-it-works/04-motion.md`): springy buttons, rows and the record key, a sliding tab indicator, ticks that pop, screen and look fades; seen in the browser only.
 
 ## Next step
 Natan picks the next piece.

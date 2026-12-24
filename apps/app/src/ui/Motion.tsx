@@ -1,22 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, Easing, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, type StyleProp, type ViewStyle } from "react-native";
 import { useReducedMotion } from "./InkTrace";
-import { motionFor, pressSpring, slideSpring } from "./motionValues";
+import { motionFor, pressSpring, shouldFadeLook, slideSpring } from "./motionValues";
 
 // The app's few movements. All of them change only transform and opacity, so
 // nothing is laid out again while they run, and all of them hold still when the
 // phone or browser asks for reduced motion.
 
-// The hook only learns the setting after the first render, which is too late for
-// something that moves as it appears. So the last known answer is kept here.
-let knownReduced = false;
-const learnReduced = (reduced: boolean) => void (knownReduced = reduced);
-void AccessibilityInfo.isReduceMotionEnabled().then(learnReduced, () => undefined);
-AccessibilityInfo.addEventListener("reduceMotionChanged", learnReduced);
-
 function useMotion() {
-  const live = useReducedMotion();
-  const reduced = live || knownReduced;
+  const reduced = useReducedMotion();
   return { reduced, motion: motionFor(reduced) };
 }
 
@@ -68,17 +60,20 @@ export function Enter({ children, trigger, style }: EnterProps) {
   return <Animated.View style={[style, { opacity: progress, transform: [{ translateY }] }]}>{children}</Animated.View>;
 }
 
-/** Fades the app in when the look changes, so a new look does not snap into place. Still on first mount. */
-export function LookFade({ children, lookId }: { children: ReactNode; lookId: string }) {
+/**
+ * Fades the app in when the look changes, so a new look does not snap into place.
+ * Still at launch: until `ready`, the saved look has not taken over from the default.
+ */
+export function LookFade({ children, lookId, ready }: { children: ReactNode; lookId: string; ready: boolean }) {
   const { reduced, motion } = useMotion();
   const opacity = useRef(new Animated.Value(1)).current;
-  const shown = useRef(lookId);
+  const shown = useRef({ lookId, ready });
 
   // Before the browser paints, so the new look is never seen at full strength first.
   useLayoutEffect(() => {
-    const changed = shown.current !== lookId;
-    shown.current = lookId;
-    if (!changed || reduced) {
+    const fade = shouldFadeLook(shown.current.lookId, lookId, shown.current.ready);
+    shown.current = { lookId, ready };
+    if (!fade || reduced) {
       opacity.setValue(1);
       return;
     }
@@ -86,7 +81,7 @@ export function LookFade({ children, lookId }: { children: ReactNode; lookId: st
     const animation = Animated.timing(opacity, { toValue: 1, duration: motion.look, easing: Easing.out(Easing.quad), useNativeDriver: true });
     animation.start();
     return () => animation.stop();
-  }, [lookId, reduced, opacity, motion.look]);
+  }, [lookId, ready, reduced, opacity, motion.look]);
 
   return <Animated.View style={{ flex: 1, opacity }}>{children}</Animated.View>;
 }

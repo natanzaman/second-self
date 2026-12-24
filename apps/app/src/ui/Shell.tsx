@@ -1,5 +1,5 @@
 import { usePathname, useRouter } from "expo-router";
-import { useCallback, useEffect, useState, type ComponentRef, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, useWindowDimensions, View, type ScrollViewProps } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -8,7 +8,7 @@ import { useOutbox } from "../lib/outbox/useOutbox";
 import { statusBarStyle } from "../looks";
 import { displayType, size, space, useTheme } from "../theme";
 import { Enter, Slide } from "./Motion";
-import { tabIndicatorX, tabWidth } from "./motionValues";
+import { enterTrigger, tabIndicatorX, tabWidth } from "./motionValues";
 import { T } from "./Text";
 
 // A phone has room for five tabs. Inbox is reached from Today, Search from the
@@ -200,6 +200,9 @@ export function Screen({ children, contentContainerStyle, scrollRef, ...rest }: 
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const pathname = usePathname();
+  // The path is the whole app's, so a screen lying under an entry hears of it too; it should not play again.
+  const trigger = useRef(pathname);
+  trigger.current = enterTrigger(trigger.current, pathname);
   // On a wide screen a skin's page lies on its cover; on a phone the cover is a band across the top.
   const onCover = wide && !!colors.cover;
   return (
@@ -222,7 +225,7 @@ export function Screen({ children, contentContainerStyle, scrollRef, ...rest }: 
         contentContainerStyle,
       ]}
     >
-      <Enter trigger={pathname} style={{ flexGrow: 1 }}>
+      <Enter trigger={trigger.current} style={{ flexGrow: 1 }}>
         {children}
       </Enter>
     </ScrollView>

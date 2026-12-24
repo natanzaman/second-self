@@ -1,12 +1,13 @@
 import type { Entry, EntryList } from "@second-self/shared";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { api, OfflineError } from "../lib/api";
 import { clockTime, duration, fromISODate, toISODate } from "../lib/dates";
 import { displayType, size, useTheme } from "../theme";
 import { Button, LinkText, Notice } from "../ui/controls";
 import { Screen, ScreenTitle, useGo, useWide } from "../ui/Shell";
+import { Tap } from "../ui/Tap";
 import { Mark, T } from "../ui/Text";
 import { KIND_NAMES } from "./Capture";
 import { Working } from "./Working";
@@ -179,7 +180,7 @@ function EntryRow({ entry, onOpen }: { entry: Entry; onOpen(): void }) {
   const capturedThatDay = !!entry.occurred_at && toISODate(new Date(entry.occurred_at)) === entry.occurred_on;
 
   return (
-    <Pressable accessibilityRole="link" testID="entry-row" onPress={onOpen} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
+    <Tap accessibilityRole="link" testID="entry-row" onPress={onOpen}>
       <View testID="entry-meta" style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 10 }}>
         <T variant="small" weight="semibold">
           {KIND_NAMES[entry.kind]}
@@ -235,7 +236,7 @@ function EntryRow({ entry, onOpen }: { entry: Entry; onOpen(): void }) {
           {entry.labels.join(", ")}
         </T>
       )}
-    </Pressable>
+    </Tap>
   );
 }
 

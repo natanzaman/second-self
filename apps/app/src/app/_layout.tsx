@@ -40,7 +40,7 @@ function Root() {
       {/* The paper is behind the bar here; the Shell takes over where it draws a skin's cover band. */}
       <StatusBar style={statusBarStyle(theme, false)} />
       <View style={{ flex: 1, backgroundColor: colors.paper }}>
-        <LookFade lookId={theme.id}>
+        <LookFade lookId={theme.id} ready={fontsReady}>
           {apiConfigured ? (
             <SessionProvider>
               <Gate fontsReady={fontsReady} />

@@ -40,3 +40,19 @@ export function tabIndicatorX(index: number, count: number, barWidth: number, ma
   const start = (barWidth - (width * count + gap * (count - 1))) / 2;
   return start + index * (width + gap) + width / 2;
 }
+
+/** The places in the navigation, as opposed to what opens on top of them (Shell.tsx's `Place`). */
+const PLACES: readonly string[] = ["/", "/today", "/inbox", "/tracks", "/timeline", "/people", "/memories", "/search", "/settings"];
+
+/**
+ * What a screen's entrance is keyed to, given what it was keyed to before. Going to
+ * a place plays it again; an entry opening or closing on top of the place does not.
+ */
+export function enterTrigger(previous: string, pathname: string): string {
+  return PLACES.includes(pathname) ? pathname : previous;
+}
+
+/** Whether a change of look fades in: not at launch, when the saved look takes over from the default. */
+export function shouldFadeLook(previousId: string, nextId: string, wasReady: boolean): boolean {
+  return wasReady && previousId !== nextId;
+}
