@@ -54,7 +54,7 @@ export function Tile({ item, width, moves, onOpen }: Props) {
       >
         {!drawn && (film || failed) && (
           <T variant="small" soft style={{ textAlign: "center", padding: 6 }}>
-            {film ? "Film" : "This page can't be shown here."}
+            {film ? "Film" : "This picture can't be shown here."}
           </T>
         )}
         {near && !failed && (
