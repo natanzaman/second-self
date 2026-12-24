@@ -40,6 +40,8 @@ const SENTENCES: Record<string, string> = {
   times_per_week: "Times a week is a whole number from 1 to 7.",
   nudge_time: "Write times like 09:30.",
   group_id: "That group does not exist.",
+  filename: "The zip needs its file name.",
+  byte_size: "That zip is empty, or can't be read.",
   started_on: "Write the start day like 2026-11-30.",
 };
 

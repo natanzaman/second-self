@@ -37,9 +37,13 @@ interface ModelDecision {
   candidates: number[];
 }
 
-/** The lock that keeps two entries from creating the same person at once. */
-
-export async function resolve(entryId: number, context: PassContext, options: { force?: boolean } = {}): Promise<PipelineRunRow | null> {
+/**
+ * `quiet` is for an imported entry being read on request. It asks you nothing
+ * (what stays unclear is kept in the run), and it changes no person or thing
+ * that an entry of your own mentions: an old journal adds to what is known
+ * from it, and never renames, re-describes or merges what you see today.
+ */
+export async function resolve(entryId: number, context: PassContext, options: { force?: boolean; quiet?: boolean } = {}): Promise<PipelineRunRow | null> {
   const label = rulebookLabel(await fetchRulebook("resolve", context.versions.resolve));
   const moments = await activeMomentsOf(entryId);
   if (moments.length === 0) return null;
@@ -87,7 +91,7 @@ export async function resolve(entryId: number, context: PassContext, options: { 
   const input = { extract_run_ids: [...new Set(todo.map((moment) => latest.get(moment.id)!.runId))], mentions: pending };
   return recordRun(context, { pass: "resolve", entryId, input }, async (run, rulebook) => {
     // First, outside any lock: which mentions merely resemble someone known, and what the model makes of them.
-    const asked = await askModel(pending, rulebook);
+    const asked = await askModel(pending, rulebook, options.quiet ?? false);
 
     const outcome = await db()
       .transaction()
@@ -103,6 +107,7 @@ export async function resolve(entryId: number, context: PassContext, options: { 
           let verdict = await judge(mention, rulebook, tx, asked.nearby.get(index));
           let how: string = verdict.how;
           let entity: EntityFields;
+          let unclear: number[] | null = null;
           let question: { candidates: EntityFields[] } | null = null;
 
           if (verdict.how === "ambiguous") {
@@ -116,7 +121,9 @@ export async function resolve(entryId: number, context: PassContext, options: { 
               how = "new (model)";
             } else {
               // The model could not tell, was not asked, or named someone it was not shown.
-              question = { candidates: verdict.candidates.slice(0, param(rulebook, "question_max_options", 3)) };
+              const candidates = verdict.candidates.slice(0, param(rulebook, "question_max_options", 3));
+              if (options.quiet) unclear = candidates.map((candidate) => candidate.id);
+              else question = { candidates };
               how = "unclear";
             }
           }
@@ -126,9 +133,12 @@ export async function resolve(entryId: number, context: PassContext, options: { 
           } else {
             entity = verdict.entity;
             // An exact match with someone provisional settles nothing while the question about them is open.
-            if (verdict.how === "exact") question = await undecided(entity, tx);
-            if (verdict.merge) entity = await mergeEntities(verdict.merge.id, entity.id, tx);
-            entity = await learnAbout(entity, learned(mention, entity, verdict.how, rulebook), tx);
+            if (verdict.how === "exact" && !options.quiet) question = await undecided(entity, tx);
+            const mayChange = async (id: number) => !options.quiet || !(await inFullEntry(id, tx));
+            if (await mayChange(entity.id)) {
+              if (verdict.merge && (await mayChange(verdict.merge.id))) entity = await mergeEntities(verdict.merge.id, entity.id, tx);
+              entity = await learnAbout(entity, learned(mention, entity, verdict.how, rulebook), tx);
+            }
           }
           touched.add(entity.id);
 
@@ -150,7 +160,7 @@ export async function resolve(entryId: number, context: PassContext, options: { 
             const id = await ask(entity, mention, question.candidates, { entryId, runId: run.id, label }, tx);
             if (id) questions.push(id);
           }
-          decisions.push({ moment_id: mention.moment_id, surface: mention.surface, kind: mention.kind, how, entity_id: entity.id, entity: entity.name });
+          decisions.push({ moment_id: mention.moment_id, surface: mention.surface, kind: mention.kind, how, entity_id: entity.id, entity: entity.name, ...(unclear ? { candidate_ids: unclear } : {}) });
         }
         return { decisions, questions, touched: [...touched] };
       });
@@ -170,6 +180,20 @@ export async function resolve(entryId: number, context: PassContext, options: { 
 }
 
 // --- deciding ---------------------------------------------------------------------------
+
+/** Whether an entry of your own, not an imported one, mentions this person or thing. */
+async function inFullEntry(entityId: number, conn: Db): Promise<boolean> {
+  const row = await conn
+    .selectFrom("mentions")
+    .innerJoin("entries", "entries.id", "mentions.entry_id")
+    .select("mentions.id")
+    .where("mentions.entity_id", "=", entityId)
+    .where("mentions.active", "=", true)
+    .where("entries.ai_mode", "=", "full")
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
+}
 
 const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -286,13 +310,18 @@ function learned(mention: MentionCandidate, entity: EntityFields, how: string, r
  * For the mentions the rules could not settle, asks the language model whether
  * each is one of the entities it resembles. Nearby entities by embedding are
  * offered as candidates too, when an embedding model is configured.
+ *
+ * Out of budget, your own entry is settled by the rules, and what they cannot
+ * settle is asked of you. A `quiet` entry asks you nothing, so there the pass
+ * stops instead, and is done properly once it may go on.
  */
 async function askModel(
   pending: Pending[],
   rulebook: Rulebook,
+  quiet: boolean,
 ): Promise<{ decisions: Map<number, ModelDecision>; nearby: Map<number, number[]>; record: unknown; accounting: Partial<Outcome> | null }> {
   const decisions = new Map<number, ModelDecision>();
-  const nearby = await nearbyByMeaning(pending, rulebook);
+  const nearby = await nearbyByMeaning(pending, rulebook, quiet);
   const unclear: { index: number; mention: Pending; candidates: EntityFields[] }[] = [];
 
   for (const [index, mention] of pending.entries()) {
@@ -332,6 +361,7 @@ async function askModel(
       accounting: { provider: result.provider, model: result.model, usage: result.usage, cost_usd: result.cost_usd },
     };
   } catch (error) {
+    if (quiet && error instanceof BudgetReached) throw error;
     // Over the month's budget the model is not asked, as when it cannot answer.
     if (!(error instanceof BudgetReached) && (error instanceof TransientError || !(error instanceof AiError))) throw error;
     // The model could not answer. Nothing is guessed: each of these becomes a question for you.
@@ -344,7 +374,7 @@ async function askModel(
  * entity nearest in meaning, when it is near enough. "Learning to sail" and
  * "sailing" share no name, but they are close.
  */
-async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<Map<number, number[]>> {
+async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook, quiet: boolean): Promise<Map<number, number[]>> {
   const found = new Map<number, number[]>();
   const model = ai.configuration().embedding?.model;
   if (!model || !ai.available("embedding")) return found;
@@ -373,6 +403,7 @@ async function nearbyByMeaning(pending: Pending[], rulebook: Rulebook): Promise<
       if (close.length > 0) found.set(index, close);
     }
   } catch (error) {
+    if (quiet && error instanceof BudgetReached) throw error;
     // Over the month's budget, as without embeddings: the names alone decide.
     if (!(error instanceof BudgetReached) && (error instanceof TransientError || !(error instanceof AiError))) throw error;
     // Without embeddings the names alone decide.

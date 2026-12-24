@@ -51,3 +51,8 @@ export function photographPages(): Promise<PickedFile[]> {
 export function pickAddition(): Promise<PickedFile[]> {
   return fromFiles(["audio/*", "video/*", "image/*"], false);
 }
+
+/** An exported journal: one zip. The copy in the cache is removed once it has been sent (dropPicked). */
+export async function pickJournalZip(): Promise<PickedFile | null> {
+  return (await fromFiles(["application/zip"], false))[0] ?? null;
+}

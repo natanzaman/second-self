@@ -99,7 +99,7 @@ shell. `npm test` also runs the app's unit tests. Deploy: none by hand; see "Dep
   needs a new session.
 - On the Mac, Postgres with pgvector is on port 5433: `PGHOST=/tmp PGPORT=5433`.
 - A test database name must not contain digits. Agents running tests at the same time each need
-  their own: `TEST_DATABASE_URL=postgres:///second_self_<name>_test`.
+  their own: `TEST_DATABASE_URL=postgres:///second_self_<name>_test`, and their own `STORAGE_ROOT`.
 - Tests clear every AI setting and key and refuse non-local hosts. A test that needs a provider
   points it at a local stand-in.
 - A production build on plain http needs `FORCE_SSL=false`, `SETUP_TOKEN`, and

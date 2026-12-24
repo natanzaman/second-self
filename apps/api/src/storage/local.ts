@@ -1,9 +1,9 @@
 import { createReadStream } from "node:fs";
-import { copyFile, link, mkdir, open, rm, stat } from "node:fs/promises";
+import { copyFile, link, mkdir, open, rename, rm, stat, statfs } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
-import { signToken, verifyToken } from "../crypto";
-import { LINK_SECONDS, type ByteRange, type LinkOptions, type Storage, type UploadTarget } from "./index";
+import { randomToken, signToken, verifyToken } from "../crypto";
+import { LINK_SECONDS, assertImportZip, type ByteRange, type ImportZip, type LinkOptions, type Storage, type UploadTarget } from "./index";
 
 // Files on the server's own disk, laid out the way Active Storage's disk
 // service laid them out (<key[0,2]>/<key[2,2]>/<key>), so media stored by the
@@ -84,10 +84,24 @@ export class LocalStorage implements Storage {
     return work(file);
   }
 
+  /** Whole and safe on the disk before it has its name: an import drops the zip it copied from once this has returned. */
   async put(key: string, source: string, _contentType: string): Promise<void> {
     const target = this.pathFor(key);
+    const partial = `${target}.${randomToken(6)}.part`;
     await mkdir(path.dirname(target), { recursive: true });
-    await copyFile(source, target);
+    try {
+      await copyFile(source, partial);
+      const handle = await open(partial, "r+");
+      try {
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(partial, target);
+      await this.syncFolders(key);
+    } finally {
+      await rm(partial, { force: true });
+    }
   }
 
   /** Gives a finished partial file its real name, unless something already has it: then false, and nothing changes. */
@@ -116,6 +130,17 @@ export class LocalStorage implements Storage {
 
   async discardIncomplete(key: string): Promise<void> {
     await rm(this.pathFor(key), { force: true });
+  }
+
+  async discardImportZip(file: ImportZip): Promise<void> {
+    assertImportZip(file);
+    await rm(this.pathFor(file.key), { force: true });
+  }
+
+  async freeBytes(): Promise<number> {
+    await mkdir(this.root, { recursive: true });
+    const disk = await statfs(this.root);
+    return disk.bavail * disk.bsize;
   }
 
   async link(key: string, options: LinkOptions): Promise<string> {

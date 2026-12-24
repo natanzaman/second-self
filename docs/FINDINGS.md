@@ -33,3 +33,6 @@ Lines below were collected on 2026-12-04 from the speech report and the old sess
 - F-2026-12-23-4: the service worker copied a page answer after an await, which always throws, so the kept offline page never updated. Evidence: docs/reports/review-2026-12-23-fable.md
 - F-2026-12-23-5: react-native-web 0.21 ignores `hitSlop`, so touch targets widened that way change nothing on the web; on iOS a parent the same height as a text link clips its slop. Evidence: docs/reports/review-2026-12-23-fable.md
 - F-2026-12-24-32: a sign-in hit was counted and taken off by its time, but the clock was read twice, so now and then a success stayed counted as a failure (seen as one flaky GitHub check on main e545060). Fixed in apps/api/src/auth/throttle.ts.
+- F-2026-12-24-40: parsing a 64 MB Day One JSON whole took 536 MB of memory, more than the 512 MB server has; it is split as a stream and parsed one entry at a time.
+- F-2026-12-24-41: yauzl checks sizes but not CRC-32, so a flipped byte in a stored photo passed; `ZipFiles.read` now checks it, because the zip is deleted after saving.
+- F-2026-12-24-42: test runs side by side also need separate `STORAGE_ROOT` folders; a separate database alone gives false failures.

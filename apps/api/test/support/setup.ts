@@ -5,6 +5,8 @@ import { clearThrottles } from "../../src/auth/throttle";
 import { config } from "../../src/config";
 import { closeDb, getPool } from "../../src/db";
 import { syncRulebooks } from "../../src/domain/rulebooks";
+import { importHandlers } from "../../src/imports/jobs";
+import { readingHandlers, watchReading } from "../../src/imports/reading";
 import { pipelineHandlers, setQueue } from "../../src/pipeline";
 import { MemoryQueue } from "../../src/pipeline/queue";
 
@@ -40,7 +42,7 @@ beforeEach(async () => {
   }
 
   await getPool().query(
-    "TRUNCATE letters, chapters, decisions, track_days, tracks, track_groups, reminders, events, tasks, suggestions, links, mentions, extracted_items, entities, level_changes, evidence, core_memories, moments, transcripts, pipeline_runs, vendor_transcripts, backup_files, backup_runs, files, assets, entries, devices, sessions, users, rulebooks RESTART IDENTITY CASCADE",
+    "TRUNCATE import_items, imports, letters, chapters, decisions, track_days, tracks, track_groups, reminders, events, tasks, suggestions, links, mentions, extracted_items, entities, level_changes, evidence, core_memories, moments, transcripts, pipeline_runs, vendor_transcripts, backup_files, backup_runs, files, assets, entries, devices, sessions, users, rulebooks RESTART IDENTITY CASCADE",
   );
   await syncRulebooks();
   await rm(config().storage.root, { recursive: true, force: true });
@@ -48,8 +50,9 @@ beforeEach(async () => {
   ai.reset();
 
   queue = new MemoryQueue();
-  await queue.work(pipelineHandlers());
+  await queue.work({ ...pipelineHandlers(), ...importHandlers(), ...readingHandlers() });
   setQueue(queue);
+  watchReading();
 });
 
 afterEach(() => {

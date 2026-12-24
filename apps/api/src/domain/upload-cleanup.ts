@@ -2,6 +2,7 @@ import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { sql } from "kysely";
 import { db } from "../db";
+import { sweepImports } from "../imports/store";
 import { storage } from "../storage";
 import { LocalStorage, UPLOAD_SECONDS } from "../storage/local";
 
@@ -15,6 +16,8 @@ import { LocalStorage, UPLOAD_SECONDS } from "../storage/local";
 // - a files row with no input whose bytes never landed, or landed short, once
 //   its upload link has expired (a day on local disk, an hour for a bucket),
 //   with a day more so a send already under way when the link expired can end;
+// - the zip of an import that no longer needs it (src/imports/store.ts), whole
+//   or not: it is a container, and everything read from it is kept elsewhere;
 // - a `.part` file a local upload left behind, untouched for a day.
 
 export const UPLOAD_CLEANUP_JOB = "uploads.cleanup";
@@ -26,11 +29,12 @@ const ABANDONED_SECONDS = UPLOAD_SECONDS + 24 * 60 * 60;
 const STALE_PARTIAL_MS = 24 * 60 * 60 * 1000;
 const PAGE = 200;
 
-export async function sweepAbandonedUploads(): Promise<{ files: number; partials: number }> {
+export async function sweepAbandonedUploads(): Promise<{ files: number; partials: number; zips: number }> {
   const files = await sweepRows();
   const partials = await sweepPartials();
   if (files + partials > 0) console.info(`upload clean-up: removed ${files} abandoned upload(s) and ${partials} partial file(s)`);
-  return { files, partials };
+  const zips = await sweepImports();
+  return { files, partials, zips };
 }
 
 async function sweepRows(): Promise<number> {
@@ -41,6 +45,7 @@ async function sweepRows(): Promise<number> {
       .selectFrom("files")
       .select(["id", "key", "byte_size"])
       .where("asset_id", "is", null)
+      .where("role", "=", "original")
       .where("created_at", "<", sql<Date>`now() - make_interval(secs => ${ABANDONED_SECONDS})`)
       .where("id", ">", after)
       .orderBy("id")

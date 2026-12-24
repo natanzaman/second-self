@@ -27,6 +27,8 @@ export interface JobMeta {
 
 /** How long a job may run before pg-boss fails it into a retry. */
 const EXPIRE_SECONDS = 3600;
+/** An import's jobs read a zip of up to several gigabytes and copy its files one at a time. */
+const IMPORT_EXPIRE_SECONDS = 3 * 3600;
 
 /**
  * How long a job's worker may go quiet before pg-boss counts it dead. While a
@@ -56,7 +58,7 @@ const LONGER: Record<string, number> = {
 };
 
 export function expireInSeconds(queue: string): number {
-  return LONGER[queue] ?? EXPIRE_SECONDS;
+  return LONGER[queue] ?? (queue.startsWith("imports.") ? IMPORT_EXPIRE_SECONDS : EXPIRE_SECONDS);
 }
 
 /**
@@ -79,8 +81,16 @@ const NOTIFIED_POLL_SECONDS = 10;
 
 export type JobHandler = (payload: any, meta: JobMeta) => Promise<void>;
 
+export interface SendOptions {
+  /** Batch work (an import): it waits behind every job sent without this. */
+  background?: boolean;
+}
+
+/** pg-boss takes the highest first; a job sent without one has 0. */
+const BACKGROUND_PRIORITY = -10;
+
 export interface JobQueue {
-  send(name: string, payload: object): Promise<void>;
+  send(name: string, payload: object, options?: SendOptions): Promise<void>;
   /** Which of these entries have a pipeline job that is waiting, waiting to be retried, or running. */
   liveEntries(ids: number[]): Promise<Set<number>>;
   /** Start running jobs for these queues in this process. */
@@ -139,9 +149,9 @@ export class PgBossQueue implements JobQueue {
     this.queues.add(name);
   }
 
-  async send(name: string, payload: object): Promise<void> {
+  async send(name: string, payload: object, options: SendOptions = {}): Promise<void> {
     await this.ready(name);
-    await this.boss.send(name, payload);
+    await this.boss.send(name, payload, options.background ? { priority: BACKGROUND_PRIORITY } : {});
   }
 
   async liveEntries(ids: number[]): Promise<Set<number>> {
@@ -159,18 +169,20 @@ export class PgBossQueue implements JobQueue {
     for (const [name, handler] of Object.entries(handlers)) {
       await this.ready(name);
       for (let worker = 0; worker < this.options.concurrency; worker++) {
-        await this.startWorker(name, (job) => handler(job.data, { attempt: job.retryCount, lastAttempt: job.retryCount >= RETRY_LIMIT, signal: job.signal }));
+        // With several workers, one per pipeline queue leaves batch work alone, so a new entry never waits for a long one to end.
+        const reserved = worker === 0 && this.options.concurrency > 1 && name.startsWith("pipeline.");
+        await this.startWorker(name, (job) => handler(job.data, { attempt: job.retryCount, lastAttempt: job.retryCount >= RETRY_LIMIT, signal: job.signal }), reserved ? { minPriority: 0 } : {});
       }
     }
   }
 
   /** One worker, which takes one job at a time. */
-  private async startWorker(name: string, run: (job: Job<any>) => Promise<unknown>): Promise<void> {
+  private async startWorker(name: string, run: (job: Job<any>) => Promise<unknown>, only: { minPriority?: number } = {}): Promise<void> {
     const fixed = this.options.pollingIntervalSeconds;
     let id: string | undefined;
     id = await this.boss.work(
       name,
-      { pollingIntervalSeconds: fixed ?? POLL_SECONDS, notifyPollingIntervalSeconds: fixed ?? NOTIFIED_POLL_SECONDS },
+      { pollingIntervalSeconds: fixed ?? POLL_SECONDS, notifyPollingIntervalSeconds: fixed ?? NOTIFIED_POLL_SECONDS, ...only },
       async (jobs) => {
         try {
           for (const job of jobs) await run(job);
@@ -211,6 +223,7 @@ interface MemoryJob {
   name: string;
   payload: object;
   attempt: number;
+  background?: boolean;
 }
 
 /**
@@ -233,9 +246,15 @@ export class MemoryQueue implements JobQueue {
   /** What aborts each of those signals, so a test can give up on an attempt. */
   stoppers: AbortController[] = [];
 
-  async send(name: string, payload: object): Promise<void> {
+  async send(name: string, payload: object, options: SendOptions = {}): Promise<void> {
     // Through JSON, as a real queue would carry it.
-    this.ready.push({ name, payload: JSON.parse(JSON.stringify(payload)), attempt: 0 });
+    this.ready.push({ name, payload: JSON.parse(JSON.stringify(payload)), attempt: 0, ...(options.background ? { background: true } : {}) });
+  }
+
+  /** The next job to run: the oldest, background ones last. */
+  private take(): MemoryJob | undefined {
+    const first = this.ready.findIndex((job) => !job.background);
+    return this.ready.splice(Math.max(first, 0), 1)[0];
   }
 
   async liveEntries(ids: number[]): Promise<Set<number>> {
@@ -253,7 +272,7 @@ export class MemoryQueue implements JobQueue {
   async drain(options: { retry?: boolean } = {}): Promise<void> {
     this.errors = [];
     for (;;) {
-      const job = this.ready.shift();
+      const job = this.take();
       if (!job) {
         if (!options.retry || this.retrying.length === 0) return;
         this.retryNow();
@@ -265,7 +284,7 @@ export class MemoryQueue implements JobQueue {
 
   /** Runs only the next ready job, so a test can step through a chain. */
   async drainOne(): Promise<void> {
-    const job = this.ready.shift();
+    const job = this.take();
     if (job) await this.run(job);
   }
 

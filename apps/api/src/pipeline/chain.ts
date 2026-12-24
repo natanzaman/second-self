@@ -1,4 +1,4 @@
-import type { PassName } from "@second-self/shared";
+import type { EntryAiMode, PassName } from "@second-self/shared";
 import { randomUUID } from "node:crypto";
 import { TransientError } from "../ai";
 import { db, json, lockPool } from "../db";
@@ -31,25 +31,30 @@ const LOCK_POLL_MS = 100;
  * still owed. `queueFirst` queues the chain's first job before the new chain
  * is committed: if it cannot, nothing changes on the entry, so an entry never
  * holds a chain that has no job.
+ *
+ * The entry's `ai_mode` is read in the same transaction (and set first, when
+ * the request asks for it), so a chain always runs in the mode its entry had
+ * when it became the entry's chain.
  */
 export async function startChain(
   entryId: number,
-  request: { force: PassName[]; versions: Partial<Record<PassName, number>> },
-  queueFirst: (chain: string, owed: PipelineOwed) => Promise<void>,
+  request: { force: PassName[]; versions: Partial<Record<PassName, number>>; mode?: "quiet" },
+  queueFirst: (chain: string, owed: PipelineOwed, mode: EntryAiMode) => Promise<void>,
 ): Promise<{ chain: string; owed: PipelineOwed }> {
   const chain = randomUUID();
   const owed = await db()
     .transaction()
     .execute(async (tx) => {
-      const row = await tx.selectFrom("entries").select(["pipeline_chain", "pipeline_owed"]).where("id", "=", entryId).forUpdate().executeTakeFirstOrThrow();
+      const row = await tx.selectFrom("entries").select(["pipeline_chain", "pipeline_owed", "ai_mode"]).where("id", "=", entryId).forUpdate().executeTakeFirstOrThrow();
+      const mode = request.mode ?? row.ai_mode;
       const before: PipelineOwed | null = row.pipeline_chain ? row.pipeline_owed : null;
       const owed: PipelineOwed = {
         force: [...new Set([...(before?.force ?? []), ...request.force])],
         versions: { ...before?.versions, ...request.versions } as Record<string, number>,
       };
-      await tx.updateTable("entries").set({ pipeline_chain: chain, pipeline_owed: json(owed), pipeline_step: 0 }).where("id", "=", entryId).execute();
+      await tx.updateTable("entries").set({ pipeline_chain: chain, pipeline_owed: json(owed), pipeline_step: 0, ai_mode: mode }).where("id", "=", entryId).execute();
       // A job sent here may be picked up before this commit; it waits on this row for it (see chainState).
-      await queueFirst(chain, owed);
+      await queueFirst(chain, owed, mode);
       return owed;
     });
   return { chain, owed };

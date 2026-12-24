@@ -25,13 +25,15 @@ interface Plan {
   fallback_reason?: string;
   /** Split by the rules only because the month's budget was used up: a later run splits it by the model. */
   for_budget?: boolean;
+  /** Split by the rules because no model may read the entry: split by the model if it is read with AI later. */
+  without_model?: boolean;
   provider?: string;
   model?: string;
   usage?: Record<string, number>;
   cost_usd?: number | null;
 }
 
-export async function segment(transcript: TranscriptRow, context: PassContext): Promise<PipelineRunRow> {
+export async function segment(transcript: TranscriptRow, context: PassContext, options: { withoutModel?: boolean } = {}): Promise<PipelineRunRow> {
   const sentences = splitSentences(transcript.text);
   const input = {
     transcript_id: transcript.id,
@@ -42,7 +44,7 @@ export async function segment(transcript: TranscriptRow, context: PassContext): 
   };
 
   return recordRun(context, { pass: "segment", entryId: transcript.entry_id, assetId: transcript.asset_id, input }, async (run, rulebook) => {
-    const plan = await planMoments(sentences, transcript, rulebook);
+    const plan = await planMoments(sentences, transcript, rulebook, options.withoutModel ?? false);
     const moments = plan.spans.map((span) => {
       const startChar = sentences[span.first]!.start_char;
       const endChar = sentences[span.last]!.end_char;
@@ -65,6 +67,7 @@ export async function segment(transcript: TranscriptRow, context: PassContext): 
 
     const output: Record<string, unknown> = { method: plan.method };
     if (plan.fallback_reason) output.fallback_reason = plan.fallback_reason;
+    if (plan.without_model) output.without_model = true;
     if (plan.for_budget) {
       output.for_budget = true;
       context.onBudgetReached?.(plan.fallback_reason!);
@@ -74,11 +77,12 @@ export async function segment(transcript: TranscriptRow, context: PassContext): 
   });
 }
 
-async function planMoments(sentences: Sentence[], transcript: TranscriptRow, rulebook: Rulebook): Promise<Plan> {
+async function planMoments(sentences: Sentence[], transcript: TranscriptRow, rulebook: Rulebook, withoutModel: boolean): Promise<Plan> {
   if (sentences.length === 0) return { spans: [], method: "empty" };
   if (transcript.text.length < param(rulebook, "min_chars_to_split", 240) || sentences.length === 1) {
     return { spans: [{ first: 0, last: sentences.length - 1, label: null }], method: "single" };
   }
+  if (withoutModel) return { spans: byRules(sentences, transcript, rulebook), method: "rules", without_model: true };
   if (!ai.available("llm", { use: "segment" })) return { spans: byRules(sentences, transcript, rulebook), method: "rules" };
 
   try {

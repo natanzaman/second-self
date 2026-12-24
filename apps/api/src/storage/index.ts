@@ -1,5 +1,6 @@
 import type { Readable } from "node:stream";
 import { config } from "../config";
+import type { FileRow } from "../db/schema";
 import { LocalStorage } from "./local";
 import { S3Storage } from "./s3";
 
@@ -48,10 +49,22 @@ export interface Storage {
   /** A private link to the object that stops working after a few minutes. */
   link(key: string, options: LinkOptions): Promise<string>;
   /**
-   * Removes an object that never became whole (an upload that landed short).
+   * Removes an object that never became whole: an upload that landed short, or
+   * a copy an import made for an entry it did not get to save (no files row has it).
    * Raw files are never removed: nothing else may call this.
    */
   discardIncomplete(key: string): Promise<void>;
+  /** Removes the zip of an import, once nothing more is wanted from it. Refuses any other file, whoever asks. */
+  discardImportZip(file: ImportZip): Promise<void>;
+  /** Bytes free where files are kept, or null when that has no limit we know of. */
+  freeBytes(): Promise<number | null>;
+}
+
+export type ImportZip = Pick<FileRow, "key" | "role" | "asset_id">;
+
+/** Every driver asks this before it removes a zip: a raw file must never go this way. */
+export function assertImportZip(file: ImportZip): void {
+  if (file.role !== "import_zip" || file.asset_id !== null) throw new Error("Only the zip of an import may be discarded");
 }
 
 let current: Storage | null = null;

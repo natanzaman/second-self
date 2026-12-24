@@ -31,6 +31,19 @@ export async function createUpload(blob: UploadRequestBlob, conn: Db = db()): Pr
     .executeTakeFirstOrThrow();
 }
 
+/**
+ * Registers the zip of an import. Only the import module calls this: the zip is
+ * a container, never an input, and its signed id is never given out.
+ */
+export async function createImportZip(filename: string, byteSize: number, conn: Db = db()): Promise<FileRow> {
+  if (!(byteSize > 0) || byteSize > MAX_BYTES) throw new UploadTooLarge();
+  return conn
+    .insertInto("files")
+    .values({ role: "import_zip", key: randomKey(), filename, content_type: "application/zip", byte_size: byteSize })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+}
+
 export class UnsupportedUpload extends Error {}
 export class UploadTooLarge extends Error {}
 
@@ -50,7 +63,8 @@ export async function confirmUpload(signed: string, conn: Db = db()): Promise<Fi
   if (!payload) throw unrecognisedUpload();
 
   const file = await conn.selectFrom("files").selectAll().where("id", "=", payload.id).executeTakeFirst();
-  if (!file || file.asset_id !== null) throw unrecognisedUpload();
+  // An import's zip is no input, whoever holds an id for it.
+  if (!file || file.asset_id !== null || file.role !== "original") throw unrecognisedUpload();
 
   const stored = await storage().stat(file.key);
   if (!stored) throw invalid("That upload did not arrive. Send the file again.");

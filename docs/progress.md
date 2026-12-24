@@ -73,3 +73,11 @@ What: (1) a request already in flight when the authenticator or the password is 
 ## 2026-12-24 Sign-in count: a success could stay counted as a failure
 What: `Throttle.reserve` read the clock twice; when the millisecond changed in between, `release` did not find the hit. It now uses one reading. Regression test in `apps/api/test/throttle.test.ts`, seen failing first.
 Why: GitHub's checks on main `e545060` (the new authenticator app) failed on it by chance, which held that deploy; the same commit passed on its branch.
+
+## 2026-12-24 Import from Day One and Apple Journal
+Plan (L, by planner, claude-opus-5-6 high): save free, then optionally read with AI under a dollar limit.
+Built (by implementer, claude-opus-5-6 medium; subchat-orchestrator, claude-opus-5-6 effort unknown).
+What: `docs/how-it-works/06-import.md`; migration 016; decision 0010; brief `docs/briefs/import-journals.md`.
+Not verified: a real export from either app; the Docker image; an iPhone; a paid reading (tests use stand-in models).
+Reviewed (by code-reviewer, claude-opus-5-6 high, L, risky, final): 6 findings (0 serious, 2 bug, 4 minor); 6 fixed, 0 rejected; proof none; re-check pass. No separate closure pass: the orchestrator reran the whole suite and the browser check at the fixed tree instead.
+Checks at 8ab2b19: 1,027 API (1 skipped, needs a HEIC decoder) and 333 app tests, typecheck, build, `import.cjs`.

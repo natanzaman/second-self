@@ -169,6 +169,8 @@ export interface DecisionResponse {
 export interface WallItem {
   input_id: number;
   kind: "image" | "video";
+  /** A picture that came with an imported entry, not a page photographed to be read. Left out when it is not. */
+  photo?: boolean;
   duration_ms: number | null;
   entry: { id: number; kind: EntryKind; occurred_on: ISODate; preview: string | null };
 }

@@ -6,20 +6,29 @@ import { TransientError } from "./ai/types";
 
 // The little media work the pipeline needs, done with ffmpeg: pull the audio
 // track out of a video, cut long recordings into pieces a speech model accepts,
-// and size photos for a vision model. Originals are never touched.
+// and size photos for a vision model. heif-convert opens the HEIC photos that
+// ffmpeg cannot. Originals are never touched.
 
 export class MediaError extends Error {}
 
 export const CHUNK_SECONDS = 600;
 
 /** How long each tool may take. Hours of recording convert in minutes, so past this it is hung. */
-export const mediaLimits = { ffmpegMs: 30 * 60_000, ffprobeMs: 60_000 };
+export const mediaLimits = { ffmpegMs: 30 * 60_000, ffprobeMs: 60_000, displayMs: 60_000 };
 
-function run(command: string, args: string[], timeout: number, signal?: AbortSignal): Promise<{ ok: boolean; output: string; timedOut: boolean }> {
+interface Ran {
+  ok: boolean;
+  output: string;
+  timedOut: boolean;
+  /** The command is not installed. */
+  missing: boolean;
+}
+
+function run(command: string, args: string[], timeout: number, signal?: AbortSignal, env?: NodeJS.ProcessEnv): Promise<Ran> {
   return new Promise((resolve) => {
     // A hung process may ignore a polite stop.
-    execFile(command, args, { maxBuffer: 16 * 1024 * 1024, timeout, killSignal: "SIGKILL", signal }, (error, stdout, stderr) => {
-      resolve({ ok: !error, output: `${stdout}${stderr}`, timedOut: error?.killed === true && error.code == null });
+    execFile(command, args, { maxBuffer: 16 * 1024 * 1024, timeout, killSignal: "SIGKILL", signal, env }, (error, stdout, stderr) => {
+      resolve({ ok: !error, output: `${stdout}${stderr}`, timedOut: error?.killed === true && error.code == null, missing: error?.code === "ENOENT" });
     });
   });
 }
@@ -87,12 +96,52 @@ export function withAudioTrack<T>(file: string, work: (audio: string) => Promise
   });
 }
 
+const scaleTo = (maxSide: number) => `scale='if(gt(iw,ih),min(${maxSide},iw),-2)':'if(gt(iw,ih),-2,min(${maxSide},ih))'`;
+
 /** A JPEG no larger than `maxSide` on its longest edge, for the vision model. Past `timeoutMs`, when given, the conversion is stopped and fails. */
 export function withModelImage<T>(file: string, work: (jpeg: string) => Promise<T>, signal?: AbortSignal, maxSide = 2200, timeoutMs?: number): Promise<T> {
   return withTempDir("image", async (dir) => {
     const target = path.join(dir, "page.jpg");
-    const scale = `scale='if(gt(iw,ih),min(${maxSide},iw),-2)':'if(gt(iw,ih),-2,min(${maxSide},ih))'`;
-    await ffmpeg(["-i", file, "-frames:v", "1", "-vf", scale, "-q:v", "3", target], "This image could not be read", signal, timeoutMs);
+    await ffmpeg(["-i", file, "-frames:v", "1", "-vf", scaleTo(maxSide), "-q:v", "3", target], "This image could not be read", signal, timeoutMs);
+    return work(target);
+  });
+}
+
+/**
+ * Runs a tool on a picture nobody here made, with a ceiling on its memory where
+ * the system has prlimit (Linux). The ceiling is on address space, which is
+ * more than a program really uses.
+ */
+async function runCapped(megabytes: number, command: string, args: string[], timeout: number, signal?: AbortSignal): Promise<Ran> {
+  // Each thread otherwise reserves its own large stretch of address space.
+  const env = { ...process.env, MALLOC_ARENA_MAX: "2" };
+  const capped = await run("prlimit", [`--as=${megabytes * 1024 * 1024}`, command, ...args], timeout, signal, env);
+  return capped.missing ? run(command, args, timeout, signal, env) : capped;
+}
+
+/** A JPEG of a HEIC photo that any browser can show, upright, at most 2200 pixels on its longest edge. Stops after `mediaLimits.displayMs`. */
+export function withDisplayImage<T>(file: string, work: (jpeg: string) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  return withTempDir("display", async (dir) => {
+    const failure = "This picture could not be read";
+    const deadline = Date.now() + mediaLimits.displayMs;
+    const left = () => Math.max(1, deadline - Date.now());
+
+    // A 48 megapixel photo takes about 220 MB.
+    const opened = await runCapped(512, "heif-convert", ["-q", "92", file, path.join(dir, "whole.jpg")], left(), signal);
+    // With several pictures in one file it numbers them; the first is taken.
+    const whole = (await readdir(dir)).sort().find((name) => /^whole(-1)?\.jpg$/.test(name));
+    if (!opened.ok || !whole) throw new MediaError(failure);
+
+    // heif-convert has already turned the picture upright, so a rotation still noted in the file must not be applied again.
+    const target = path.join(dir, "display.jpg");
+    const scaled = await runCapped(
+      1024,
+      "ffmpeg",
+      ["-nostdin", "-v", "error", "-y", "-xerror", "-threads", "1", "-noautorotate", "-i", path.join(dir, whole), "-frames:v", "1", "-vf", scaleTo(2200), "-map_metadata", "-1", "-threads", "1", "-q:v", "3", target],
+      left(),
+      signal,
+    );
+    if (!scaled.ok) throw new MediaError(failure);
     return work(target);
   });
 }

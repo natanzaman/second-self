@@ -24,7 +24,7 @@ import { invalid } from "../../errors";
 export const exportPaging = { size: 200 };
 
 /** The tables exported whole, beyond the entries: each read a page at a time, in id order. */
-const TABLES = ["entities", "mentions", "extracted_items", "links", "suggestions", "tasks", "events", "reminders", "core_memories", "evidence", "level_changes", "track_groups", "tracks", "track_days", "undone_matches", "letters", "chapters", "decisions"] as const;
+const TABLES = ["entities", "mentions", "extracted_items", "links", "suggestions", "tasks", "events", "reminders", "core_memories", "evidence", "level_changes", "track_groups", "tracks", "track_days", "undone_matches", "letters", "chapters", "decisions", "imports", "import_items"] as const;
 type ExportedTable = (typeof TABLES)[number];
 
 /**
@@ -83,7 +83,8 @@ async function* jsonArray<T>(rows: AsyncIterable<T>, shape: (row: T) => unknown 
  * everything extraction found (entities, each mention with its quote, the
  * other items, the links between entities), every suggestion with what was
  * decided, and the tasks, schedule items, reminders, goals and core memories
- * that came of them.
+ * that came of them, and the exports brought in with their own record of each
+ * entry.
  */
 async function* journalJson(conn: Db, exportedAt: string): AsyncGenerator<string> {
   yield `{"exported_at": ${JSON.stringify(exportedAt)},\n"entries": [`;

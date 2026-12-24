@@ -45,9 +45,10 @@ jobs:
           node-version: 22
           cache: npm
 
-      # The speech tests make and probe audio with ffmpeg.
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # The speech tests make and probe audio with ffmpeg; the import tests make
+      # and open HEIC photos (on Ubuntu the HEIC decoder is a package of its own).
+      - name: Install ffmpeg and heif-convert
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libheif-examples libheif-plugin-libde265
 
       - run: npm ci
       - run: npm run typecheck
