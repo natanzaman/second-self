@@ -25,3 +25,5 @@ Sources: `docs/archive/HANDOFF.md` ("Waiting on Natan", "Known gaps") and `docs/
 - OI-15 (2026-12-03): behaviour choice: over the monthly budget, resolve turns unclear names into owner questions instead of pausing; confirm or change. From: docs/archive/progress-local-setup.md "Review findings 1 and 3 to 6 fixed".
 - OI-16 (2026-12-04) [agent] a `postgres:///name?sslmode=...` URL with a query string skips the socket expansion (config.ts regex); fix or document -> docs/archive/progress-local-setup.md
 - OI-17 (2026-12-03) [Natan] security: check `TRUSTED_PROXY_HOPS=3` against Render's real proxy chain (review: https://claude.ai/artifact/MyLkNi9cuT9UgWyP5ixTL1) -> docs/archive/HANDOFF.md "Not verified"
+- OI-20 (2026-12-24) [agent] after the next long recording (over 24 moments), check that its extract run's usage shows `cache_read_input_tokens`; segment's instructions may be under the 512-token minimum and then save nothing -> F-2026-12-24-4
+- OI-21 (2026-12-24) [agent] when Claude declines and a fallback model answers, the declined attempt's cost is not counted (`usage.iterations` is not read in `apps/api/src/ai/providers/claude.ts`) -> docs/progress.md "Speed"

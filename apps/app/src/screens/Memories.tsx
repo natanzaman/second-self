@@ -1,4 +1,5 @@
-import { MEMORY_KIND_NAMES, MEMORY_KINDS, type CoreMemory, type CoreMemoryList, type MemoryKind } from "@second-self/shared";
+import type { CoreMemory, CoreMemoryList, MemoryKind } from "@second-self/shared";
+import { MEMORY_KIND_NAMES, MEMORY_KINDS } from "@second-self/shared/values";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { View } from "react-native";

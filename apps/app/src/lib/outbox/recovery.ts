@@ -1,4 +1,5 @@
-import { ENTRY_KIND_FOR_INPUT, type InputKind } from "@second-self/shared";
+import type { InputKind } from "@second-self/shared";
+import { ENTRY_KIND_FOR_INPUT } from "@second-self/shared/values";
 import { toISODate } from "../dates";
 import type { OutboxInput, OutboxItem } from "./types";
 

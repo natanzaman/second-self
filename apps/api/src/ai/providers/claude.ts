@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { readFileSync } from "node:fs";
 import { cost } from "../prices";
-import { AiError, NotConfigured, Refused, TransientError, type Accounting, type Completion, type Reading } from "../types";
+import { AiError, NotConfigured, Refused, TransientError, type Accounting, type Completion, type JsonRequest, type Reading } from "../types";
 import { READING_SCHEMA } from "../schemas";
 import { envKeyFrom } from "./http";
 
@@ -92,19 +92,24 @@ export class ClaudeProvider {
     return { text: data.text ?? "", uncertain: data.uncertain ?? [], ...this.accounting(message) };
   }
 
-  async json(request: { instructions: string; input: string; schema: object; name?: string }): Promise<Completion> {
-    const message = await this.request(request.instructions, request.schema, request.input);
+  async json(request: JsonRequest): Promise<Completion> {
+    // Marked for reuse, the instructions are cached for five minutes: the first
+    // call pays a quarter more for them, each later one a tenth or less.
+    const system: string | Anthropic.Beta.Messages.BetaTextBlockParam[] = request.reuse
+      ? [{ type: "text", text: request.instructions, cache_control: { type: "ephemeral" } }]
+      : request.instructions;
+    const message = await this.request(system, request.schema, request.input);
     return { data: this.parse(message), ...this.accounting(message) };
   }
 
   // A refused request retries on a substitute model server-side rather than
   // leaving a journal entry unprocessed.
-  private async request(instructions: string, schema: object, content: string | Anthropic.Beta.Messages.BetaContentBlockParam[]) {
+  private async request(system: string | Anthropic.Beta.Messages.BetaTextBlockParam[], schema: object, content: string | Anthropic.Beta.Messages.BetaContentBlockParam[]) {
     try {
       return await this.client.beta.messages.create({
         model: this.model,
         max_tokens: 16_000,
-        system: instructions,
+        system,
         messages: [{ role: "user", content }],
         output_config: { format: { type: "json_schema", schema: schema as Record<string, unknown> } },
         fallbacks: "default",
@@ -147,8 +152,14 @@ export class ClaudeProvider {
   }
 
   private accounting(message: Anthropic.Beta.Messages.BetaMessage): Accounting {
-    const usage = { input_tokens: message.usage.input_tokens, output_tokens: message.usage.output_tokens };
+    const { input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens } = message.usage;
+    const usage: Record<string, number> = { input_tokens, output_tokens };
+    // input_tokens leaves out what was written to or read from the cache, so
+    // those are recorded beside it: the whole input is the three together.
+    if (cache_creation_input_tokens) usage.cache_creation_input_tokens = cache_creation_input_tokens;
+    if (cache_read_input_tokens) usage.cache_read_input_tokens = cache_read_input_tokens;
     // The model that actually answered, which differs from the one asked for after a fallback.
+    // The usage above is that model's too, cache included.
     const served = String(message.model);
     return { provider: this.provider, model: served, usage, cost_usd: cost(served, usage) };
   }

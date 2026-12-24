@@ -38,7 +38,13 @@ export function registerWeb(app: FastifyInstance): void {
       root,
       index: false,
       cacheControl: false,
-      setHeaders(response, file) {
+      // The build leaves .br and .gz siblings next to its text files
+      // (apps/app/scripts/finish-web-export.mjs). A browser that takes one gets
+      // it, under the plain file's type; a file without any is sent as it is.
+      preCompressed: true,
+      setHeaders(response, sent) {
+        // The headers follow from the file, whichever form of it is sent.
+        const file = sent.replace(/\.(br|gz)$/, "");
         const fingerprinted = FINGERPRINTED.test(file.replace(/\\/g, "/")) && !file.endsWith(".html");
         response.header("Cache-Control", fingerprinted ? "public, max-age=31536000, immutable" : "no-cache");
         if (file.endsWith(".html")) {
