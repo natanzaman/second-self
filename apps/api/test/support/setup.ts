@@ -6,6 +6,7 @@ import { config } from "../../src/config";
 import { closeDb, getPool } from "../../src/db";
 import { syncRulebooks } from "../../src/domain/rulebooks";
 import { importHandlers } from "../../src/imports/jobs";
+import { readingHandlers, watchReading } from "../../src/imports/reading";
 import { pipelineHandlers, setQueue } from "../../src/pipeline";
 import { MemoryQueue } from "../../src/pipeline/queue";
 
@@ -49,8 +50,9 @@ beforeEach(async () => {
   ai.reset();
 
   queue = new MemoryQueue();
-  await queue.work({ ...pipelineHandlers(), ...importHandlers() });
+  await queue.work({ ...pipelineHandlers(), ...importHandlers(), ...readingHandlers() });
   setQueue(queue);
+  watchReading();
 });
 
 afterEach(() => {

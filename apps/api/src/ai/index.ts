@@ -195,6 +195,11 @@ export const ai = {
     return choice(capability, options.use) !== null;
   },
 
+  /** Which provider and model would answer, as configured, or null when none would. */
+  choice(capability: AiCapability, options: Use = {}): ModelChoice | null {
+    return choice(capability, options.use);
+  },
+
   /** What the settings screen shows: which model answers for each capability ("llm" is the main language model). */
   configuration(): Record<AiCapability, ModelChoice | null> {
     return { speech_to_text: choice("speech_to_text"), vision: choice("vision"), llm: choice("llm"), embedding: choice("embedding") };
