@@ -39,6 +39,14 @@ export function replaceCheck(changes: EntryChanges, next: Suggestion): EntryChan
   return { ...changes, checks: changes.checks.map((check) => (check.id === next.id ? next : check)) };
 }
 
+/** What the changes now are, or how to get there from what they are when it is applied. */
+export type ChangesUpdate = EntryChanges | ((current: EntryChanges) => EntryChanges);
+
+/** The waiting entries with one entry's changes updated; a reply for an entry no longer waiting changes nothing. */
+export function updateEntryChanges(queue: { entryId: number; changes: EntryChanges }[], entryId: number, next: ChangesUpdate): { entryId: number; changes: EntryChanges }[] {
+  return queue.map((item) => (item.entryId === entryId ? { ...item, changes: typeof next === "function" ? next(item.changes) : next } : item));
+}
+
 /** Whether the sheet has anything to show: something still ticked, or a check to answer. */
 export function worthShowing(changes: EntryChanges | null): boolean {
   return !!changes && (changes.ticks.some((tick) => !tick.undone) || changes.checks.length > 0);

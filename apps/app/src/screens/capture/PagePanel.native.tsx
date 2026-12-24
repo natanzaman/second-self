@@ -22,6 +22,8 @@ export function PagePanel({ date, ways, onBusy, onProblem, active }: PanelProps)
   const [shooting, setShooting] = useState(false);
   const [ready, setReady] = useState(false);
   const [taking, setTaking] = useState(false);
+  // State changes only after a render; the ref stops a second tap at once.
+  const sending = useRef(false);
 
   // Only one camera preview can be live, so it closes when you look elsewhere.
   useEffect(() => {
@@ -59,12 +61,21 @@ export function PagePanel({ date, ways, onBusy, onProblem, active }: PanelProps)
   }
 
   async function save() {
-    if (pages.length === 0) return;
-    await enqueue(
-      { id: newId(), kind: "photo", origin: "live", occurredOn: date, occurredAt: new Date().toISOString() },
-      pages.map((page) => ({ kind: "image" as const, mime: page.mime, name: page.name, uri: page.uri })),
-    );
-    setPages([]);
+    if (pages.length === 0 || sending.current) return;
+    sending.current = true;
+    onProblem(null);
+    try {
+      await enqueue(
+        { id: newId(), kind: "photo", origin: "live", occurredOn: date, occurredAt: new Date().toISOString() },
+        pages.map((page) => ({ kind: "image" as const, mime: page.mime, name: page.name, uri: page.uri })),
+      );
+      // A page added while this was saving stays for the next entry.
+      setPages((list) => list.filter((page) => !pages.includes(page)));
+    } catch {
+      onProblem("Couldn't save this on the device. Your pages are still here. Try again.");
+    } finally {
+      sending.current = false;
+    }
   }
 
   const saveLabel = `Save ${pages.length === 1 ? "page" : `${pages.length} pages`}`;

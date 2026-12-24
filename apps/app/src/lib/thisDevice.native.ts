@@ -14,6 +14,7 @@ export type PushResult = "enabled" | "denied" | "unavailable" | "no_key";
 
 const REGISTERED = "push-registered";
 const TOKEN = "push-token";
+const EXPORT_PREFIX = "second-self-export-";
 
 export const pushAvailable = true;
 
@@ -74,8 +75,15 @@ export async function disablePush(): Promise<"off" | "system"> {
 
 /** Downloads the zip with this phone's session, then opens the share sheet so you choose where it goes. */
 export async function exportEverything(): Promise<void> {
-  const target = new File(Paths.cache, `second-self-export-${new Date().toISOString().slice(0, 10)}.zip`);
+  const target = new File(Paths.cache, `${EXPORT_PREFIX}${new Date().toISOString().slice(0, 10)}.zip`);
   if (target.exists) target.delete();
   const file = await File.downloadFileAsync(absoluteUrl("/api/export"), target, { headers: authHeaders() });
   await Sharing.shareAsync(file.uri, { mimeType: "application/zip", dialogTitle: "Your journal export", UTI: "public.zip-archive" });
+}
+
+/** On sign-out: exports left in the cache folder for the share sheet are deleted. */
+export function clearThisDevice(): void {
+  for (const item of Paths.cache.list()) {
+    if (item instanceof File && item.name.startsWith(EXPORT_PREFIX)) item.delete();
+  }
 }

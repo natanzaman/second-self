@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import {
   Pressable,
+  StyleSheet,
   TextInput,
   View,
   type PressableProps,
@@ -58,20 +59,33 @@ interface LinkProps extends Omit<TProps, "children"> {
 /** An underlined text action. Sits inline inside a sentence or on its own. */
 export function LinkText({ label, onPress, variant, style, ...rest }: LinkProps) {
   const { colors } = useTheme();
-  // A 44pt target where the platform allows: iOS takes hitSlop on text (its types leave it out), but not
-  // on text inside a sentence, nor past the edge of a row that fits it exactly. The web ignores it.
-  const tall = variant === "small" ? 13 : 11;
-  const slop = { hitSlop: { top: tall, bottom: tall, left: 4, right: 4 } };
+  // A link inside a sentence keeps its plain size. The phone ignores padding there, but a browser would
+  // stretch the link over the lines around it; the browser draws nested text as a span.
+  const [inline, setInline] = useState(false);
+  const watch = { ref: (node: { tagName?: string } | null) => void (node?.tagName === "SPAN" && setInline(true)) };
+  // On its own: a target at least 44pt tall. The padding is taken back by the margins, so nothing moves.
+  const tall = inline ? 0 : variant === "small" ? 13 : 11;
+  const own = StyleSheet.flatten(style) ?? {};
+  const room = (value: unknown) => (typeof value === "number" ? value : 0);
   return (
     <T
-      {...slop}
+      {...watch}
       accessibilityRole="link"
       variant={variant}
       weight="medium"
       onPress={onPress}
       suppressHighlighting
       {...rest}
-      style={[{ textDecorationLine: "underline", textDecorationColor: colors.line }, style]}
+      style={[
+        { textDecorationLine: "underline", textDecorationColor: colors.line },
+        own,
+        {
+          paddingTop: room(own.paddingTop ?? own.paddingVertical ?? own.padding) + tall,
+          paddingBottom: room(own.paddingBottom ?? own.paddingVertical ?? own.padding) + tall,
+          marginTop: room(own.marginTop ?? own.marginVertical ?? own.margin) - tall,
+          marginBottom: room(own.marginBottom ?? own.marginVertical ?? own.margin) - tall,
+        },
+      ]}
     >
       {label}
     </T>

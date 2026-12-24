@@ -22,3 +22,9 @@ Not verified: API tests and every e2e browser check (the cloud container had no 
 Plan (M, by subchat-orchestrator, claude-fable-5-2 effort unknown): review by area in parallel, fix app-side findings in disjoint files, server findings to the Opus thread.
 Built (by implementer, claude-opus-5-6 medium; implementer, claude-opus-5-6 high; subchat-orchestrator, claude-fable-5-2 effort unknown):
 Reviewed (by code-reviewer, claude-fable-5-2 unknown, L, final): 42 findings (5 serious, 20 bug, 17 minor); about 30 fixed, 0 rejected; proof none; re-check none
+
+## 2026-12-23 Whole-app review by Fable 5.2: second round
+What: 12 more app fixes: sign-out clears the draft, local reminders, the export zip and the web push subscription, says when the server could not be told and does not sign back in from a live cookie; Page save double tap; a refused device write keeps the words or pages and says so; Entry's add-a-recording no longer starts with no handle; `LinkText` 45pt target; the iOS date sheet for VoiceOver; ReminderSettings loading and failure lines; Today does not move to the new day while a form is open; a failed month change on a track goes back and says so; a late sheet reply only reaches its own entry.
+Checks: app unit tests 109 passing, typecheck clean, build clean. Browser checks installed.cjs, tracks-ticks.cjs, phase2-screens.cjs and tracks.cjs pass. journey.cjs stops where it needs a speech model (none configured in the container). API: 578 of 581 pass; the 3 failures are in server code this branch does not touch (OI-24).
+Not verified: nothing on a phone; component fixes have no rendering test; no fix re-check.
+Built (by implementer, claude-opus-5-6 medium; subchat-orchestrator, claude-fable-5-2 effort unknown):

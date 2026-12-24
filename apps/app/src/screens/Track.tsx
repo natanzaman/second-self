@@ -45,6 +45,8 @@ export function TrackPage() {
 
   // Only the latest request may show: an earlier month can answer last.
   const seq = useRef(0);
+  // The month the days on show belong to; undefined before the first load.
+  const shownMonth = useRef<string | null | undefined>(undefined);
   const load = useCallback(async () => {
     const mine = ++seq.current;
     // Without a range the journal sends the last 35 days to its today, which holds all of this month so far.
@@ -52,10 +54,18 @@ export function TrackPage() {
     try {
       const next = await api<TrackDetail>(`/api/tracks/${id}${range ? `?from=${range.first}&to=${range.last}` : ""}`);
       if (mine !== seq.current) return;
+      shownMonth.current = month;
       setDetail(next);
       setLoadProblem(null);
     } catch (error) {
       if (mine !== seq.current) return;
+      if (shownMonth.current !== undefined && shownMonth.current !== month) {
+        // Back to the month on show. That loads it again, which clears loadProblem, so the reason goes in `problem`.
+        setProblem(error instanceof OfflineError ? "No connection. That month couldn't be loaded." : "That month couldn't be loaded.");
+        setSelected(null);
+        setMonth(shownMonth.current);
+        return;
+      }
       setLoadProblem(error instanceof ApiError && error.status === 404 ? "This track doesn't exist." : error instanceof OfflineError ? "No connection. This track will load when you're back online." : "This track couldn't be loaded.");
     }
   }, [id, month]);
@@ -203,6 +213,7 @@ export function TrackPage() {
             onSelect={(day) => setSelected(selected === day ? null : day)}
             onMonth={(next) => {
               setSelected(null);
+              setProblem(null);
               setMonth(next);
             }}
           />

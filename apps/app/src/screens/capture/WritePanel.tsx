@@ -11,7 +11,7 @@ const DRAFT = "draft";
 /** Space above the first line, which the paper's rules count from. */
 const PAD = 4;
 
-export function WritePanel({ date, ways }: PanelProps) {
+export function WritePanel({ date, ways, onProblem }: PanelProps) {
   const { colors } = useTheme();
   const [text, setText] = useState("");
   const loaded = useRef(false);
@@ -44,11 +44,15 @@ export function WritePanel({ date, ways }: PanelProps) {
     const body = text.trim();
     if (!body || sending.current) return;
     sending.current = true;
+    onProblem(null);
     try {
       await enqueue({ id: newId(), kind: "text", origin: "live", occurredOn: date, occurredAt: new Date().toISOString() }, [{ kind: "text", text: body }]);
       pendingDraft.current = null;
-      setText("");
-      await removeItem(DRAFT);
+      // Words typed while this was saving stay in the box.
+      setText((current) => (current.startsWith(text) ? current.slice(text.length) : current));
+      void removeItem(DRAFT);
+    } catch {
+      onProblem("Couldn't save this on the device. Your words are still here. Try again.");
     } finally {
       sending.current = false;
     }

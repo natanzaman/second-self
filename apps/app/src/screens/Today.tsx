@@ -44,6 +44,9 @@ export function Today() {
   const wanted = useRef(date);
   // Another day was picked; otherwise the screen follows the calendar.
   const picked = useRef(false);
+  // A form is open: moving to another day would close it and lose what was typed.
+  const formOpen = useRef(false);
+  formOpen.current = open !== null;
 
   const load = useCallback(async (day: string) => {
     try {
@@ -65,9 +68,9 @@ export function Today() {
     setDate(day);
   }, []);
 
-  /** The tab stays mounted overnight: moves on to the new day, unless another day was picked. True when it moved. */
+  /** The tab stays mounted overnight: moves on to the new day, unless another day was picked or a form is open. True when it moved. */
   const followToday = useCallback(() => {
-    if (picked.current || wanted.current === today()) return false;
+    if (picked.current || formOpen.current || wanted.current === today()) return false;
     show(today());
     return true;
   }, [show]);

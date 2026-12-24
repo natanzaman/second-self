@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import type { SessionState, UpdateAccountRequest } from "@second-self/shared";
-import { api, loadSession, OfflineError, whenSignedOut } from "./lib/api";
+import { api, loadSession, OfflineError, signOutPending, whenSignedOut } from "./lib/api";
 import { startOutbox } from "./lib/outbox";
 import { getItem, removeItem, setItem, tokens } from "./lib/storage";
 
@@ -68,6 +68,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       apply(await loadSession());
     } catch (error) {
+      // You signed out here and the server has not confirmed it yet: signed out all the same.
+      if (await signOutPending()) {
+        setState((current) => ({ ...current, auth: "signed_out", offline: true, email: null, recoveryCodesLeft: null }));
+        return;
+      }
       // No connection: if this device was signed in, capture still works. Whatever
       // is captured waits in the outbox and is sent once the server is back.
       const wasSignedIn = error instanceof OfflineError && ((await getItem(REMEMBERED)) !== null || (await tokens.get()) !== null);

@@ -20,6 +20,8 @@ vi.mock("react-native", () => ({ Platform: { OS: "web", select: (options: { defa
 vi.mock("./storage", () => ({
   tokens: { get: async () => null, set: async () => undefined, clear: async () => undefined },
   removeItem: async (name: string) => void fake.removedKeys.push(name),
+  getItem: async () => null,
+  setItem: async () => undefined,
 }));
 vi.mock("./device", () => ({
   device: {
@@ -541,6 +543,6 @@ describe("8. signing out with no connection", () => {
   it("still forgets that this device was signed in", async () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
     await (await import("../src/lib/api")).signOut();
-    expect(fake.removedKeys).toEqual(["signed-in"]);
+    expect(fake.removedKeys).toEqual(["draft", "signed-in"]);
   });
 });

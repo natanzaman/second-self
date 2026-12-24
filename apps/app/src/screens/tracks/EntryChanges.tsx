@@ -2,7 +2,7 @@ import type { EntryChanges as Changes, EntryResponse, EntryTick, Suggestion, Und
 import { useEffect, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { api } from "../../lib/api";
-import { replaceCheck, tickLine, worthShowing } from "../../lib/entryChanges";
+import { replaceCheck, tickLine, updateEntryChanges, worthShowing, type ChangesUpdate } from "../../lib/entryChanges";
 import { refreshInboxCount } from "../../lib/inbox";
 import { useTheme } from "../../theme";
 import { Button, LinkText, Row } from "../../ui/controls";
@@ -18,15 +18,12 @@ import { failureText, SuggestionBlock } from "../SuggestionBlock";
 const POLL_MS = 3000;
 const GIVE_UP_MS = 10 * 60_000;
 
-/** What the changes now are, or how to get there from what they are when it is applied. */
-type ChangesUpdate = Changes | ((current: Changes) => Changes);
-
 /**
  * Watches entries captured in this session until they are processed, and
  * gives back the first one whose processing changed something, with what it
  * changed. `dismiss` closes it and moves to the next.
  */
-export function useEntryChanges(entryIds: number[]): { shown: { entryId: number; changes: Changes } | null; setChanges(next: ChangesUpdate): void; dismiss(): void } {
+export function useEntryChanges(entryIds: number[]): { shown: { entryId: number; changes: Changes } | null; setChanges(entryId: number, next: ChangesUpdate): void; dismiss(): void } {
   const [queue, setQueue] = useState<{ entryId: number; changes: Changes }[]>([]);
   const watched = useRef(new Set<number>());
   // One waiting timer per entry, kept across captures: only leaving the screen stops them.
@@ -68,12 +65,12 @@ export function useEntryChanges(entryIds: number[]): { shown: { entryId: number;
 
   return {
     shown: queue[0] ?? null,
-    setChanges: (next) => setQueue((current) => (current.length ? [{ ...current[0]!, changes: typeof next === "function" ? next(current[0]!.changes) : next }, ...current.slice(1)] : current)),
+    setChanges: (entryId, next) => setQueue((current) => updateEntryChanges(current, entryId, next)),
     dismiss: () => setQueue((current) => current.slice(1)),
   };
 }
 
-export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { entryId: number; changes: Changes; onChange(next: ChangesUpdate): void; onClose(): void }) {
+export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { entryId: number; changes: Changes; onChange(entryId: number, next: ChangesUpdate): void; onClose(): void }) {
   const { colors } = useTheme();
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -82,7 +79,7 @@ export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { ent
     setBusy(true);
     setProblem(null);
     try {
-      onChange(await api<Changes>(`/api/entries/${entryId}/changes/undo`, { method: "POST", body: { kind: tick.kind, id: tick.id } satisfies UndoEntryChangeRequest }));
+      onChange(entryId, await api<Changes>(`/api/entries/${entryId}/changes/undo`, { method: "POST", body: { kind: tick.kind, id: tick.id } satisfies UndoEntryChangeRequest }));
     } catch (error) {
       setProblem(failureText(error));
     } finally {
@@ -91,7 +88,7 @@ export function EntryChangesSheet({ entryId, changes, onChange, onClose }: { ent
   }
 
   function checkChanged(next: Suggestion) {
-    onChange((current) => replaceCheck(current, next));
+    onChange(entryId, (current) => replaceCheck(current, next));
     void refreshInboxCount();
   }
 

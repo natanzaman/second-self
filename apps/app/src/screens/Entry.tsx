@@ -652,6 +652,8 @@ function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
   const [note, setNote] = useState("");
   const [recording, setRecording] = useState<Recording | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
   const [problem, setProblem] = useState<string | null>(null);
   const pending = useOutbox().filter((item) => item.entryId === entry.id && item.state !== "recording");
   const recordable = useMemo(canRecord, []);
@@ -696,14 +698,34 @@ function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
     await enqueue({ ...base, id: newId() }, [{ kind, mime: file.mime, name: file.name, blob: file.blob, uri: file.uri, durationMs: file.durationMs }]);
   }
 
+  // Read after the wait for the microphone, when this render's values are old.
+  const mounted = useRef(true);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   async function toggleRecording() {
+    if (startingRef.current) return;
     if (recording) return setRecording(null); // the effect cleanup stops and sends it
+    startingRef.current = true;
+    setStarting(true);
     try {
       setProblem(null);
       setElapsed(0);
-      setRecording(await startRecording({ video: false, entryId: entry.id, occurredOn: entry.occurred_on }));
+      const next = await startRecording({ video: false, entryId: entry.id, occurredOn: entry.occurred_on });
+      // The screen was left while the microphone was starting: save it, as leaving does.
+      if (!mounted.current || !activeRef.current) void next.stop();
+      else setRecording(next);
     } catch {
       setProblem("Couldn't start the microphone. Check that Second Self is allowed to use it.");
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
     }
   }
 
@@ -722,9 +744,9 @@ function AddToSession({ entry, active }: { entry: Entry; active: boolean }) {
         </View>
       ) : (
         <Row>
-          <Button quiet label="Write a note" disabled={!!recording} onPress={() => setMode("note")} />
-          {recordable && <Button quiet label={recording ? `Stop and add, ${duration(elapsed)}` : "Record a voice note"} onPress={() => void toggleRecording()} />}
-          <Button quiet label="Add a file" disabled={!!recording} onPress={() => void addFile()} />
+          <Button quiet label="Write a note" disabled={!!recording || starting} onPress={() => setMode("note")} />
+          {recordable && <Button quiet label={recording ? `Stop and add, ${duration(elapsed)}` : "Record a voice note"} disabled={starting} onPress={() => void toggleRecording()} />}
+          <Button quiet label="Add a file" disabled={!!recording || starting} onPress={() => void addFile()} />
         </Row>
       )}
       {pending.map((item) => (

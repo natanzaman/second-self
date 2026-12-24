@@ -1,6 +1,6 @@
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { useState } from "react";
-import { Modal, Platform, Pressable, View } from "react-native";
+import { Modal, Platform, Pressable, StyleSheet, View } from "react-native";
 import { fromISODate, toISODate } from "../lib/dates";
 import { clockText, dayText } from "../lib/when";
 import { useTheme } from "../theme";
@@ -71,8 +71,10 @@ function Picker({ label, mode, shown, value, isSet, optional, onPick, onClear }:
 
       {Platform.OS === "ios" && (
         <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-          <Pressable accessibilityLabel="Close" onPress={() => setOpen(false)} style={{ flex: 1, justifyContent: "center", padding: 20, backgroundColor: "rgba(0,0,0,0.35)" }}>
-            <Pressable onPress={() => undefined} style={{ borderRadius: 16, padding: 12, backgroundColor: colors.paperRaised }}>
+          <View style={{ flex: 1, justifyContent: "center", padding: 20, backgroundColor: "rgba(0,0,0,0.35)" }}>
+            {/* Beside the sheet, not around it: an accessible parent would hide the picker and its buttons from VoiceOver. */}
+            <Pressable accessible={false} importantForAccessibility="no" onPress={() => setOpen(false)} style={StyleSheet.absoluteFill} />
+            <View accessibilityViewIsModal style={{ borderRadius: 16, padding: 12, backgroundColor: colors.paperRaised }}>
               <DateTimePicker
                 mode={mode}
                 display={mode === "date" ? "inline" : "spinner"}
@@ -91,8 +93,8 @@ function Picker({ label, mode, shown, value, isSet, optional, onPick, onClear }:
                   }}
                 />
               </View>
-            </Pressable>
-          </Pressable>
+            </View>
+          </View>
         </Modal>
       )}
     </View>
