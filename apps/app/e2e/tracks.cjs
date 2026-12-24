@@ -123,6 +123,7 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
     await role("radio", "Mind").and(live('[aria-checked="true"]')).waitFor();
     await page.getByRole("switch", { name: "Nudge me" }).click();
     await field("Nudge at").fill("22:00");
+    await field("When").fill("After my morning coffee");
     if (SHOTS) await fullShot("tracks-02-new-form");
     await shot("tracks-02-new");
   });
@@ -143,7 +144,13 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   });
   check("a counted daily track says its amount", (await card("Drink water").innerText()).includes("8 glasses a day"));
 
-  await makeTrack("No phone in bed", "Stop doing");
+  check("a card shows the track's cue under its title", (await card("Read 10 pages").locator('[data-testid="track-cue"]').innerText()) === "After my morning coffee" && (await card("Drink water").locator('[data-testid="track-cue"]').count()) === 0);
+
+  await makeTrack("No phone in bed", "Stop doing", async () => {
+    check("a stop-doing track is asked what to do instead", (await field("Instead").getAttribute("placeholder")) === "When I want one, I ..." && (await field("When").count()) === 0);
+    await field("Instead").fill("When I want it, I read a page of my book");
+    await shot("tracks-02-instead");
+  });
   // Its run counts today, the same way its best run does: started today is one day, best one.
   check("an avoid track counts its run beside its best", /1\s*day without a slip · best 1/.test(await card("No phone in bed").innerText()), (await card("No phone in bed").innerText()).replace(/\n/g, " | "));
 
@@ -156,6 +163,7 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 
   await makeTrack("Run a half marathon", "Goal", async () => {
     await field("By when (optional)").fill("2027-04-12");
+    check("a goal has no cue field", (await field("When").count()) + (await field("Instead").count()) === 0);
   });
   check("a goal is listed under Goals with its days left", /days left/.test(await tid("goal-card").innerText()), (await tid("goal-card").innerText()).replace(/\n/g, " | "));
 
@@ -210,6 +218,8 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   await tid("track-page-title").waitFor();
   const meta = await tid("track-meta").innerText();
   check("the page says the shape, group, start and nudge", /Every day · Mind · since .* · nudge at 22:00/.test(meta), meta);
+  check("the page shows the cue", (await tid("track-cue").innerText()) === "After my morning coffee");
+  await shot("tracks-04-page-cue");
   check("three stats cards and a month", (await tid("track-stats").locator(":scope > *").count()) === 3 && (await tid("month").isVisible()));
   await tid("day-cell").first().click();
   await tid("day-panel").waitFor();
@@ -236,7 +246,17 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   await field("What").fill("Read 20 pages");
   await button("Save").click();
   await tid("track-page-title").filter({ hasText: "Read 20 pages" }).waitFor();
-  check("an edit renames the track", true);
+  check("an edit renames the track, and leaves its cue", (await tid("track-cue").innerText()) === "After my morning coffee");
+  await button("Edit").click();
+  await field("When").fill("");
+  await button("Save").click();
+  await tid("track-cue").waitFor({ state: "detached" });
+  check("emptying the field clears the cue", true);
+  await button("Edit").click();
+  await field("When").fill("After dinner");
+  await button("Save").click();
+  await tid("track-cue").filter({ hasText: "After dinner" }).waitFor();
+  check("a cue is set again from the page", true);
   await button("Pause").click();
   await page.getByText(/^Paused\. Nothing is asked/).waitFor();
   await button("Resume").click();
@@ -265,6 +285,7 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   await tid("today-tracks").waitFor();
   const block = await tid("today-tracks").innerText();
   check("Today has a Tracks block with today's tracks", ["Read 20 pages", "Drink water", "No phone in bed", "Gym"].every((title) => block.includes(title)) && /Tracks · 2 of 4/i.test(block), block.replace(/\n/g, " | "));
+  check("Today's block shows the cues", block.includes("After dinner") && block.includes("When I want it, I read a page of my book"));
   await role("checkbox", "Mark kept today: Gym").click();
   await role("checkbox", "Kept today, undo: Gym").waitFor();
   check("one tap on Today ticks a track", /Tracks · 3 of 4/i.test(await tid("today-tracks").innerText()));
@@ -326,7 +347,7 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
   await page.goto(`${BASE}/tracks`);
   await card("Gym").waitFor();
   const rail = (await page.getByRole("navigation").getByRole("link").allInnerTexts()).map((t) => t.replace(/\s*\d+$/, "").trim());
-  check("the wide rail gains Tracks and keeps Search", rail.join(", ") === "Capture, Today, Inbox, Tracks, Timeline, People, Core memories, Search, Settings", JSON.stringify(rail));
+  check("the wide rail gains Tracks and keeps Search", rail.join(", ") === "Capture, Today, Inbox, Tracks, Timeline, Look back, People, Core memories, Search, Settings", JSON.stringify(rail));
   await shot("tracks-07-wide");
   await page.setViewportSize({ width: 390, height: 844 });
 

@@ -55,3 +55,10 @@ What: main (speed work, 3ee2e80) merged into the review branch; conflicts were d
 Why: Natan said yes to merging tonight's work as each piece passes its checks (2026-12-23, 7:57 PM PT).
 Checks on the combined code: npm test 605 API + 118 app passing, typecheck clean, build clean; browser checks installed.cjs, tracks-ticks.cjs, phase2-screens.cjs, tracks.cjs and smoke.cjs pass.
 Not verified: journey.cjs (needs a speech model); nothing on a phone; no fix re-check.
+
+## 2026-12-24 Look back, letters, chapters, decisions, wall, book, filters, quick jump, Listen back, cues
+What: eleven features asked for as "deaming and research for new features", listed in `docs/how-it-works/05-look-back.md`. Migrations 014 and 015 (012 and 013 belong to other branches of the same evening).
+Why: research says people underrate how much they will enjoy meeting ordinary days again; the ranked list and sources: https://claude.ai/artifact/BxAztCyBW4aZaYBa7bQ4ph
+Reviews: Opus 5.6 on the look back piece (8 findings) and on the server (7), Fable 5.2 on the app (10). Fixed with tests except the ones in OI-50, OI-52, OI-54 and OI-56; the export of sealed letters is kept (OI-57). The fixes themselves had no second look.
+Checks, joined with all of the evening's other work: 790 API and 269 app tests, typecheck and build; browser checks look-back, keepsakes, find, listen, tracks and phase2-screens.
+Not verified: anything on an iPhone; echoes on real entries (OI-50).

@@ -4,7 +4,10 @@ import { invalid, notFound } from "../errors";
 // Reading a request body against the shared contract. What is wrong is said in
 // a sentence the owner can read, never in a validator's own words.
 
+export const CLIENT_UID_SENTENCE = "The id of this save has to be plain text, at most 200 characters.";
+
 const SENTENCES: Record<string, string> = {
+  client_uid: CLIENT_UID_SENTENCE,
   title: "Give it a title.",
   name: "Give it a name.",
   notes: "Notes are plain text.",

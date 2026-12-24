@@ -24,8 +24,10 @@ export function entryStatus(entry: Pick<Entry, "status" | "kind" | "uncertain_co
 }
 
 function TopLinks({ onSearch, onMemories }: { onSearch(): void; onMemories(): void }) {
+  const go = useGo();
   return (
     <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 18, marginBottom: 6 }}>
+      <LinkText variant="small" label="Look back" onPress={() => go("/look-back")} />
       <LinkText variant="small" label="Search" onPress={onSearch} />
       <LinkText variant="small" label="Core memories" onPress={onMemories} />
     </View>
@@ -180,7 +182,7 @@ export function Timeline() {
   );
 }
 
-function EntryRow({ entry, onOpen }: { entry: Entry; onOpen(): void }) {
+export function EntryRow({ entry, onOpen }: { entry: Entry; onOpen(): void }) {
   const { colors } = useTheme();
   const status = entryStatus(entry);
   const length = entry.inputs.find((input) => input.duration_ms)?.duration_ms;

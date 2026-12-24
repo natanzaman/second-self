@@ -5,6 +5,8 @@ import * as Notifications from "expo-notifications";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import { absoluteUrl, api, authHeaders } from "./api";
+import { letterDraft } from "./letterDraft.native";
+import { BOOK_PREFIX } from "./openBook.native";
 import { getItem, removeItem, setItem } from "./storage";
 
 // What only the phone can do: receiving reminders as notifications, and
@@ -81,9 +83,10 @@ export async function exportEverything(): Promise<void> {
   await Sharing.shareAsync(file.uri, { mimeType: "application/zip", dialogTitle: "Your journal export", UTI: "public.zip-archive" });
 }
 
-/** On sign-out: exports left in the cache folder for the share sheet are deleted. */
-export function clearThisDevice(): void {
+/** On sign-out: the unsent letter goes, and the exports and books left in the cache folder for the share sheet. */
+export async function clearThisDevice(): Promise<void> {
+  await letterDraft.remove();
   for (const item of Paths.cache.list()) {
-    if (item instanceof File && item.name.startsWith(EXPORT_PREFIX)) item.delete();
+    if (item instanceof File && (item.name.startsWith(EXPORT_PREFIX) || item.name.startsWith(BOOK_PREFIX))) item.delete();
   }
 }

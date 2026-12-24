@@ -14,6 +14,13 @@ Sources: `docs/archive/HANDOFF.md` ("Waiting on Natan", "Known gaps") and `docs/
 - OI-13 (2026-11-29): an AssemblyAI upload whose submit fails, or whose answer is lost, cannot be deleted by the app; the account's retention time (1 day) removes it. From: docs/archive/HANDOFF.md "Known gaps".
 - OI-14 (2026-11-29): changing an entry's date while it is still processing is untested. From: docs/archive/HANDOFF.md "Known gaps".
 
+- OI-50 (2026-12-24): the echo cut-off was set for question-to-passage distances, not passage-to-passage; calibrate it on real entries. From: docs/how-it-works/05-look-back.md.
+- OI-51 (2026-12-24): Look back, letters, chapters, decisions, Listen back and the book have run only in the browser, not on the iPhone; the letter draft's file code there has only run against a stand-in. From: docs/how-it-works/05-look-back.md.
+- OI-52 (2026-12-24): leaving a half-written chapter or decision by the rail, the tabs, browser back or the iPhone swipe does not ask first (`leave()` in `apps/app/src/ui/confirm.ts` would do it in Shell). From: docs/progress.md "Look back".
+- OI-53 (2026-12-24): the wall shows full-size photos; it wants thumbnails made at normalize. From: docs/progress.md "Look back".
+- OI-54 (2026-12-24): there is no single GET for a letter, chapter or decision, so Today and those pages load whole lists. From: docs/progress.md "Look back".
+- OI-55 (2026-12-24): a NUL character in a typed entry's text probably gives a 500 (untested); use `keptText()`. From: docs/progress.md "Look back".
+- OI-56 (2026-12-24): the web book is made twice on the server, a finished book stays in the phone's cache until sign-out, and the wall does not release its films. From: docs/progress.md "Look back".
 - OI-40 (2026-12-24): after undoing a wrong automatic close, a reminder that had already been sent stays settled; one still to come survives. From: docs/progress.md "Opus review".
 - OI-41 (2026-12-24): if two entries both say a task was done and the first is corrected, the task reopens until the second is read again (track days are handed over). From: docs/progress.md "Opus review".
 - OI-42 (2026-12-24): an accepted done check that is undone in the inbox is not remembered, so a later re-reading may tick it. From: docs/progress.md "Opus review".
@@ -21,6 +28,7 @@ Sources: `docs/archive/HANDOFF.md` ("Waiting on Natan", "Known gaps") and `docs/
 - OI-44 (2026-12-24): on S3 storage only (production uses the disk), a signed upload link can overwrite a file already attached. From: docs/progress.md "Opus review".
 
 ## Waiting on Natan
+- OI-57 (2026-12-24) [Natan]: a sealed letter hides its text in the app, but the full export includes it, because an export is complete. Confirm or change. From: docs/how-it-works/05-look-back.md.
 - OI-45 (2026-12-24) [Natan]: a lost authenticator cannot be replaced: after the 8 recovery codes there is no way in. Allow password plus a recovery code to set up a new one? From: docs/progress.md "Opus review".
 - OI-3 (2026-11-29) [Natan]: run the iPhone app in the simulator on the Mac, following `docs/archive/handoff-ios-simulator-check.md` (put the result in docs/STATUS.md, not the closed log), then a development build on his iPhone. From: docs/archive/HANDOFF.md "Waiting on Natan" 3.
 - OI-2 (2026-11-29): Gemini billing: the key is on the free tier, where Google may use what is sent. Enable billing on its project before real entries, or set `AI_EMBEDDING=openai:text-embedding-3-small`. From: docs/FINDINGS.md F-2026-11-29-1.

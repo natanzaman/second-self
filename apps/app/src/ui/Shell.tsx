@@ -4,6 +4,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, useWindowDimensi
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { refreshInboxCount, useInboxCount } from "../lib/inbox";
+import { inLookBack } from "../lib/lookBack";
 import { useOutbox } from "../lib/outbox/useOutbox";
 import { statusBarStyle } from "../looks";
 import { displayType, size, space, useTheme } from "../theme";
@@ -11,7 +12,7 @@ import { Enter, Slide } from "./Motion";
 import { enterTrigger, tabIndicatorX, tabWidth } from "./motionValues";
 import { T } from "./Text";
 
-// A phone has room for five tabs. Inbox is reached from Today, Search from the
+// A phone has room for five tabs. Inbox is reached from Today, Search and Look back from the
 // top of Timeline, and Settings from a link at the top of Capture and Today. A
 // wide screen lists everything.
 const TABS = [
@@ -28,6 +29,7 @@ const RAIL = [
   { href: "/inbox", name: "Inbox" },
   { href: "/tracks", name: "Tracks" },
   { href: "/timeline", name: "Timeline" },
+  { href: "/look-back", name: "Look back" },
   { href: "/people", name: "People" },
   { href: "/memories", name: "Core memories" },
   { href: "/search", name: "Search" },
@@ -46,7 +48,7 @@ export function useWide(): boolean {
 }
 
 /** The places that live in the navigation, as opposed to an entry or a sheet opened on top of them. */
-export type Place = "/" | "/today" | "/inbox" | "/tracks" | "/timeline" | "/people" | "/memories" | "/search" | "/settings";
+export type Place = "/" | "/today" | "/inbox" | "/tracks" | "/timeline" | "/look-back" | "/people" | "/memories" | "/search" | "/settings";
 
 /**
  * Goes to one of the places. An entry or a sheet opens on top of the places;
@@ -94,11 +96,11 @@ export function Shell({ children }: { children: ReactNode }) {
   let currentTab = -1;
 
   const links = (wide ? RAIL : TABS).map((place, index) => {
-    // On a phone the inbox lives under Today and Search under Timeline, so that is where you are when one is open.
+    // On a phone the inbox lives under Today and Search and Look back under Timeline, so that is where you are when one is open.
     const current =
       place.href === "/"
         ? pathname === "/"
-        : pathname.startsWith(place.href) || (!wide && ((place.href === "/today" && pathname.startsWith("/inbox")) || (place.href === "/timeline" && pathname.startsWith("/search"))));
+        : pathname.startsWith(place.href) || (place.href === "/look-back" && inLookBack(pathname)) || (!wide && ((place.href === "/today" && pathname.startsWith("/inbox")) || (place.href === "/timeline" && (pathname.startsWith("/search") || inLookBack(pathname)))));
     if (current) currentTab = index;
     const sending = place.href === "/" ? waiting : 0;
     const suggested = place.href === (wide ? "/inbox" : "/today") ? inbox : 0;
