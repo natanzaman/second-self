@@ -37,9 +37,13 @@ interface ModelDecision {
   candidates: number[];
 }
 
-/** The lock that keeps two entries from creating the same person at once. */
-
-export async function resolve(entryId: number, context: PassContext, options: { force?: boolean } = {}): Promise<PipelineRunRow | null> {
+/**
+ * `quiet` is for an imported entry being read on request. It asks you nothing
+ * (what stays unclear is kept in the run), and it changes no person or thing
+ * that an entry of your own mentions: an old journal adds to what is known
+ * from it, and never renames, re-describes or merges what you see today.
+ */
+export async function resolve(entryId: number, context: PassContext, options: { force?: boolean; quiet?: boolean } = {}): Promise<PipelineRunRow | null> {
   const label = rulebookLabel(await fetchRulebook("resolve", context.versions.resolve));
   const moments = await activeMomentsOf(entryId);
   if (moments.length === 0) return null;
@@ -103,6 +107,7 @@ export async function resolve(entryId: number, context: PassContext, options: { 
           let verdict = await judge(mention, rulebook, tx, asked.nearby.get(index));
           let how: string = verdict.how;
           let entity: EntityFields;
+          let unclear: number[] | null = null;
           let question: { candidates: EntityFields[] } | null = null;
 
           if (verdict.how === "ambiguous") {
@@ -116,7 +121,9 @@ export async function resolve(entryId: number, context: PassContext, options: { 
               how = "new (model)";
             } else {
               // The model could not tell, was not asked, or named someone it was not shown.
-              question = { candidates: verdict.candidates.slice(0, param(rulebook, "question_max_options", 3)) };
+              const candidates = verdict.candidates.slice(0, param(rulebook, "question_max_options", 3));
+              if (options.quiet) unclear = candidates.map((candidate) => candidate.id);
+              else question = { candidates };
               how = "unclear";
             }
           }
@@ -126,9 +133,12 @@ export async function resolve(entryId: number, context: PassContext, options: { 
           } else {
             entity = verdict.entity;
             // An exact match with someone provisional settles nothing while the question about them is open.
-            if (verdict.how === "exact") question = await undecided(entity, tx);
-            if (verdict.merge) entity = await mergeEntities(verdict.merge.id, entity.id, tx);
-            entity = await learnAbout(entity, learned(mention, entity, verdict.how, rulebook), tx);
+            if (verdict.how === "exact" && !options.quiet) question = await undecided(entity, tx);
+            const mayChange = async (id: number) => !options.quiet || !(await inFullEntry(id, tx));
+            if (await mayChange(entity.id)) {
+              if (verdict.merge && (await mayChange(verdict.merge.id))) entity = await mergeEntities(verdict.merge.id, entity.id, tx);
+              entity = await learnAbout(entity, learned(mention, entity, verdict.how, rulebook), tx);
+            }
           }
           touched.add(entity.id);
 
@@ -150,7 +160,7 @@ export async function resolve(entryId: number, context: PassContext, options: { 
             const id = await ask(entity, mention, question.candidates, { entryId, runId: run.id, label }, tx);
             if (id) questions.push(id);
           }
-          decisions.push({ moment_id: mention.moment_id, surface: mention.surface, kind: mention.kind, how, entity_id: entity.id, entity: entity.name });
+          decisions.push({ moment_id: mention.moment_id, surface: mention.surface, kind: mention.kind, how, entity_id: entity.id, entity: entity.name, ...(unclear ? { candidate_ids: unclear } : {}) });
         }
         return { decisions, questions, touched: [...touched] };
       });
@@ -170,6 +180,20 @@ export async function resolve(entryId: number, context: PassContext, options: { 
 }
 
 // --- deciding ---------------------------------------------------------------------------
+
+/** Whether an entry of your own, not an imported one, mentions this person or thing. */
+async function inFullEntry(entityId: number, conn: Db): Promise<boolean> {
+  const row = await conn
+    .selectFrom("mentions")
+    .innerJoin("entries", "entries.id", "mentions.entry_id")
+    .select("mentions.id")
+    .where("mentions.entity_id", "=", entityId)
+    .where("mentions.active", "=", true)
+    .where("entries.ai_mode", "=", "full")
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
+}
 
 const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 

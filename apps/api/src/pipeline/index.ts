@@ -1,5 +1,5 @@
-import type { PassName, RunTrigger } from "@second-self/shared";
-import { TransientError } from "../ai";
+import type { EntryAiMode, PassName, RunTrigger } from "@second-self/shared";
+import { TransientError, ai } from "../ai";
 import { db } from "../db";
 import type { AssetRow, TranscriptRow } from "../db/schema";
 import { entryAssets, refreshPreview, setStatus } from "../domain/entries";
@@ -42,6 +42,17 @@ import { segment } from "./segment";
 // passes after that only add to it: if one of them fails, the run says so and
 // the entry is still ready, with nothing lost.
 
+//
+// How much of this an entry gets is its `ai_mode`:
+//
+//   full    all of it.
+//   off     imported. No model reads what came with it: typed text becomes its
+//           transcript, the rules split it, and the entry settles. Recordings,
+//           films and pictures stay as they are. An input you add yourself is
+//           transcribed as always, and nothing more is read from it.
+//   quiet   imported, then read on request: all but its pictures, and never the
+//           source of a suggestion or of a tick on something you keep.
+
 export const QUEUES = {
   normalize: "pipeline.normalize",
   segment: "pipeline.segment",
@@ -57,6 +68,10 @@ export interface ProcessOptions {
   force?: PassName[];
   /** Rulebook versions to use instead of the active ones. */
   versions?: Partial<Record<PassName, number>>;
+  /** Batch work: every job of the chain waits behind those of entries just captured or edited. */
+  background?: boolean;
+  /** Turns an imported entry quiet, as its chain starts: from now on it is read with AI. */
+  mode?: "quiet";
 }
 
 /** What travels from job to job along one entry's chain. */
@@ -77,7 +92,12 @@ interface ChainJob {
   trigger: RunTrigger;
   force: PassName[];
   versions: Partial<Record<PassName, number>>;
+  /** The entry's ai_mode as the chain began; a job without one is full. */
+  mode?: EntryAiMode;
+  background?: boolean;
 }
+
+const modeOf = (job: ChainJob): EntryAiMode => job.mode ?? "full";
 
 let queue: JobQueue | null = null;
 
@@ -97,24 +117,34 @@ export function getQueue(): JobQueue {
 export async function enqueueProcessing(entryId: number, options: ProcessOptions = {}): Promise<void> {
   const assets = await entryAssets(entryId);
   try {
-    await startChain(entryId, { force: options.force ?? [], versions: options.versions ?? {} }, async (chain, owed) => {
+    await startChain(entryId, { force: options.force ?? [], versions: options.versions ?? {}, mode: options.mode }, async (chain, owed, mode) => {
       const job: ChainJob = {
         entryId,
         chain,
-        assetIds: assets.map((asset) => asset.id),
+        assetIds: assets.filter((asset) => readsInput(asset, mode)).map((asset) => asset.id),
         index: 0,
         failures: [],
         trigger: options.trigger ?? "upload",
         force: owed.force as PassName[],
         versions: owed.versions,
+        mode,
+        ...(options.background ? { background: true } : {}),
       };
-      await getQueue().send(job.assetIds.length > 0 ? QUEUES.normalize : QUEUES.extract, job);
+      await sendJob(job.assetIds.length > 0 ? QUEUES.normalize : QUEUES[LATER_STEPS[mode][0]!], job);
     });
   } catch (error) {
     // Nothing was queued. Unless an earlier chain is still at work and will settle it, say so on the entry.
     await markNotStarted(entryId).catch(() => undefined);
     throw error;
   }
+}
+
+const sendJob = (name: string, job: ChainJob): Promise<void> => getQueue().send(name, job, { background: job.background });
+
+/** Which of an entry's inputs its chain reads. What you add to an imported entry yourself is always read. */
+function readsInput(asset: AssetRow, mode: EntryAiMode): boolean {
+  if (mode === "full" || asset.role === "addition") return true;
+  return mode === "off" ? asset.kind === "text" : asset.kind !== "image";
 }
 
 /** An entry can hold a chain whose job is gone (it failed), so what counts as at work is a job in the queue. */
@@ -143,18 +173,24 @@ export function pipelineHandlers(): Record<string, JobHandler> {
 }
 
 type Step = "normalize" | "segment" | "extract" | "resolve" | "connect" | "propose";
-const AFTER_EXTRACT: Step[] = ["extract", "resolve", "connect", "propose"];
+
+/** The steps after segment. The last is always propose, which settles the entry whether or not it proposes anything. */
+const LATER_STEPS: Record<EntryAiMode, Step[]> = {
+  full: ["extract", "resolve", "connect", "propose"],
+  quiet: ["extract", "resolve", "connect", "propose"],
+  off: ["propose"],
+};
 
 /**
  * Where a job sits in its chain: normalize for each input, segment for each
- * input, then extract, resolve, connect and propose. A chain with no inputs
- * starts at extract, which is then step 0.
+ * input, then the later steps of its mode. A chain with no inputs starts at the
+ * first of those, which is then step 0.
  */
 function stepOf(pass: Step, job: ChainJob): number {
   const inputs = job.assetIds.length;
   if (pass === "normalize") return job.index;
   if (pass === "segment") return inputs + job.index;
-  return 2 * inputs + AFTER_EXTRACT.indexOf(pass);
+  return 2 * inputs + LATER_STEPS[modeOf(job)].indexOf(pass);
 }
 
 /** The forced passes that are wholly done once this step is: not those paused or failed on the way. */
@@ -166,25 +202,23 @@ function reachedBy(pass: Step, job: ChainJob): PassName[] {
   const lastInput = job.index === job.assetIds.length - 1;
   if (pass === "normalize") return lastInput ? ["normalize"] : [];
   if (pass === "segment") return lastInput ? ["normalize", "segment"] : [];
-  return ["normalize", "segment", ...AFTER_EXTRACT.slice(0, AFTER_EXTRACT.indexOf(pass) + 1)];
+  const later = LATER_STEPS[modeOf(job)];
+  return ["normalize", "segment", ...later.slice(0, later.indexOf(pass) + 1)];
 }
 
 /** The job that follows this one in the chain, or null after propose. */
 function nextOf(pass: Step, job: ChainJob): { name: string; job: ChainJob } | null {
   const more = job.index + 1 < job.assetIds.length;
+  const later = LATER_STEPS[modeOf(job)];
   switch (pass) {
     case "normalize":
       return more ? { name: QUEUES.normalize, job: { ...job, index: job.index + 1 } } : { name: QUEUES.segment, job: { ...job, index: 0 } };
     case "segment":
-      return more ? { name: QUEUES.segment, job: { ...job, index: job.index + 1 } } : { name: QUEUES.extract, job };
-    case "extract":
-      return { name: QUEUES.resolve, job };
-    case "resolve":
-      return { name: QUEUES.connect, job };
-    case "connect":
-      return { name: QUEUES.propose, job };
-    case "propose":
-      return null;
+      return more ? { name: QUEUES.segment, job: { ...job, index: job.index + 1 } } : { name: QUEUES[later[0]!], job };
+    default: {
+      const next = later[later.indexOf(pass) + 1];
+      return next ? { name: QUEUES[next], job } : null;
+    }
   }
 }
 
@@ -222,7 +256,7 @@ async function normalizeJob(job: ChainJob, meta: JobMeta): Promise<void> {
 
 async function segmentJob(job: ChainJob): Promise<void> {
   const transcript = await currentTranscript(job.assetIds[job.index]!);
-  if (transcript && (await needsSegment(transcript, job))) await segment(transcript, contextOf(job));
+  if (transcript && (await needsSegment(transcript, job))) await segment(transcript, contextOf(job), { withoutModel: modeOf(job) === "off" });
 }
 
 async function extractJob(job: ChainJob, meta: JobMeta): Promise<void> {
@@ -230,24 +264,50 @@ async function extractJob(job: ChainJob, meta: JobMeta): Promise<void> {
 }
 
 async function resolveJob(job: ChainJob, meta: JobMeta): Promise<void> {
-  await later(job, meta, "resolve", () => resolve(job.entryId, contextOf(job), { force: job.force.includes("resolve") }));
+  await later(job, meta, "resolve", () => resolve(job.entryId, contextOf(job), { force: job.force.includes("resolve"), quiet: modeOf(job) === "quiet" }));
 }
 
 async function connectJob(job: ChainJob, meta: JobMeta): Promise<void> {
   // Three steps, each recorded on its own. One failing does not stop the next.
   await later(job, meta, "connect", () => connect(job.entryId, contextOf(job)));
   await later(job, meta, "connect", () => link(job.entryId, contextOf(job)));
+  // The sheets are written once, when the whole import has been read, not again for each of its entries.
+  if (modeOf(job) === "quiet") return;
   await later(job, meta, "connect", () => summarise(job.entryId, contextOf(job)));
 }
 
 async function proposeJob(job: ChainJob, meta: JobMeta): Promise<void> {
-  await later(job, meta, "propose", () => propose(job.entryId, contextOf(job), { force: job.force.includes("propose") }));
+  // A plan from years ago must not become a suggestion, tick a track or close a task.
+  if (modeOf(job) === "full") await later(job, meta, "propose", () => propose(job.entryId, contextOf(job), { force: job.force.includes("propose") }));
 
   // The chain has settled: say how the entry reads now, and whether its inputs were all read.
   await refreshPreview(job.entryId);
   // Paused on the budget, the entry asks for a retry the same way a failure does.
   const problem = job.failures[0] ?? job.paused ?? null;
   await settle(job, problem ? "failed" : "ready", problem, !job.unfinished?.length);
+}
+
+type SettledListener = (entryId: number) => unknown;
+const settledListeners = new Set<SettledListener>();
+
+/**
+ * Calls `listener` each time a quiet entry's chain settles, however it ended.
+ * It runs inside the job, holding the entry's lock, so it should only queue
+ * work. A process that dies between the two never calls it. Returns a way to stop.
+ */
+export function onChainSettled(listener: SettledListener): () => void {
+  settledListeners.add(listener);
+  return () => void settledListeners.delete(listener);
+}
+
+async function announceSettled(entryId: number): Promise<void> {
+  for (const listener of settledListeners) {
+    try {
+      await listener(entryId);
+    } catch (error) {
+      console.error(`settled listener failed for entry ${entryId}: ${error instanceof Error ? error.constructor.name : typeof error}`);
+    }
+  }
 }
 
 /**
@@ -257,7 +317,7 @@ async function proposeJob(job: ChainJob, meta: JobMeta): Promise<void> {
  * paused or failed on the way: then what it owes stays for the next request.
  */
 async function settle(job: ChainJob, status: "ready" | "failed", detail: string | null, finished = true): Promise<void> {
-  await db()
+  const settled = await db()
     .updateTable("entries")
     .set({
       status,
@@ -268,7 +328,9 @@ async function settle(job: ChainJob, status: "ready" | "failed", detail: string 
     })
     .where("id", "=", job.entryId)
     .where((eb) => (job.chain ? eb("pipeline_chain", "=", job.chain) : eb("pipeline_chain", "is", null)))
-    .execute();
+    .returning("ai_mode")
+    .executeTakeFirst();
+  if (settled?.ai_mode === "quiet") await announceSettled(job.entryId);
 }
 
 /**
@@ -310,7 +372,7 @@ function guarded(pass: Step, handler: (job: ChainJob, meta: JobMeta) => Promise<
         // A copy of a job is harmless: it waits for the lock, then finds its step done.
         if (step === state.step - 1) {
           const next = nextOf(pass, payload);
-          if (next) await getQueue().send(next.name, { ...next.job, ...state.owed?.carried });
+          if (next) await sendJob(next.name, { ...next.job, ...state.owed?.carried } as ChainJob);
           return;
         }
         // Delivered again after the chain moved on, or ahead of its turn: not this job's to do.
@@ -326,7 +388,7 @@ function guarded(pass: Step, handler: (job: ChainJob, meta: JobMeta) => Promise<
           await advanceChain(payload.entryId, payload.chain, step, state.owed, finishedBy(pass, payload), carried);
         }
         const next = nextOf(pass, payload);
-        if (next) await getQueue().send(next.name, next.job);
+        if (next) await sendJob(next.name, next.job);
       } catch (error) {
         // Told to stop (the queue gave up on this attempt, or the lock was lost): the retry takes over.
         if (signal.aborted) throw error;
@@ -376,7 +438,10 @@ async function needsSegment(transcript: TranscriptRow, job: ChainJob): Promise<b
     .where("pipeline_runs.rule_version", "=", label)
     .executeTakeFirst();
   if (!done) return true;
+  const output = done.output as { for_budget?: boolean; without_model?: boolean; method?: string } | null;
+  // Split by the rules because no model might read it: now that one may, split it again by the model.
+  if (output?.without_model && output.method === "rules") return modeOf(job) !== "off" && ai.available("llm", { use: "segment" });
   // Split by the rules only for the budget: split again by the model once the budget allows.
-  if ((done.output as { for_budget?: boolean } | null)?.for_budget) return !(await budgetStop());
+  if (output?.for_budget) return !(await budgetStop());
   return false;
 }

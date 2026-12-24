@@ -424,6 +424,8 @@ async function goals(intentions: ExtractedItemRow[], entry: EntryRow, today: ISO
     .where("extracted_items.active", "=", true)
     .where("moments.active", "=", true)
     .where("entries.archived_at", "is", null)
+    // An imported entry is never the source of a suggestion, nor of a part of one.
+    .where("entries.ai_mode", "=", "full")
     .where("entries.occurred_on", ">=", since)
     .where("entries.occurred_on", "<=", entry.occurred_on)
     .where(sql<boolean>`extracted_items.details->>'commitment' = 'wish'`)
@@ -850,7 +852,7 @@ const keyOf = (mark: EntryMark): string => (mark.kind === "track_day" ? `track:$
  * Whether every passage of the entry as it stands has been read. After a
  * failed, paused or skipped reading, nothing said to be done means nothing.
  */
-async function readInFull(entryId: number): Promise<boolean> {
+export async function readInFull(entryId: number): Promise<boolean> {
   const moments = await db().selectFrom("moments").select("id").where("entry_id", "=", entryId).where("active", "=", true).execute();
   if (moments.length === 0) return false;
   const runs = await db().selectFrom("pipeline_runs").select("output").where("entry_id", "=", entryId).where("pass", "=", "extract").where("status", "=", "succeeded").execute();

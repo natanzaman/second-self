@@ -1,3 +1,4 @@
+import type { EntryAiMode, ImportFound, ImportReadState, ImportSource, ImportStatus } from "@second-self/shared";
 import type { ColumnType, Generated, Insertable, Selectable } from "kysely";
 
 // The tables, as Kysely sees them. Names and columns match the database the
@@ -79,6 +80,8 @@ export interface EntriesTable {
   pipeline_owed: ColumnType<PipelineOwed | null, string | null | undefined, string | null>;
   /** How many of the current chain's steps are done (see migrations/008). */
   pipeline_step: Generated<number>;
+  /** How far models may read it (see migrations/016 and src/pipeline/index.ts). */
+  ai_mode: Generated<EntryAiMode>;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -109,7 +112,8 @@ export interface AssetsTable {
 export interface FilesTable {
   id: Generated<number>;
   asset_id: number | null;
-  role: Generated<"original" | "audio_track">;
+  /** display: a JPEG of a picture browsers cannot show. import_zip: an export being brought in; it has no asset. */
+  role: Generated<"original" | "audio_track" | "display" | "import_zip">;
   key: string;
   filename: string;
   content_type: string | null;
@@ -465,6 +469,45 @@ export interface TrackDaysTable {
   updated_at: Timestamp;
 }
 
+/** One export being brought in, or brought in already. */
+interface ImportsTable {
+  id: Generated<number>;
+  source: ImportSource | null;
+  filename: string;
+  /** The zip, while it is kept. */
+  file_id: number | null;
+  status: Generated<ImportStatus>;
+  status_detail: string | null;
+  found: ColumnType<ImportFound | null, string | null | undefined, string | null>;
+  undone_at: NullableTimestamp;
+  read_state: ImportReadState | null;
+  read_detail: string | null;
+  read_years: ColumnType<number[] | null, string | null | undefined, string | null>;
+  read_limit_usd: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  read_started_at: NullableTimestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+/** One entry of an export. `media` and `source` are typed by the import module. */
+interface ImportItemsTable {
+  id: Generated<number>;
+  import_id: number;
+  position: number;
+  uid: string;
+  occurred_on: ColumnType<string | null, string | null | undefined, string | null>;
+  occurred_at: NullableTimestamp;
+  body: string | null;
+  media: Json<unknown[]>;
+  source: ColumnType<unknown, string | null | undefined, string | null>;
+  status: Generated<"pending" | "saved" | "skipped" | "failed">;
+  reason: string | null;
+  attempts: Generated<number>;
+  entry_id: number | null;
+  read_status: "waiting" | "reading" | "read" | "failed" | null;
+  read_estimate_usd: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+}
+
 interface LettersTable {
   id: Generated<number>;
   body: string;
@@ -547,6 +590,8 @@ export interface Database {
   chapters: ChaptersTable;
   decisions: DecisionsTable;
   undone_matches: UndoneMatchesTable;
+  imports: ImportsTable;
+  import_items: ImportItemsTable;
 }
 
 export type User = Selectable<UsersTable>;
@@ -580,3 +625,5 @@ export type TrackDayRow = Selectable<TrackDaysTable>;
 export type LetterRow = Selectable<LettersTable>;
 export type ChapterRow = Selectable<ChaptersTable>;
 export type DecisionRow = Selectable<DecisionsTable>;
+export type ImportRow = Selectable<ImportsTable>;
+export type ImportItemRow = Selectable<ImportItemsTable>;

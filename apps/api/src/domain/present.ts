@@ -26,6 +26,7 @@ export function entryBase(entry: EntryRow): EntryBase {
     preview: entry.preview,
     archived: entry.archived_at !== null,
     processed_at: iso(entry.processed_at),
+    ai: entry.ai_mode,
   };
 }
 

@@ -18,6 +18,20 @@ export interface PassContext {
   onBudgetReached?: (reason: string) => void;
 }
 
+/** Asked before each paid call an entry's pass makes, beside the month's budget. Throws BudgetReached to stop it. */
+export type PaidCallGate = (entryId: number) => Promise<void>;
+
+let extraGate: PaidCallGate | null = null;
+
+/**
+ * Sets the one extra gate (an import's own dollar limit), or removes it. It
+ * runs inside the pass's meter, so `currentMeter()` holds what the run has
+ * spent so far, which is not in pipeline_runs until the run ends.
+ */
+export function setPaidCallGate(gate: PaidCallGate | null): void {
+  extraGate = gate;
+}
+
 export interface Outcome {
   output: unknown;
   provider?: string | null;
@@ -61,7 +75,13 @@ export async function recordRun(
   };
 
   // Each paid call is checked against the budget first and counted as it returns.
-  const meter: Meter = { costs: [], gate: checkBudget };
+  const meter: Meter = {
+    costs: [],
+    gate: async () => {
+      await checkBudget();
+      await extraGate?.(run.entryId);
+    },
+  };
   try {
     const outcome = await withMeter(meter, () => work(row, rulebook));
     return await finish({
