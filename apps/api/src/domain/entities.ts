@@ -1,7 +1,7 @@
 import type { Entity, EntityKind, EntityRef, EntitySheet, ExtractedItem, ItemKind, Mention, MentionList, UpdateEntityRequest } from "@second-self/shared";
 import { sql, type RawBuilder } from "kysely";
 import { db, json, type Db } from "../db";
-import type { EntityRow } from "../db/schema";
+import { ENTITY_FIELDS, type EntityFields, type EntityRow } from "../db/schema";
 import { invalid, notFound } from "../errors";
 import { recomputeLinks } from "./extraction";
 import { isDate } from "./time";
@@ -16,9 +16,6 @@ import { isDate } from "./time";
 
 const MENTION_PAGE = 30;
 
-/** Everything about an entity except its embedding, which no client needs. */
-type EntityFields = Omit<EntityRow, "embedding" | "embedding_model">;
-
 interface Stats {
   mentions: number | string | null;
   entries: number | string | null;
@@ -26,14 +23,14 @@ interface Stats {
   last_seen: string | null;
 }
 
-const FIELDS = sql`en.id, en.kind, en.name, en.aliases, en.relation, en.summary, en.summary_rule_version, en.first_seen_on, en.last_seen_on,
-  en.mention_count, en.entry_count, en.merged_into_id, en.archived_at, en.user_edited_at, en.created_at, en.updated_at`;
+const FIELDS = sql.join(ENTITY_FIELDS.map((field) => sql.ref(`en.${field}`)));
 
 /** Mentions that count, with the day and input each belongs to. */
 const LIVE = sql`mentions m JOIN moments mo ON mo.id = m.moment_id AND mo.active JOIN entries e ON e.id = m.entry_id AND e.archived_at IS NULL`;
 
-const STATS = sql`(SELECT m.entity_id, count(*) AS mentions, count(DISTINCT m.entry_id) AS entries, min(e.occurred_on) AS first_seen, max(e.occurred_on) AS last_seen
-  FROM ${LIVE} WHERE m.active GROUP BY m.entity_id)`;
+const stats = (only: RawBuilder<unknown>) => sql`(SELECT m.entity_id, count(*) AS mentions, count(DISTINCT m.entry_id) AS entries, min(e.occurred_on) AS first_seen, max(e.occurred_on) AS last_seen
+  FROM ${LIVE} WHERE m.active AND ${only} GROUP BY m.entity_id)`;
+const STATS = stats(sql`true`);
 
 export function entityRef(row: Pick<EntityRow, "id" | "kind" | "name">): EntityRef {
   return { id: row.id, kind: row.kind as EntityKind, name: row.name };
@@ -69,27 +66,53 @@ export async function listEntities(filter: { kind?: string | null; q?: string | 
     );
   }
 
+  // Only the listed ones' mentions are counted, not the whole journal's.
+  const listed = sql.join(conditions, sql` AND `);
   const result = await sql<EntityFields & Stats>`
     SELECT ${FIELDS}, s.mentions, s.entries, s.first_seen, s.last_seen
-    FROM entities en JOIN ${STATS} s ON s.entity_id = en.id
-    WHERE ${sql.join(conditions, sql` AND `)}
+    FROM entities en JOIN ${stats(sql`m.entity_id IN (SELECT en.id FROM entities en WHERE ${listed})`)} s ON s.entity_id = en.id
+    WHERE ${listed}
     ORDER BY s.last_seen DESC NULLS LAST, s.mentions DESC, en.id DESC
     LIMIT 1000`.execute(conn);
   return result.rows.map(present);
 }
 
-export async function findEntityRow(id: number, conn: Db = db()): Promise<EntityRow> {
+export async function findEntityRow(id: number, conn: Db = db()): Promise<EntityFields> {
   if (!Number.isInteger(id)) throw notFound();
-  const row = await conn.selectFrom("entities").selectAll().where("id", "=", id).executeTakeFirst();
+  const row = await conn.selectFrom("entities").select(ENTITY_FIELDS).where("id", "=", id).executeTakeFirst();
   if (!row) throw notFound();
   return row;
 }
 
 /** The entity an id stands for now: the survivor, if this one was merged away. */
-export async function survivor(id: number, conn: Db = db()): Promise<EntityRow> {
-  let row = await findEntityRow(id, conn);
-  for (let hops = 0; row.merged_into_id !== null && hops < 20; hops += 1) row = await findEntityRow(row.merged_into_id, conn);
-  return row;
+export async function survivor(id: number, conn: Db = db()): Promise<EntityFields> {
+  return (await survivors([id], conn)).get(id)!;
+}
+
+/** How many merges are followed, so a loop of them ends somewhere. */
+const MAX_HOPS = 20;
+
+/** The survivor of each of these ids, in one query however many there are. Not found when any of them, or one it was merged into, is missing. */
+export async function survivors(ids: number[], conn: Db = db()): Promise<Map<number, EntityFields>> {
+  if (ids.some((id) => !Number.isInteger(id))) throw notFound();
+  if (ids.length === 0) return new Map();
+  const { rows } = await sql<EntityFields & { start_id: number; hops: number }>`
+    WITH RECURSIVE chain AS (
+      SELECT id AS start_id, id, merged_into_id, 0 AS hops FROM entities WHERE id IN (${sql.join(ids)})
+      UNION ALL
+      SELECT chain.start_id, next.id, next.merged_into_id, chain.hops + 1
+      FROM chain JOIN entities next ON next.id = chain.merged_into_id WHERE chain.hops < ${MAX_HOPS}
+    )
+    SELECT DISTINCT ON (chain.start_id) chain.start_id, chain.hops, ${FIELDS}
+    FROM chain JOIN entities en ON en.id = chain.id ORDER BY chain.start_id, chain.hops DESC`.execute(conn);
+
+  const found = new Map<number, EntityFields>();
+  for (const { start_id, hops, ...row } of rows) {
+    if (row.merged_into_id !== null && hops < MAX_HOPS) throw notFound(); // it was merged into one that is not there
+    found.set(start_id, row);
+  }
+  if (ids.some((id) => !found.has(id))) throw notFound();
+  return found;
 }
 
 export async function presentEntity(id: number, conn: Db = db()): Promise<Entity> {
@@ -230,9 +253,9 @@ export async function recountEntity(id: number, conn: Db = db()): Promise<void> 
  * stays behind pointing at the survivor. Nothing is deleted except a link that
  * would join the survivor to itself.
  */
-export async function mergeEntities(fromId: number, intoId: number, conn: Db = db()): Promise<EntityRow> {
+export async function mergeEntities(fromId: number, intoId: number, conn: Db = db()): Promise<EntityFields> {
   const from = await findEntityRow(fromId, conn);
-  const into = await conn.selectFrom("entities").selectAll().where("id", "=", intoId).executeTakeFirst();
+  const into = await conn.selectFrom("entities").select(ENTITY_FIELDS).where("id", "=", intoId).executeTakeFirst();
   if (!into) throw invalid("The one to merge into does not exist.");
   if (from.id === into.id) throw invalid("An entity cannot be merged into itself.");
   if (into.merged_into_id !== null) throw invalid("That one has itself been merged. Merge into the one it became.");
@@ -358,8 +381,10 @@ export async function accomplishmentsOn(date: string, conn: Db = db()): Promise<
 /** How many people and interests the journal holds (the same ones the lists show). */
 export async function entityCounts(conn: Db = db()): Promise<{ people: number; interests: number }> {
   const result = await sql<{ kind: string; count: string }>`
-    SELECT en.kind, count(*) AS count FROM entities en JOIN ${STATS} s ON s.entity_id = en.id
-    WHERE en.merged_into_id IS NULL AND en.archived_at IS NULL GROUP BY en.kind`.execute(conn);
+    SELECT en.kind, count(*) AS count FROM entities en
+    WHERE en.merged_into_id IS NULL AND en.archived_at IS NULL
+      AND EXISTS (SELECT 1 FROM ${LIVE} WHERE m.active AND m.entity_id = en.id)
+    GROUP BY en.kind`.execute(conn);
   const of = (kind: string) => Number(result.rows.find((row) => row.kind === kind)?.count ?? 0);
   return { people: of("person"), interests: of("interest") };
 }

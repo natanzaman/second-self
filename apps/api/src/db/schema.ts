@@ -502,6 +502,13 @@ export type PipelineRunRow = Selectable<PipelineRunsTable>;
 export type MomentRow = Selectable<MomentsTable>;
 export type NewMoment = Insertable<MomentsTable>;
 export type EntityRow = Selectable<EntitiesTable>;
+/** An entity without its embedding, which is several kilobytes a row and which only a similarity search, inside Postgres, needs. */
+export type EntityFields = Omit<EntityRow, "embedding" | "embedding_model">;
+/** The columns of EntityFields. */
+export const ENTITY_FIELDS = [
+  "id", "kind", "name", "aliases", "relation", "summary", "summary_rule_version", "first_seen_on", "last_seen_on",
+  "mention_count", "entry_count", "merged_into_id", "archived_at", "user_edited_at", "created_at", "updated_at",
+] as const satisfies readonly (keyof EntityFields)[];
 export type MentionRow = Selectable<MentionsTable>;
 export type ExtractedItemRow = Selectable<ExtractedItemsTable>;
 export type LinkRow = Selectable<LinksTable>;
