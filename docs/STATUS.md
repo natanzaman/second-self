@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-04
+Last updated: 2026-12-24
 
 Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
 
@@ -8,6 +8,7 @@ Spec, the source of truth: https://claude.ai/artifact/XqjSvairBsDyoNySyMKXYr
 Phases 1 (capture) and 2 (extraction and actions) are built, plus a model per pass, reminder settings, "Remember this", switchable looks, the 2026-12-02 review fixes, nightly encrypted backups (off until the `BACKUP_*` settings are entered in Render) and Tracks pieces 1 to 4, all on main.
 Production runs on Render at https://second-self-g6wk.onrender.com and deploys from main once checks pass (since 2026-12-04). Natan's real journal is still the `second_self_development` database on his Mac.
 Last recorded checks (Tracks piece 4, on its branch before main): npm test 581 API + 59 app passing, typecheck and build clean. propose@4 passed a live check on Claude Opus 5.5 (2026-12-04). Live models have run end to end (Claude Opus 5.5, gpt-5.5, AssemblyAI, Deepgram, whisper-1, Gemini embeddings); nothing native has run on a simulator or device.
+Speed work of 2026-12-24 (first load, job queue, queries, prompt caching on long entries): `docs/progress.md` and F-2026-12-24-1 to 4.
 Every open check was closed as PASS or WAIVED on 2026-12-03 (table in `docs/archive/HANDOFF.md`, "Check closure").
 
 ## In progress

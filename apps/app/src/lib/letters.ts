@@ -1,4 +1,4 @@
-import { isCalendarDate } from "@second-self/shared";
+import { isCalendarDate } from "@second-self/shared/values";
 
 // Letters to a later self: when one opens, and the unsent draft kept on this device.
 

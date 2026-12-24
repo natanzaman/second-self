@@ -47,7 +47,11 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok) caches.open(SHELL).then((cache) => cache.put("/", response.clone()));
+          if (response.ok) {
+            // Copied before the page starts reading it: a body in use cannot be cloned.
+            const copy = response.clone();
+            event.waitUntil(caches.open(SHELL).then((cache) => cache.put("/", copy)));
+          }
           return response;
         })
         .catch(() => caches.match("/", { cacheName: SHELL }).then((cached) => cached ?? Response.error())),

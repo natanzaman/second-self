@@ -1,4 +1,5 @@
-import { BACKUP_OVERDUE_HOURS, type BackupStatus } from "@second-self/shared";
+import type { BackupStatus } from "@second-self/shared";
+import { BACKUP_OVERDUE_HOURS } from "@second-self/shared/values";
 
 // The one line Settings shows about nightly backups.
 

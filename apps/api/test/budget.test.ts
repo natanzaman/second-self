@@ -6,7 +6,7 @@ import { currentRulebook } from "../src/domain/rulebooks";
 import { FakeEmbedding, FakeSpeech } from "./support/fake-ai";
 import { RoutedLlm, item, mention } from "./support/fake-extraction";
 import { createEntity } from "../src/domain/extraction";
-import { activeMoments, client, createOwner, firstAsset, mediaEntry, process as run, reload, runsOf, textEntry } from "./support/helpers";
+import { activeMoments, client, createOwner, firstAsset, mediaEntry, process as run, reload, runsOf, textEntry, today } from "./support/helpers";
 import { mediaFiles } from "./support/media-files";
 
 // A monthly ceiling on what the passes spend on models. Once this month's
@@ -68,7 +68,7 @@ describe("the monthly model budget", () => {
     const llm = extracting();
     const embedding = new FakeEmbedding();
 
-    const entry = await ai.with({ llm, embedding }, async () => run(await textEntry(LONG)));
+    const entry = await ai.with({ llm, embedding }, async () => run(await textEntry(LONG, today())));
     expect(llm.calls).toHaveLength(0);
     expect(embedding.purposes).toHaveLength(0);
     expect([entry.status, entry.status_detail]).toEqual(["failed", PAUSED]);

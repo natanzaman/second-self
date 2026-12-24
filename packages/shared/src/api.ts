@@ -230,7 +230,7 @@ export type CorrectTranscriptRequest = z.input<typeof correctTranscriptRequest>;
 // --- search, export, status ---------------------------------------------------
 
 /** The most moments one search gives back. */
-export const SEARCH_LIMIT = 40;
+export { SEARCH_LIMIT } from "./values";
 
 /**
  * GET /api/search?q&from&to&kind&entity -> SearchResponse. `entity` is an id:

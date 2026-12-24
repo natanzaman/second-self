@@ -1,4 +1,5 @@
-import { TRACK_KINDS, type CreateTrackGroupRequest, type CreateTrackRequest, type Track, type TrackGroup, type TrackKind, type UpdateTrackRequest } from "@second-self/shared";
+import type { CreateTrackGroupRequest, CreateTrackRequest, Track, TrackGroup, TrackKind, UpdateTrackRequest } from "@second-self/shared";
+import { TRACK_KINDS } from "@second-self/shared/values";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Switch, View } from "react-native";
 import { api } from "../../lib/api";

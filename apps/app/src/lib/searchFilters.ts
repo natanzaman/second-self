@@ -1,4 +1,5 @@
-import { ENTRY_KINDS, SEARCH_LIMIT, isCalendarDate, type EntryKind } from "@second-self/shared";
+import type { EntryKind } from "@second-self/shared";
+import { ENTRY_KINDS, SEARCH_LIMIT, isCalendarDate } from "@second-self/shared/values";
 import { dayAndMonth } from "./dates";
 import { monthDays } from "./tracks";
 

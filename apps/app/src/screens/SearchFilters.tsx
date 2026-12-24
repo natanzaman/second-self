@@ -1,5 +1,5 @@
 import type { Entity, EntityList, EntryKind } from "@second-self/shared";
-import { ENTRY_KINDS } from "@second-self/shared";
+import { ENTRY_KINDS } from "@second-self/shared/values";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api, OfflineError } from "../lib/api";

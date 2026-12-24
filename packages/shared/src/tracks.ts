@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isoDate } from "./dates";
 import type { ISODate, ISODateTime } from "./domain";
 import type { Task } from "./phase2";
+import { TRACK_KINDS, trackShapeProblems, type TrackKind } from "./values";
 
 // Tracks: things you keep track of over time.
 //
@@ -28,8 +29,8 @@ import type { Task } from "./phase2";
 
 const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM");
 
-export const TRACK_KINDS = ["daily", "avoid", "weekly", "goal"] as const;
-export type TrackKind = (typeof TRACK_KINDS)[number];
+// Defined without zod in ./values, so the app can use them without its weight.
+export { TRACK_KINDS, trackShapeProblems, type TrackKind, type TrackShapeFields } from "./values";
 
 export const TRACK_STATUSES = ["active", "paused", "done", "archived"] as const;
 export type TrackStatus = (typeof TRACK_STATUSES)[number];
@@ -184,58 +185,6 @@ export interface Track {
   stats: TrackStats;
   created_at: ISODateTime;
   updated_at: ISODateTime;
-}
-
-// --- the shape rules, shared by create, update and the server ---------------------
-
-/** The fields whose meaning depends on the shape. */
-export interface TrackShapeFields {
-  cue?: string | null;
-  target_per_day?: number | null;
-  unit?: string | null;
-  days_of_week?: number[] | null;
-  times_per_week?: number | null;
-  target_date?: string | null;
-  target_value?: number | null;
-}
-
-/**
- * What is wrong with a shape's fields, as (field, sentence) pairs; empty when
- * nothing is. The API checks a new track with it, and the result of a change.
- */
-export function trackShapeProblems(kind: TrackKind, fields: TrackShapeFields): { field: keyof TrackShapeFields; message: string }[] {
-  const problems: { field: keyof TrackShapeFields; message: string }[] = [];
-  const has = (value: unknown) => value !== null && value !== undefined;
-  const notFor = (field: keyof TrackShapeFields, what: string) => {
-    if (has(fields[field])) problems.push({ field, message: `${kind === "avoid" ? "An" : "A"} ${kind} track has no ${what}.` });
-  };
-
-  if (kind !== "weekly") {
-    notFor("days_of_week", "days of the week");
-    notFor("times_per_week", "times a week");
-  }
-  if (kind !== "goal") {
-    notFor("target_date", "target date");
-    notFor("target_value", "target value");
-  }
-  if (kind === "avoid" || kind === "goal") notFor("target_per_day", "daily count");
-  if (kind === "goal") notFor("cue", "cue");
-
-  if (kind === "weekly") {
-    const days = has(fields.days_of_week);
-    const times = has(fields.times_per_week);
-    if (days === times) problems.push({ field: days ? "times_per_week" : "days_of_week", message: "A weekly track has either days of the week or a number of times a week, one of the two." });
-  }
-  if (has(fields.days_of_week)) {
-    const days = fields.days_of_week!;
-    if (days.length === 0 || days.some((day) => !Number.isInteger(day) || day < 1 || day > 7) || new Set(days).size !== days.length) {
-      problems.push({ field: "days_of_week", message: "Days of the week are 1 (Monday) to 7 (Sunday), each once, at least one." });
-    }
-  }
-  if (has(fields.unit) && !has(fields.target_per_day) && !has(fields.target_value)) {
-    problems.push({ field: "unit", message: "A unit goes with a daily count or a target value." });
-  }
-  return problems;
 }
 
 const positive = z.number().positive().max(1_000_000);
