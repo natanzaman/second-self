@@ -20,3 +20,10 @@ What: (1) the app imports constants from `@second-self/shared/values`, free of z
 Measured on a made-up 3,000-entry database: summary lookup 50 to 0.5 ms, inbox 11.5 to 4.9 ms (32 to 8 queries), people list 42 to 21 ms, entity counts 23 to 2 ms, month spend 5 to 0.5 ms. Idle queries 15.6 to 2.35 a second. Entry details, suggestions, entity sheets, lists and links compared identical, old code against new.
 Reviewed (by code-reviewer, claude-opus-5-6 high, L, risky): 5 findings (0 serious, 1 bug, 4 minor); 4 fixed, 1 open (no test for a listener that cannot start at boot).
 Not verified: prompt caching against the live Claude API (OI-20); a real cron tick under NOTIFY; the service worker fix in a browser.
+
+## 2026-12-24 Look back, letters, chapters, decisions, wall, book, filters, quick jump, Listen back, cues
+What: eleven features asked for as "deaming and research for new features", listed in `docs/how-it-works/04-look-back.md`. Migrations 014 and 015 (012 and 013 belong to other branches of the same evening).
+Why: research says people underrate how much they will enjoy meeting ordinary days again; the ranked list and sources: https://claude.ai/artifact/BxAztCyBW4aZaYBa7bQ4ph
+Reviews: Opus 5.6 on the look back piece (8 findings) and on the server (7), Fable 5.2 on the app (10). Fixed with tests except the ones in OI-22, OI-24, OI-26 and OI-28; the export of sealed letters is kept (OI-29). The fixes themselves had no second look.
+Checks, with the speed branch merged in: 725 API and 190 app tests, typecheck and build. Browser checks: see the commit message.
+Not verified: anything on an iPhone; echoes on real entries (OI-22).

@@ -33,3 +33,4 @@ The full list is "Rules the build holds to" in `AGENTS.md`. In short: raw files 
 - `01-capture-pipeline.md`: from upload to moments, the job chain and its retries.
 - `02-extraction-and-inbox.md`: extract, resolve, connect, propose, and what accepting a suggestion makes.
 - `03-models-and-keys.md`: which AI model does what, the settings that choose them, and the key names.
+- `04-look-back.md`: meeting old entries again, and what the owner keeps by hand (letters, chapters, decisions).

@@ -13,7 +13,16 @@ Sources: `docs/archive/HANDOFF.md` ("Waiting on Natan", "Known gaps") and `docs/
 - OI-13 (2026-11-29): an AssemblyAI upload whose submit fails, or whose answer is lost, cannot be deleted by the app; the account's retention time (1 day) removes it. From: docs/archive/HANDOFF.md "Known gaps".
 - OI-14 (2026-11-29): changing an entry's date while it is still processing is untested. From: docs/archive/HANDOFF.md "Known gaps".
 
+- OI-22 (2026-12-24): the echo cut-off was set for question-to-passage distances, not passage-to-passage; calibrate it on real entries. From: docs/how-it-works/04-look-back.md.
+- OI-23 (2026-12-24): Look back, letters, chapters, decisions, Listen back and the book have run only in the browser, not on the iPhone; the letter draft's file code there has only run against a stand-in. From: docs/how-it-works/04-look-back.md.
+- OI-24 (2026-12-24): leaving a half-written chapter or decision by the rail, the tabs, browser back or the iPhone swipe does not ask first (`leave()` in `apps/app/src/ui/confirm.ts` would do it in Shell). From: docs/progress.md "Look back".
+- OI-25 (2026-12-24): the wall shows full-size photos; it wants thumbnails made at normalize. From: docs/progress.md "Look back".
+- OI-26 (2026-12-24): there is no single GET for a letter, chapter or decision, so Today and those pages load whole lists. From: docs/progress.md "Look back".
+- OI-27 (2026-12-24): a NUL character in a typed entry's text probably gives a 500 (untested); use `keptText()`. From: docs/progress.md "Look back".
+- OI-28 (2026-12-24): the web book is made twice on the server, a finished book stays in the phone's cache, and the wall does not release its films. From: docs/progress.md "Look back".
+
 ## Waiting on Natan
+- OI-29 (2026-12-24) [Natan]: a sealed letter hides its text in the app, but the full export includes it, because an export is complete. Confirm or change. From: docs/how-it-works/04-look-back.md.
 - OI-3 (2026-11-29) [Natan]: run the iPhone app in the simulator on the Mac, following `docs/archive/handoff-ios-simulator-check.md` (put the result in docs/STATUS.md, not the closed log), then a development build on his iPhone. From: docs/archive/HANDOFF.md "Waiting on Natan" 3.
 - OI-2 (2026-11-29): Gemini billing: the key is on the free tier, where Google may use what is sent. Enable billing on its project before real entries, or set `AI_EMBEDDING=openai:text-embedding-3-small`. From: docs/FINDINGS.md F-2026-11-29-1.
 - OI-4 (2026-11-29): real entries: a few voice entries and a handwritten page of his own, to compare the speech services (`npm run speech:compare`) and test handwriting for real. From: docs/archive/HANDOFF.md "Waiting on Natan" 2.
