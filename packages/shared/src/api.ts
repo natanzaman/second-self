@@ -70,6 +70,40 @@ export interface SetupConfirmResponse {
   token?: string;
 }
 
+/**
+ * POST /api/authenticator -> NewAuthenticatorResponse. For a lost phone: the
+ * password and a recovery code start setting up a new authenticator app, signed
+ * in or not. Limited and refused exactly like POST /api/session (one 401
+ * `invalid_credentials` whichever is wrong, 429 `slow_down`, 429 `guarded`).
+ * Nothing changes and the recovery code is not spent until the confirm.
+ */
+export const newAuthenticatorRequest = z.object({
+  email: z.string(),
+  password: z.string(),
+  recovery_code: z.string(),
+  /** As for setup: "token" for the iPhone app, which then needs no CSRF token. */
+  session: sessionKind,
+});
+export type NewAuthenticatorRequest = z.input<typeof newAuthenticatorRequest>;
+
+export interface NewAuthenticatorResponse extends Omit<SetupResponse, "setup_id"> {
+  /** Send it back to confirm. Works for 15 minutes, and only while the password and that recovery code stay as they were. */
+  reset_id: string;
+}
+
+/**
+ * POST /api/authenticator/confirm -> SetupConfirmResponse. Takes a code from
+ * the new app. The old app, the old recovery codes and every session stop
+ * working, and this client is signed in afresh. 422 `invalid_code` (try again)
+ * or 422 `reset_expired` (start again).
+ */
+export const confirmNewAuthenticatorRequest = z.object({
+  reset_id: z.string(),
+  otp: z.string(),
+  session: sessionKind,
+});
+export type ConfirmNewAuthenticatorRequest = z.input<typeof confirmNewAuthenticatorRequest>;
+
 /** One signed-in browser or phone, as the owner's list of them shows it. Never carries the token or its digest. */
 export interface SignedInSession {
   id: number;
