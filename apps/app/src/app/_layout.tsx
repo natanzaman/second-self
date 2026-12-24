@@ -96,6 +96,7 @@ function Gate({ fontsReady }: { fontsReady: boolean }) {
         <Stack.Screen name="decisions/new" />
         <Stack.Screen name="wall" />
         <Stack.Screen name="book" />
+        <Stack.Screen name="listen" />
       </Stack>
     </Shell>
   );

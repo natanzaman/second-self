@@ -15,6 +15,7 @@ import { chapterRoutes } from "./routes/chapters";
 import { decisionRoutes } from "./routes/decisions";
 import { wallRoutes } from "./routes/wall";
 import { bookRoutes } from "./routes/book";
+import { listenRoutes } from "./routes/listen";
 import { lookBackRoutes } from "./routes/look-back";
 import { memoryRoutes } from "./routes/memories";
 import { trackRoutes } from "./routes/tracks";
@@ -120,6 +121,7 @@ export async function buildApp(options: { logStream?: NodeJS.WritableStream } = 
   decisionRoutes(app);
   wallRoutes(app);
   bookRoutes(app);
+  listenRoutes(app);
   entityRoutes(app);
   actionRoutes(app);
   memoryRoutes(app);
