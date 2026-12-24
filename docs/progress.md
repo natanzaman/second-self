@@ -35,7 +35,6 @@ Why: Natan asked for smoother animations and interactions on 2026-12-24, in all 
 Checks: typecheck clean, build clean, app unit tests 85 passing (26 new), API tests 578 of 581 before main's speed work came in (it repairs the 3, F-2026-12-24-3) and 605 of 605 after, browser checks looks.cjs 52/52, phase2-screens.cjs 46/46, tracks.cjs 36/36; journey.cjs saved its voice, written and page entries and then stopped where it needs a speech model, which this container does not have.
 Review: one full review of the first set, 5 findings (2 bugs, 3 small), all fixed, tests first for the three code ones.
 Not verified: anything on a phone (OI-20); the looks other than the five in the film were not looked at one by one, though nothing reads a colour outside the look.
-
 ## 2026-12-23 Whole-app review by Fable 5.2: app-side fixes
 What: four Fable reviewers read the whole repository (42 findings, docs/reports/review-2026-12-23-fable.md). About 30 app-side fixes in apps/app (outbox and recorder data-loss paths, capture panels, Entry, Today, Track, Timeline, the entry-changes sheet, Inbox, touch targets, the service worker's offline page). Server findings went to the Opus review thread; apps/api is untouched here.
 Why: Natan asked for a Fable review and an Opus review of the whole app on 2026-12-23.
@@ -61,5 +60,5 @@ Not verified: journey.cjs (needs a speech model); nothing on a phone; no fix re-
 What: eleven features asked for as "deaming and research for new features", listed in `docs/how-it-works/05-look-back.md`. Migrations 014 and 015 (012 and 013 belong to other branches of the same evening).
 Why: research says people underrate how much they will enjoy meeting ordinary days again; the ranked list and sources: https://claude.ai/artifact/BxAztCyBW4aZaYBa7bQ4ph
 Reviews: Opus 5.6 on the look back piece (8 findings) and on the server (7), Fable 5.2 on the app (10). Fixed with tests except the ones in OI-50, OI-52, OI-54 and OI-56; the export of sealed letters is kept (OI-57). The fixes themselves had no second look.
-Checks: see the merge commit.
+Checks, joined with all of the evening's other work: 790 API and 269 app tests, typecheck and build; browser checks look-back, keepsakes, find, listen, tracks and phase2-screens.
 Not verified: anything on an iPhone; echoes on real entries (OI-50).
