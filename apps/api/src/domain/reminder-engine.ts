@@ -136,7 +136,8 @@ export async function fireDueReminders(now = new Date()): Promise<FireReport> {
 // time was set (`nudge_set_at`: the track made, or its time changed) is not
 // sent: a time set to one just past starts the next due day. `nudged_on` holds
 // the day of the last nudge, so a day gets at most one.
-// The notification is the track's title and nothing else.
+// The notification is the track's title, with its cue under it when it has one,
+// and nothing else.
 
 export const TRACK_NUDGE_WINDOW_MINUTES = 60;
 
@@ -186,7 +187,7 @@ export async function fireTrackNudges(now = new Date()): Promise<{ nudged: numbe
         const { stats } = await presentTrack(row, day, tx);
         if (!stats.due_today || stats.kind === "goal" || stats.kind === "avoid" || stats.today_state === "kept") return null;
         await tx.updateTable("tracks").set({ nudged_on: day }).where("id", "=", row.id).execute();
-        return { track_id: row.id, title: row.title, url: `/tracks/${row.id}` };
+        return { track_id: row.id, title: row.title, ...(row.cue ? { body: row.cue } : {}), url: `/tracks/${row.id}` };
       });
     if (!message) continue;
     report.nudged += 1;

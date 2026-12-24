@@ -60,6 +60,11 @@ describe("track nudges the phone sets for itself", () => {
     expect(nudges[0]).toMatchObject({ identifier: "track-1-2026-12-03", track_id: 1, title: "Read 10 pages", at: at(TODAY, "08:00") });
   });
 
+  it("carries the track's cue, to show under its title, and nothing when it has none", () => {
+    expect(plannedNudges([track({ kind: "daily", cue: "after my morning coffee" })], NOW)[0]?.cue).toBe("after my morning coffee");
+    expect(plannedNudges([track({ kind: "daily" })], NOW)[0]?.cue).toBeNull();
+  });
+
   it("not today once kept, nor once the time has passed", () => {
     expect(plannedNudges([track({ kind: "daily" }, { today_state: "kept" })], NOW)[0]?.day).toBe("2026-12-04");
     expect(plannedNudges([track({ kind: "daily", nudge_time: "06:30" })], NOW)[0]?.day).toBe("2026-12-04");

@@ -42,7 +42,8 @@ goals, and, folded away, what is paused, done or archived; group chips filter
 it, and the groups are changed from the last chip. A track's page has its
 stats, a month of days to mark, clear or note, and edit, pause, finish and
 archive; a goal's page has its steps instead. Today shows a small block of the
-tracks due today. What is worked out from the journal's data (the week strip,
+tracks due today. Any track but a goal can have a cue ("When" in the form, or
+"Instead" for stop doing), typed by you and shown under its title and in its nudge. What is worked out from the journal's data (the week strip,
 the month grid, the sections) is in `lib/tracks.ts`, with unit tests.
 
 A phone has five tabs (Capture, Today, Tracks, Timeline, People); Inbox is

@@ -8,11 +8,11 @@ import { webPush } from "./web-push";
 // device: web push for browsers, Apple's push service for the iPhone.
 //
 // A notification carries the reminder's id and its title, and nothing else; a
-// track's nudge carries the track's id, its title and the page to open. The
-// title is the owner's own words for the reminder or the track; no other
-// journal text ever leaves the server this way.
+// track's nudge carries the track's id, its title, its cue (as the body) when it
+// has one, and the page to open. These are the owner's own words for the
+// reminder or the track; no other journal text ever leaves the server this way.
 
-export type PushMessage = { reminder_id: number; title: string } | { track_id: number; title: string; url: string };
+export type PushMessage = { reminder_id: number; title: string } | { track_id: number; title: string; body?: string; url: string };
 
 /** sent: the push service took it. gone: this device is no longer registered there. failed: try again another time. */
 export type Delivery = "sent" | "gone" | "failed";

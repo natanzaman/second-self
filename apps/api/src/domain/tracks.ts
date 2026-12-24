@@ -281,6 +281,7 @@ export async function presentTracks(rows: TrackRow[], today: string, conn: Db = 
       started_on: row.started_on,
       status: row.status as TrackStatus,
       nudge_time: row.nudge_time,
+      cue: row.cue,
       target_per_day: num(row.target_per_day),
       unit: row.unit,
       days_of_week: row.days_of_week ? ([...row.days_of_week].sort((a, b) => a - b) as IsoWeekday[]) : null,
@@ -375,6 +376,7 @@ export async function createTrack(
       nudge_time: values.nudge_time ?? null,
       // A nudge whose time today has already passed is not sent today (see fireTrackNudges).
       nudge_set_at: values.nudge_time ? new Date() : null,
+      cue: values.cue?.trim() || null,
       target_per_day: values.target_per_day ?? null,
       unit: values.unit?.trim() || null,
       days_of_week: values.days_of_week ? [...values.days_of_week].sort((a, b) => a - b) : null,
@@ -410,6 +412,7 @@ async function updateTrackIn(conn: Db, id: number, changes: UpdateTrackRequest, 
   const title = changes.title === undefined ? row.title : changes.title.trim();
   checkTitle(title);
   const shape = {
+    cue: changes.cue === undefined ? row.cue : changes.cue?.trim() || null,
     target_per_day: pick(changes.target_per_day, num(row.target_per_day)),
     unit: changes.unit === undefined ? row.unit : changes.unit?.trim() || null,
     days_of_week: pick(changes.days_of_week, row.days_of_week),
