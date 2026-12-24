@@ -93,15 +93,15 @@ function Fields({ chapter }: { chapter: Chapter | null }) {
         <DateInput label="Ends (empty while it goes on)" value={endsOn} onChange={setEndsOn} optional />
       </Row>
       <Field label="Note (optional)" testID="chapter-note" value={note} onChangeText={setNote} multiline maxLength={10_000} inputStyle={{ minHeight: 110, textAlignVertical: "top" }} />
-      <Row>
-        <Button testID="save-chapter" label="Save" disabled={busy || !!lack} onPress={() => void save()} />
-        <Button quiet label="Cancel" disabled={busy} onPress={() => router.dismissTo(chapter ? `/chapters/${chapter.id}` : "/chapters")} />
-      </Row>
       {lack && title.trim() !== "" && (
         <T variant="small" soft>
           {lack}
         </T>
       )}
+      <Row>
+        <Button testID="save-chapter" label="Save" disabled={busy || !!lack} onPress={() => void save()} />
+        <Button quiet label="Cancel" disabled={busy} onPress={() => router.dismissTo(chapter ? `/chapters/${chapter.id}` : "/chapters")} />
+      </Row>
       {problem && (
         <Notice problem>
           <T>{problem}</T>

@@ -8,7 +8,7 @@ import { confidenceText, reviewDay, VERDICT_CHOICES, verdictText } from "../../l
 import { useForeground } from "../../lib/useForeground";
 import { displayType, size, useTheme } from "../../theme";
 import { Button, Choices, Field, LinkText, Notice, Row } from "../../ui/controls";
-import { Screen, Section, useGo, useWide } from "../../ui/Shell";
+import { Screen, ScreenTitle, Section, useGo, useWide } from "../../ui/Shell";
 import { T } from "../../ui/Text";
 import { DecisionForm } from "./DecisionForm";
 import { pickFor, ReviewPicker } from "./ReviewPicker";
@@ -56,8 +56,8 @@ export function DecisionScreen() {
 
   const top = (
     <Row style={{ gap: 18, marginBottom: 24 }}>
-      <LinkText variant="small" soft label="Back to decisions" onPress={() => router.dismissTo("/decisions")} />
       <LinkText variant="small" soft label="Back to look back" onPress={() => go("/look-back")} />
+      <LinkText variant="small" soft label="All decisions" onPress={() => router.dismissTo("/decisions")} />
     </Row>
   );
   const notice = problem && (
@@ -89,6 +89,7 @@ export function DecisionScreen() {
     return (
       <Screen>
         {top}
+        <ScreenTitle>Edit decision</ScreenTitle>
         <DecisionForm decision={decision} onSaved={keep} onCancel={() => setOpen(null)} />
       </Screen>
     );
@@ -126,7 +127,7 @@ export function DecisionScreen() {
           <T>{change.problem}</T>
         </Notice>
       )}
-      <Row style={{ marginTop: 14, marginBottom: 28, minHeight: 20 }}>
+      <Row style={{ gap: 18, marginTop: 14, marginBottom: 28, minHeight: 20 }}>
         {decision.editable && <LinkText variant="small" label="Edit" testID="decision-edit" onPress={() => setOpen("edit")} />}
         {!decision.archived && <LinkText variant="small" label="Archive" testID="decision-archive" onPress={() => archive("archive")} />}
       </Row>

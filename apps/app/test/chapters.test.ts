@@ -87,7 +87,8 @@ describe("wording", () => {
   });
 
   it("joins the span and the length", () => {
-    expect(whenText(chapter("A", "2024-01-01", "2024-12-31"), TODAY)).toMatch(/2024, 1 year$/);
+    // The length holds together when the line has to break.
+    expect(whenText(chapter("A", "2024-01-01", "2025-02-28"), TODAY)).toMatch(/2025, 1\u00a0year,\u00a02\u00a0months$/);
     expect(whenText(chapter("A", "2027-01-01"), TODAY)).toMatch(/2027$/);
   });
 

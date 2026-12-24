@@ -114,7 +114,7 @@ function Rows({ decisions, name, line }: { decisions: Decision[]; name: string; 
           testID="decision-row"
           accessibilityRole="link"
           onPress={() => router.push(`/decisions/${decision.id}`)}
-          style={({ pressed }) => ({ paddingVertical: 12, gap: 2, borderTopWidth: index === 0 ? 0 : 1, borderColor: colors.line, opacity: pressed ? 0.7 : 1 })}
+          style={({ pressed }) => ({ paddingTop: index === 0 ? 0 : 12, paddingBottom: index === decisions.length - 1 ? 0 : 12, gap: 2, borderTopWidth: index === 0 ? 0 : 1, borderColor: colors.line, opacity: pressed ? 0.7 : 1 })}
         >
           <T weight="semibold">{decision.title}</T>
           <T variant="small" soft>
