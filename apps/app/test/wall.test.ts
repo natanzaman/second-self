@@ -51,5 +51,6 @@ describe("a tile said aloud", () => {
   it("is what it is, its day and how it begins", () => {
     expect(tileLabel(item(1, "2020-03-03"))).toBe(`Page, ${day}`);
     expect(tileLabel(item(1, "2020-03-03", { kind: "video", duration_ms: 65_000, entry: { id: 1, kind: "video", occurred_on: "2020-03-03", preview: "Milk" } }))).toBe(`Film, 1:05, ${day}. Milk`);
+    expect(tileLabel(item(1, "2020-03-03", { photo: true }))).toBe(`Photo, ${day}`);
   });
 });

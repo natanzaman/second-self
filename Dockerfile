@@ -36,6 +36,9 @@ RUN npm ci --omit=dev --workspace @second-self/api --no-audit --no-fund \
 # --- Runtime. ---
 FROM ${NODE_IMAGE}
 # ffmpeg and ffprobe pull audio out of voice and video entries (apps/api/src/media.ts).
+# heif-convert (libheif-examples) makes the JPEG shown for an imported HEIC photo,
+# which Debian 12's ffmpeg cannot open; a tiny one is converted here, so that an
+# image that cannot read them fails to build. prlimit (util-linux) caps its memory.
 #
 # pg_dump for the nightly backup (apps/api/src/backup). It must be at least as
 # new as the database server (Render Postgres 17), and Debian's own is 15, so
@@ -46,8 +49,12 @@ FROM ${NODE_IMAGE}
 # fetches no key. Bump PG_CLIENT when the database's major version goes up.
 ARG PG_CLIENT=17
 COPY docker/pgdg-apt.asc /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+COPY apps/api/test/support/photo.heic /tmp/photo.heic
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+  && apt-get install -y --no-install-recommends ffmpeg ca-certificates libheif-examples util-linux \
+  && prlimit --as=536870912 heif-convert -q 92 /tmp/photo.heic /tmp/photo.jpg \
+  && test -s /tmp/photo.jpg \
+  && rm /tmp/photo.jpg \
   && . /etc/os-release \
   && printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' "$VERSION_CODENAME" \
      > /etc/apt/sources.list.d/pgdg.sources \

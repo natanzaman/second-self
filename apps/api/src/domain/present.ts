@@ -1,4 +1,4 @@
-import type { Entry, EntryInput, InputKind, InputRole, InputStatus, Moment, PipelineRun, RunStatus, RunTrigger, Transcript, TranscriptSource, EntryKind, EntryOrigin, EntryStatus } from "@second-self/shared";
+import type { Entry, EntryInput, InputKind, InputRole, InputStatus, ImportedFrom, Moment, PipelineRun, RunStatus, RunTrigger, Transcript, TranscriptSource, EntryKind, EntryOrigin, EntryStatus } from "@second-self/shared";
 import { sql } from "kysely";
 import { db, type Db } from "../db";
 import type { AssetRow, EntryRow, FileRow, MomentRow, PipelineRunRow, TranscriptRow } from "../db/schema";
@@ -158,6 +158,31 @@ export async function entrySummaries(entries: EntryRow[], conn: Db = db()): Prom
   }));
 }
 
+const words = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : []);
+
+/** The export an entry was brought in from, with what the save step noted of it; null for every other entry. */
+async function importedFrom(entryId: number, conn: Db): Promise<ImportedFrom | null> {
+  const item = await conn
+    .selectFrom("import_items")
+    .innerJoin("imports", "imports.id", "import_items.import_id")
+    // The record can be megabytes; only the note in it is read.
+    .select(["imports.id", "imports.source", sql<unknown>`import_items.source -> '_import'`.as("noted")])
+    .where("import_items.entry_id", "=", entryId)
+    // A later export that held it again may point at it too: the one that made it comes first.
+    .orderBy("import_items.id")
+    .executeTakeFirst();
+  if (!item?.source) return null;
+  const noted = (item.noted ?? {}) as Partial<Record<keyof ImportedFrom, unknown>>;
+  return {
+    import_id: item.id,
+    source: item.source,
+    place: typeof noted.place === "string" && noted.place ? noted.place : null,
+    tags: words(noted.tags),
+    starred: noted.starred === true,
+    left_out: words(noted.left_out),
+  };
+}
+
 /** One entry in full: each input with its current transcript and its moments. */
 export async function entryDetail(entry: EntryRow, conn: Db = db()): Promise<Entry> {
   const { assets, files } = await assetsAndFiles([entry.id], conn);
@@ -181,6 +206,7 @@ export async function entryDetail(entry: EntryRow, conn: Db = db()): Promise<Ent
 
   return {
     ...entryBase(entry),
+    imported_from: await importedFrom(entry.id, conn),
     uncertain_count: current.reduce((sum, row) => sum + (uncertainPending(row) ? row.uncertain.length : 0), 0),
     moment_count: moments.length,
     pending_suggestions: pending.get(entry.id) ?? 0,

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { Parser } from "htmlparser2";
 import { DigitOrders, dayOfFileName, type HeaderDate, instantOn, isOnlyDate, readHeader } from "./dates";
-import { cleanText, firstWords, ImportError, mediaType, type Parsed, type ParsedEntry, type ParsedMedia, plainName, unusable } from "./types";
+import { cleanJson, cleanText, firstWords, ImportError, mediaType, type Parsed, type ParsedEntry, type ParsedMedia, plainName, unusable } from "./types";
 import type { ZipFile, ZipFiles } from "./zip";
 
 // An Apple Journal export: Entries/*.html, one page per entry, and the media in
@@ -15,6 +15,9 @@ const MAX_PAGE = 5 * 1024 * 1024;
 /** Past these a page is not an entry but an attempt to use up memory. */
 const MAX_NODES = 100_000;
 const MAX_DEPTH = 300;
+/** Past these a JSON file beside a picture or recording is more than a note about it. */
+const MAX_SIDECAR = 200 * 1024;
+const MAX_SIDECARS = 20;
 
 export function applePages(files: ZipFiles): ZipFile[] {
   const html = [...files.all()].filter((file) => /\.html?$/i.test(file.name));
@@ -26,6 +29,7 @@ export function applePages(files: ZipFiles): ZipFile[] {
 
 export async function* appleEntries(files: ZipFiles, pages: ZipFile[], ownerZone: string): AsyncGenerator<Parsed> {
   const resources = resourcesOf(files);
+  const beside = sidecarsOf(files);
   const orders = new DigitOrders();
   // Only a page with no date in its name needs to know which way round the export writes 03/04/2024.
   if (pages.some((file) => !dayOfFileName(path.posix.basename(file.name)))) {
@@ -41,7 +45,12 @@ export async function* appleEntries(files: ZipFiles, pages: ZipFile[], ownerZone
       const base = path.posix.basename(file.name);
       yield { skipped: { occurred_on: dayOfFileName(base), what: firstWords(plainName(base)), why: page.why } };
     } else {
-      yield entryFrom(file, page, resources, orders, ownerZone);
+      const one = entryFrom(file, page, resources, orders, ownerZone);
+      if ("entry" in one) {
+        const sidecars = await readSidecars(files, file, page.refs, resources, beside);
+        if (sidecars.length) one.entry.source.sidecars = sidecars;
+      }
+      yield one;
     }
   }
 }
@@ -104,16 +113,55 @@ function resourcesOf(files: ZipFiles): Resources {
   return found;
 }
 
+/** Where a page's link leads: the file, when the export has it. */
+function resolve(page: ZipFile, target: string, resources: Resources): { wanted: string; at: string; file: ZipFile | undefined } {
+  const wanted = decoded(target);
+  const at = path.posix.join(path.posix.dirname(page.name), wanted).toLowerCase();
+  const base = path.posix.basename(wanted).toLowerCase();
+  return { wanted, at, file: resources.get(at) ?? resources.get(base) ?? resources.get(base.replace(/\.[^.]*$/, "")) };
+}
+
+/** JSON files by folder and name without extension: "resources/ab12" for Resources/AB12.json. */
+function sidecarsOf(files: ZipFiles): Resources {
+  const found: Resources = new Map();
+  for (const file of files.all()) {
+    const name = file.name.normalize("NFC").toLowerCase();
+    if (name.endsWith(".json") && name.includes("/")) found.set(name.slice(0, -".json".length), file);
+  }
+  return found;
+}
+
+/** What the export notes about the files on a page, kept because the zip itself is not. */
+async function readSidecars(files: ZipFiles, page: ZipFile, refs: Ref[], resources: Resources, beside: Resources): Promise<{ file: string; data: unknown }[]> {
+  const kept: { file: string; data: unknown }[] = [];
+  const seen = new Set<ZipFile>();
+  for (const ref of refs) {
+    const { at, file } = resolve(page, ref.target, resources);
+    const name = file?.name.normalize("NFC").toLowerCase() ?? at;
+    for (const key of [name.replace(/\.[^./]*$/, ""), name]) {
+      const sidecar = beside.get(key);
+      if (!sidecar || seen.has(sidecar) || sidecar.size > MAX_SIDECAR) continue;
+      if (kept.length === MAX_SIDECARS) return kept;
+      seen.add(sidecar);
+      try {
+        kept.push({ file: cleanText(sidecar.name), data: cleanJson(JSON.parse(await files.text(sidecar, MAX_SIDECAR, "The file is too large"))) });
+      } catch (error) {
+        // A damaged or unreadable one is no loss to the entry; trouble with the disk is not its fault.
+        if (error instanceof Error && "syscall" in error) throw error;
+      }
+    }
+  }
+  return kept;
+}
+
 function mediaOf(page: ZipFile, refs: Ref[], resources: Resources): { found: ParsedMedia[]; leftOut: ParsedEntry["leftOut"] } {
   const found: ParsedMedia[] = [];
   const leftOut: ParsedEntry["leftOut"] = [];
   const seen = new Set<string>();
   for (const ref of refs) {
-    const wanted = decoded(ref.target);
-    const base = path.posix.basename(wanted).toLowerCase();
-    const file = resources.get(path.posix.join(path.posix.dirname(page.name), wanted).toLowerCase()) ?? resources.get(base) ?? resources.get(base.replace(/\.[^.]*$/, ""));
+    const { wanted, file } = resolve(page, ref.target, resources);
     // A link may lead anywhere: only one to a file of the export or to media counts.
-    if (!file && ref.link && !mediaType(base)) continue;
+    if (!file && ref.link && !mediaType(path.posix.basename(wanted))) continue;
     const name = plainName(file?.name ?? wanted) || "A file";
     if (seen.has(file?.path ?? name)) continue;
     seen.add(file?.path ?? name);

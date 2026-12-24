@@ -8,6 +8,7 @@ import { addInput, createEntry, findAsset, findEntry, setArchived, setStatus, ti
 import { findFile } from "../../domain/files";
 import { refreshSeenForEntry } from "../../domain/memories";
 import { entryDetail, entrySummaries, pipelineRun, transcript } from "../../domain/present";
+import { displayCopy } from "../../imports/display";
 import { fetchRulebook } from "../../domain/rulebooks";
 import { entryChanges, undoEntryChange } from "../../domain/suggestions";
 import { confirmUncertain, correctTranscript, currentTranscript } from "../../domain/transcripts";
@@ -132,18 +133,21 @@ export function entryRoutes(app: FastifyInstance): void {
 
   const mediaLink = async (request: FastifyRequest<WithId & { Querystring: { track?: string; download?: string } }>, base: string): Promise<string> => {
     const asset = await findAsset(idParam(request.params.id));
+    const download = request.query.download !== undefined;
     const track = request.query.track === "audio" ? await findFile(asset.id, "audio_track") : null;
-    const file = track ?? (await findFile(asset.id, "original"));
+    // A download is always the original; to look at, a picture browsers cannot show has a JPEG beside it.
+    const copy = asset.kind === "image" && !download ? await displayCopy(asset.id) : null;
+    const file = track ?? copy ?? (await findFile(asset.id, "original"));
     if (!file) throw notFound();
     return storage().link(file.key, {
       filename: file.filename,
       contentType: file.content_type,
-      disposition: request.query.download ? "attachment" : "inline",
+      disposition: download ? "attachment" : "inline",
       baseUrl: base,
     });
   };
 
-  // A short-lived private link to the original file.
+  // A short-lived private link to the file: with download=1 the original, as it came.
   app.get<WithId & { Querystring: { track?: string; download?: string } }>("/api/inputs/:id/media", async (request, reply) => {
     return reply.header("Cache-Control", "private, no-store").redirect(await mediaLink(request, ""));
   });

@@ -292,6 +292,30 @@ describe("an Apple Journal export", () => {
     expect(entry.source).toMatchObject({ file: "Entries/2024-08-28.html", header: "Wednesday, August 28, 2024", cards: ["Recording"] });
   });
 
+  it("keeps the small JSON notes beside its files, and passes over the rest", async () => {
+    const page = { paragraphs: ["Words"], show: ["AB12.heic", "c3.mov", "D4.m4a", "e5.jpg"] };
+    const media = { "AB12.heic": "photo", "c3.mov": "film", "D4.m4a": "sound", "e5.jpg": "photo" };
+    const plain = await only(onePage(page, media));
+    expect(plain.source).not.toHaveProperty("sidecars");
+    const entry = await only(
+      onePage(page, { ...media, "ab12.json": '{"date":746000000,"place":"Tel\\u0000 Aviv"}', "c3.json": "{broken", "D4.json": JSON.stringify("x".repeat(200 * 1024)), "e5.jpg.json": "[1]", "other.json": "{}" }),
+    );
+    expect(entry.source.sidecars).toEqual([
+      { file: "Resources/ab12.json", data: { date: 746000000, place: "Tel Aviv" } },
+      { file: "Resources/e5.jpg.json", data: [1] },
+    ]);
+    expect(entry.leftOut).toEqual([]);
+    expect(entry.uid).toBe(plain.uid);
+  });
+
+  it("keeps the notes of at most twenty files", async () => {
+    const names = Array.from({ length: 22 }, (_, index) => `p${index}`);
+    const resources = Object.fromEntries(names.flatMap((name) => [[`${name}.jpg`, "x"], [`${name}.json`, "{}"]]));
+    const entry = await only(onePage({ show: names.map((name) => `${name}.jpg`) }, resources));
+    expect(entry.media).toHaveLength(22);
+    expect(entry.source.sidecars).toHaveLength(20);
+  });
+
   it("knows an entry by its day, text and files", async () => {
     const uid = async (page: Partial<ApplePage>) => (await only(onePage({ paragraphs: ["Same"], ...page }, { "a.heic": "x" }))).uid;
     const first = await uid({});
