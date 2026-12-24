@@ -8,7 +8,7 @@ import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Config } from "../config";
 import { contentDisposition } from "./disposition";
-import { LINK_SECONDS, type ByteRange, type LinkOptions, type Storage, type UploadTarget } from "./index";
+import { LINK_SECONDS, assertImportZip, type ByteRange, type ImportZip, type LinkOptions, type Storage, type UploadTarget } from "./index";
 import { MissingFile } from "./local";
 
 // Any S3-compatible store (AWS S3, Cloudflare R2, Backblaze B2, MinIO...). The
@@ -97,6 +97,15 @@ export class S3Storage implements Storage {
 
   async discardIncomplete(key: string): Promise<void> {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  }
+
+  async discardImportZip(file: ImportZip): Promise<void> {
+    assertImportZip(file);
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: file.key }));
+  }
+
+  async freeBytes(): Promise<null> {
+    return null;
   }
 
   async link(key: string, options: LinkOptions): Promise<string> {

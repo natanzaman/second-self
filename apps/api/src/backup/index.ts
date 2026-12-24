@@ -23,6 +23,7 @@ export { restoreBackup } from "./restore";
 // 2. every stored file not yet in this bucket under files/<key>.age. Files
 //    never change, so a file once uploaded is done for good; backup_files
 //    records it, written only after its object is whole in the bucket;
+//    An import's zip is left out: it goes once its entries are saved;
 // 3. marked dumps older than BACKUP_KEEP_DAYS are deleted, and unmarked ones
 //    (a run that died mid-dump) once a day old. Files never are.
 //
@@ -246,6 +247,7 @@ async function uploadFiles(settings: BackupSettings, bucket: BackupBucket, runId
       .selectFrom("files")
       .select(["id", "key", "byte_size", "asset_id"])
       .where("id", ">", after)
+      .where("role", "<>", "import_zip")
       .where(({ not, exists, selectFrom }) =>
         not(
           exists(
